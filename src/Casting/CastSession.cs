@@ -15,9 +15,9 @@ using Track = Mixamp.Core.Track;
 namespace Mixamp;
 
 sealed record CastChoice(string Id,string Name);
-sealed record CastSong(string Id,string Title,string Artist,string Album,string Format)
+sealed record CastSong(string Id,string Title,string Artist,string Album,string Format,string AlbumId = "", string Length = "")
 {
-    public static CastSong From(Track t) => new(t.Id,t.Title,t.ArtistDisplay,t.Album,t.Parts.FirstOrDefault()?.Container ?? t.Format);
+    public static CastSong From(Track t) => new(t.Id,t.Title,t.ArtistDisplay,t.Album,t.Parts.FirstOrDefault()?.Container ?? t.Format,t.AlbumId,t.Length);
 }
 
 // Only the selected receiver can read this session's unguessable media paths.
@@ -29,15 +29,22 @@ sealed class CastSession
     long? mediaSession;
     IReadOnlyList<CastSong> queue=[];
     public bool Playing => client?.MediaStatus?.PlayerState is PlayerStateType.Playing or PlayerStateType.Buffering;
+    public IReadOnlyList<CastSong> Songs => queue;
+    int ReceiverIndex(IReadOnlyList<CastSong> tracks)
+    {
+        if (tracks.Count == 0) return -1;
+        var id = client?.MediaStatus?.Media?.ContentId;
+        return Uri.TryCreate(id, UriKind.Absolute, out var url) && int.TryParse(url.Segments.Last(), out var index)
+            && (uint)index < tracks.Count ? index : 0;
+    }
+    public int CurrentIndex => ReceiverIndex(queue);
     public CastSong? CurrentSong
     {
         get
         {
-            var tracks=queue;
-            if(tracks.Count==0)return null;
-            var id=client?.MediaStatus?.Media?.ContentId;
-            return Uri.TryCreate(id,UriKind.Absolute,out var url) && int.TryParse(url.Segments.Last(),out var index)
-                && (uint)index<tracks.Count ? tracks[index] : tracks[0];
+            var tracks = queue;
+            var index = ReceiverIndex(tracks);
+            return index >= 0 ? tracks[index] : null;
         }
     }
     public double Position => client?.MediaStatus?.CurrentTime ?? 0;

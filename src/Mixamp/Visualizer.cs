@@ -14,9 +14,9 @@ public sealed class Visualizer : FrameworkElement
     DateTime nextLookup;
     PlaybackSpectrum? spectrum;
     readonly float[] bands = new float[PlaybackSpectrum.BandCount];
+    readonly float[] waveform = new float[PlaybackSpectrum.WavePoints];
     int head;
-    public string Backdrop { get; set; } = VisualizerStyles.Off;
-    public bool ShowMeter { get; set; } = true;
+    public string MeterStyle { get; set; } = VisualizerStyles.Pixels;
     public bool BottomAligned { get; set; }
 
     public Visualizer()
@@ -49,6 +49,7 @@ public sealed class Visualizer : FrameworkElement
             spectrum?.Dispose();
             spectrum = null;
             Array.Clear(bands);
+            Array.Clear(waveform);
             Release();
             Array.Clear(peaks);
             nextLookup = DateTime.MinValue;
@@ -73,7 +74,7 @@ public sealed class Visualizer : FrameworkElement
         }
         if (spectrum != null)
         {
-            spectrum.Read(bands);
+            spectrum.Read(bands, waveform);
             InvalidateVisual();
             return;
         }
@@ -116,18 +117,22 @@ public sealed class Visualizer : FrameworkElement
     {
         if (!timer.IsEnabled || ActualWidth <= 0 || ActualHeight <= 0) return;
         var ink = (Brush)FindResource("Accent");
-        if (BottomAligned && Backdrop != VisualizerStyles.Off && !SystemParameters.HighContrast)
+        if (BottomAligned && MeterStyle == VisualizerStyles.Wave)
         {
-            dc.PushOpacity(.18);
-            DrawBands(dc, ink, new Rect(RenderSize), Backdrop);
-            dc.Pop();
+            var trace = new StreamGeometry();
+            using (var path = trace.Open())
+            {
+                for (int i = 0; i < waveform.Length; i++)
+                {
+                    var point = new Point(i * ActualWidth / (waveform.Length - 1),
+                        ActualHeight * (.5 - .46 * Math.Clamp(waveform[i] * 2, -1, 1)));
+                    if (i == 0) path.BeginFigure(point, false, false);
+                    else path.LineTo(point, true, true);
+                }
+            }
+            dc.DrawGeometry(null, new Pen(ink, 1.75), trace);
         }
-        if (!ShowMeter) return;
-        double left = BottomAligned ? ActualWidth / 2 + 8 : 0;
-        double height = BottomAligned ? Math.Min(26, ActualHeight) : ActualHeight;
-        if (left >= ActualWidth) return;
-        DrawBands(dc, ink, new Rect(left, (ActualHeight - height) / 2, ActualWidth - left, height),
-            BottomAligned ? VisualizerStyles.Pixels : VisualizerStyles.Mirror);
+        else DrawBands(dc, ink, new Rect(RenderSize), BottomAligned ? MeterStyle : VisualizerStyles.Mirror);
     }
 
     void DrawBands(DrawingContext dc, Brush ink, Rect bounds, string style)

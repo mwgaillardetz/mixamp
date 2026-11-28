@@ -29,6 +29,13 @@ try
 {
     var scope = new Scope("account", "fixture", "1");
     var store = new Store(dir.FullName);
+    Check(VisualizerStyles.Read(store,"bars") == VisualizerStyles.Pixels, "default to the clock-side spectrum");
+    store.Set("installation","bars","off");
+    Check(VisualizerStyles.Read(store,"bars") == VisualizerStyles.Off, "keep the previous hidden meter");
+    store.Set("installation","visualizerBackground",VisualizerStyles.Mirror);
+    Check(VisualizerStyles.Read(store,"bars") == VisualizerStyles.Mirror, "move the selected background into the meter");
+    store.Set("installation","nowPlayingVisualizer",VisualizerStyles.Off);
+    Check(VisualizerStyles.Read(store,"bars") == VisualizerStyles.Off, "explicit new choice takes priority");
     Track Make(int i) =>
         new(
             i.ToString(),
@@ -364,8 +371,45 @@ try
             "verified disposable fixture identity"
         );
         var library = new Library(api, scope);
+        var importFolder = dir.CreateSubdirectory("import").FullName;
+        var sourceFile = Path.Combine(dir.FullName, "New track.wav");
+        await using (var sample = File.Create(sourceFile)) await api.CopyOriginal("/parts/2", sample, default);
+        using (var file = TagLib.File.Create(sourceFile))
+        {
+            file.Tag.AlbumArtists = ["The Band"];
+            file.Tag.Album = "Live/Session";
+            file.Save();
+        }
+        var imported = await MusicImport.Run(api, scope, "/demo", importFolder,
+            [sourceFile, sourceFile, Path.Combine(dir.FullName, "missing.mp3")], (_, _) => {}, default);
+        var destination = Path.Combine(importFolder, "The Band", "Live_Session", "New track.wav");
+        Check(imported.Copied == 1 && imported.Existing == 1 && imported.Errors.Count == 1 &&
+            imported.Scan == "Plex scan requested." && (await api.Call("/fixture/scan")).Str("path") == "/demo/The Band/Live_Session" &&
+            File.ReadAllBytes(sourceFile).SequenceEqual(File.ReadAllBytes(destination)),
+            "import tagged audio unchanged, skip occupied names, report file errors, and request the Plex scan");
+        File.WriteAllText(destination, "existing library file");
+        var conflict = await MusicImport.Run(api, scope, "/incorrect-root", importFolder, [sourceFile], (_, _) => {}, default);
+        Check(conflict.Existing == 1 && conflict.Scan.Contains("could not be confirmed") &&
+            File.ReadAllText(destination) == "existing library file", "report scan failure without replacing conflicting music");
+        File.Delete(destination);
+        using (var canceled = new CancellationTokenSource())
+        {
+            var stopped = await MusicImport.Run(api, scope, "/demo", importFolder, [sourceFile],
+                (_, _) => canceled.Cancel(), canceled.Token);
+            Check(stopped.Copied == 0 && !Directory.EnumerateFiles(importFolder, "*", SearchOption.AllDirectories).Any(),
+                "cancel an import without leaving a partial track");
+        }
+        var cover = await library.ReadAlbumCover("a", CancellationToken.None);
+        Check(cover.Title == "Room Tapes" && cover.Thumb == "/library/metadata/a/thumb/1", "use the album's own artwork");
+        Check((await library.ReadAlbumCover("b", CancellationToken.None)).Thumb == "", "handle albums without artwork");
         var firstSongs=await library.Songs(0,"title",false,"");
         Check(firstSongs.Tracks.Count==Math.Min(SongPage.Size,firstSongs.Total!.Value),"browsing fetches a bounded first range");
+        var albumSongs = await library.ReadAlbumSongs("a", CancellationToken.None);
+        int fixtureCount = firstSongs.Total!.Value;
+        Check(albumSongs.Length == fixtureCount - fixtureCount / 4 &&
+            albumSongs.SequenceEqual(albumSongs.OrderBy(t => t.Disc).ThenBy(t => t.Number)) &&
+            albumSongs.All(t => int.Parse(t.Id) % 4 != 0 && t.Length.Length > 0),
+            "read the complete playing album in disc and track order");
         var lastOffset=Math.Max(0,firstSongs.Total.Value-3);
         var lastSongs=await library.Songs(lastOffset,"title",false,"");
         Check(lastSongs.Tracks.Count==3 && !lastSongs.More,"scroll directly to the final three songs");

@@ -15,6 +15,8 @@ sealed class PlaybackSpectrum : IDisposable
     readonly float[] window = Enumerable.Range(0, Size)
         .Select(i => (float)FastFourierTransform.HannWindow(i, Size)).ToArray();
     readonly float[] bands = new float[BandCount];
+    public const int WavePoints = 128;
+    readonly float[] samplesForWave = new float[1024], wave = new float[WavePoints];
     int used;
 
     public PlaybackSpectrum() => _ = Task.Run(Capture);
@@ -40,6 +42,7 @@ sealed class PlaybackSpectrum : IDisposable
 
     void Add(float sample)
     {
+        if (used < samplesForWave.Length) samplesForWave[used] = sample;
         fft[used].X = sample * window[used];
         fft[used++].Y = 0;
         if (used < Size) return;
@@ -47,6 +50,9 @@ sealed class PlaybackSpectrum : IDisposable
         FastFourierTransform.FFT(true, 11, fft);
         lock (bands)
         {
+            int crossing = 1;
+            while (crossing < 256 && !(samplesForWave[crossing-1] <= 0 && samplesForWave[crossing] > 0)) crossing++;
+            for (int i = 0; i < wave.Length; i++) wave[i] = samplesForWave[crossing + 4*i];
             int start = 1;
             for (int band = 0; band < bands.Length; band++)
             {
@@ -60,6 +66,9 @@ sealed class PlaybackSpectrum : IDisposable
             }
         }
     }
-    public void Read(float[] destination) { lock (bands) bands.CopyTo(destination, 0); }
+    public void Read(float[] destination, float[] waveform)
+    {
+        lock (bands) { bands.CopyTo(destination, 0); wave.CopyTo(waveform, 0); }
+    }
     public void Dispose() => stop.Cancel();
 }

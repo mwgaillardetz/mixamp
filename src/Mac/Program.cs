@@ -79,6 +79,20 @@ internal static class Program
             string url=web.Urls.Single()+"/launch/"+ticket;
             if(fixture){Console.WriteLine(url);web.WaitForShutdownAsync().GetAwaiter().GetResult();return;}
             var window = new PhotinoWindow().SetTitle("Mixamp").SetUseOsDefaultSize(false).SetSize(1120,720).SetMinSize(740,400);
+            library.PickMusicFiles = extensions =>
+            {
+                string[] files = [];
+                window.Invoke(() => files = window.ShowOpenFile("Import music", multiSelect: true,
+                    filters: [("Audio files", extensions.Select(e => "*" + e).ToArray())]) ?? []);
+                return files;
+            };
+            library.PickMusicFolder = title =>
+            {
+                string? folder = null;
+                window.Invoke(() => folder = window.ShowOpenFolder(title)?.FirstOrDefault());
+                return folder;
+            };
+            library.ImportProgress = text => window.SendWebMessage("import-progress:" + text);
             bool menuTestStarted=false,glassTestStarted=false;
             window.RegisterWebMessageReceivedHandler((_,message) =>
             {

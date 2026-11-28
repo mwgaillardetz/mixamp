@@ -70,7 +70,7 @@ public partial class MainWindow : Window
                 m.Items.Add(Item(c));
             return m;
         }
-        Menu("_Library", "Connect", "Demo", "Cancel", "Sync", "Share mapping", "Local clip");
+        Menu("_Library", "Connect", "Demo", "Cancel", "Sync", "Import music…", "Choose import folder…", "Share mapping", "Local clip");
         Menu(
             "_Edit",
             "Undo",
@@ -194,37 +194,26 @@ public partial class MainWindow : Window
             DisplayVisualizer();
             vm.Store.Set("installation", "visualizer", visualizer.IsChecked ? "on" : "off");
         };
-        var bars = new MenuItem { Header = "Now Playing bars", IsCheckable = true,
-            IsChecked = vm.Store.Get("installation", "nowBars") != "off" };
-        ((MenuItem)Menus.Items[0]).Items.Add(bars);
-        var backdropMenu = new MenuItem { Header = "Background visualizer" };
-        appearance.Items.Add(backdropMenu);
-        NowBars.Backdrop = VisualizerStyles.Resolve(vm.Store.Get("installation", "visualizerBackground"));
+        var meterMenu = new MenuItem { Header = "Now Playing visualizer" };
+        appearance.Items.Add(meterMenu);
+        void DisplayMeter(string style)
+        {
+            NowBars.MeterStyle = style;
+            NowBars.Visibility = style == VisualizerStyles.Off ? Visibility.Collapsed : Visibility.Visible;
+            SpectrumColumn.Width = new GridLength(style == VisualizerStyles.Off ? 0 : 1, GridUnitType.Star);
+            foreach (MenuItem item in meterMenu.Items) item.IsChecked = Equals(item.Header, style);
+            NowBars.InvalidateVisual();
+        }
         foreach (var style in VisualizerStyles.All)
         {
-            var option = new MenuItem { Header = style, IsCheckable = true, IsChecked = style == NowBars.Backdrop };
-            backdropMenu.Items.Add(option);
-            option.Click += (_, _) =>
-            {
-                NowBars.Backdrop = style;
-                foreach (MenuItem choice in backdropMenu.Items) choice.IsChecked = Equals(choice.Header, style);
-                DisplayBars();
-                vm.Store.Set("installation", "visualizerBackground", style);
+            var option = new MenuItem { Header = style, IsCheckable = true };
+            meterMenu.Items.Add(option);
+            option.Click += (_, _) => {
+                DisplayMeter(style);
+                vm.Store.Set("installation", "nowPlayingVisualizer", style);
             };
         }
-        void DisplayBars()
-        {
-            NowBars.ShowMeter = bars.IsChecked;
-            NowBars.Visibility = bars.IsChecked || NowBars.Backdrop != VisualizerStyles.Off ? Visibility.Visible : Visibility.Collapsed;
-            NowBars.InvalidateVisual();
-            SpectrumColumn.Width = bars.IsChecked ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-        }
-        DisplayBars();
-        bars.Click += (_, _) =>
-        {
-            DisplayBars();
-            vm.Store.Set("installation", "nowBars", bars.IsChecked ? "on" : "off");
-        };
+        DisplayMeter(VisualizerStyles.Read(vm.Store, "nowBars"));
         var strip = new MenuItem { Header = "Toggle player strip" };
         appearance.Items.Add(strip);
         strip.Click += (s, e) =>
@@ -233,6 +222,7 @@ public partial class MainWindow : Window
             {
                 normalHeight = ActualHeight;
                 Body.Visibility = Visibility.Collapsed;
+                RefreshAlbum();
                 MinHeight = 170;
                 Height = 170;
             }
@@ -241,6 +231,7 @@ public partial class MainWindow : Window
                 MinHeight = 260;
                 Height = Math.Max(400, normalHeight);
                 Body.Visibility = Visibility.Visible;
+                RefreshAlbum();
             }
         };
         var dock = new MenuItem { Header = "Toggle queue panel" };
@@ -275,8 +266,18 @@ public partial class MainWindow : Window
         PlaylistFolder.ContextMenu = new ContextMenu();
         PlaylistFolder.ContextMenu.Items.Add(Item("New playlist"));
         PlaylistFolder.Expanded += async (_, _) => await PlaylistAction(vm.ReloadPlaylists);
+        SizeChanged += (_, _) => AlbumPanel.Height = Math.Clamp(ActualHeight * .32 + 42, 104, 322);
+        vm.Queue.CollectionChanged += (_, _) => {
+            if (AlbumPanel.IsVisible && QueueTab.IsChecked == true && !queueRefreshPending)
+            {
+                queueRefreshPending = true;
+                Dispatcher.BeginInvoke(new Action(() => { queueRefreshPending = false; RefreshPlayerList(); }));
+            }
+        };
+        Closed += (_, _) => { albumRequest?.Cancel(); memberRequest?.Cancel(); };
         vm.PropertyChanged += (_, e) =>
         {
+            if (e.PropertyName == nameof(vm.Now)) RefreshAlbum();
             if (e.PropertyName == nameof(vm.Section))
                 foreach (Button link in Sources.Children)
                     link.FontWeight = Equals(link.Content, vm.Section) ? FontWeights.SemiBold : FontWeights.Normal;
@@ -571,7 +572,7 @@ public partial class MainWindow : Window
     void Keys(object s, KeyEventArgs e)
     {
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
-        if (Menus.IsKeyboardFocusWithin) return;
+        if (Menus.IsKeyboardFocusWithin || ((AlbumToggle.IsKeyboardFocused || CoverToggle.IsKeyboardFocused || AlbumPanel.IsKeyboardFocusWithin) && key is Key.Space or Key.Enter)) return;
         if ((key == Key.Escape && Keyboard.Modifiers == ModifierKeys.None ||
             key == Key.Left && Keyboard.Modifiers == ModifierKeys.Alt) &&
             (vm.IsStationQueue || vm.Section == "Radio" && radioOption != null))

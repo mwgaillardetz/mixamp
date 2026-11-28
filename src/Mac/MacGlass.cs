@@ -30,18 +30,18 @@ internal static partial class MacTitleBar
         double[][]? boxes;
         try { boxes=System.Text.Json.JsonSerializer.Deserialize<double[][]>(json); }
         catch(System.Text.Json.JsonException) { return; }
-        if(boxes?.Length!=playbackGlass.Length || boxes.Any(b=>b?.Length!=5 || b.Any(n=>!double.IsFinite(n))))return;
+        if(boxes?.Length!=playbackGlass.Length || boxes.Any(b=>b?.Length!=6 || b.Any(n=>!double.IsFinite(n))))return;
         var web=WebView(playerView,objc_getClass("WKWebView"));
         if(web==0)return;
         bool flipped=GetBool(web,sel_registerName("isFlipped"))!=0;
         for(int i=0;i<boxes.Length;i++)
         {
-            var b=boxes[i]; // left, top, width, height, distance from viewport bottom
+            var b=boxes[i]; // left, top, width, height, distance from viewport bottom, CSS corner radius
             var origin=ConvertPoint(materialView,sel_registerName("convertPoint:fromView:"),new(b[0],flipped?b[1]:b[4]),web);
             var far=ConvertPoint(materialView,sel_registerName("convertPoint:fromView:"),new(b[0]+b[2],(flipped?b[1]:b[4])+b[3]),web);
             var frame=new Rect(Math.Min(origin.X,far.X),Math.Min(origin.Y,far.Y),Math.Abs(far.X-origin.X),Math.Abs(far.Y-origin.Y));
             SetFrame(playbackGlass[i],sel_registerName("setFrame:"),frame);
-            SetDouble(playbackGlass[i],sel_registerName("setCornerRadius:"),frame.Height/2);
+            SetDouble(playbackGlass[i],sel_registerName("setCornerRadius:"),Math.Clamp(b[5],0,Math.Min(frame.Width,frame.Height)/2));
         }
     }
 

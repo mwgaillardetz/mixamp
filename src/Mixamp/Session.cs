@@ -63,6 +63,7 @@ sealed partial class Session : INotifyPropertyChanged
     public Scope Scope { get; private set; } = new("", "", "");
     Library Library =>
         Api == null ? throw new IOException("Connect to a library first.") : new(Api, Scope);
+    string[] importRoots = [];
     readonly IPlayback audio;
     readonly CastSession cast=new();
     CancellationTokenSource connection = new(),
@@ -204,11 +205,17 @@ sealed partial class Session : INotifyPropertyChanged
     public Func<Track,bool> IsRowSelected { get; set; } = _ => false;
     public string Now => cast.CurrentSong?.Title ?? Current?.Title ?? "Ready to play";
     public System.Windows.Media.Imaging.BitmapImage? Artwork { get; private set; }
-    public string Byline => cast.CurrentSong is {} remote ? remote.Artist+"   ·   "+remote.Album :
+    public string Byline => cast.CurrentSong is {} remote ? (remote.AlbumId.Length == 0 && remote.Album.Length > 0 ? remote.Artist+"   ·   "+remote.Album : remote.Artist) :
         Current == null
             ? ""
             : Current.ArtistDisplay + "   ·   " + Current.Format.ToUpperInvariant();
     public Track? Current { get; private set; }
+    public string PlayingAlbumId => cast.CurrentSong?.AlbumId ?? Current?.AlbumId ?? "";
+    public string PlayingTrackId => cast.CurrentSong?.Id ?? Current?.Id ?? "";
+    public System.Collections.IEnumerable PlayingQueue => cast.DeviceName == null ? Queue : cast.Songs;
+    public int PlayingQueueIndex => cast.DeviceName != null ? cast.CurrentIndex :
+        (uint)index < Queue.Count && Queue[index].Id == Current?.Id ? index : -1;
+    public string PlayingAlbumTitle => cast.CurrentSong?.Album ?? Current?.Album ?? "";
     public string Clock => Cue.Format(Position);
     public long Position => cast.DeviceName==null ? audio.Position : (long)(cast.Position*1000);
     public bool Seekable => cast.DeviceName==null && Current?.Duration > 0;
@@ -277,7 +284,7 @@ sealed partial class Session : INotifyPropertyChanged
                     or "Play full track once"
                     or "Add to Queue"
                     or "Play Next" => Selected != null,
-                    "Sync" or "Share mapping" or "Radio" or "Playlists" => Api != null,
+                    "Choose import folder…" or "Import music…" or "Sync" or "Share mapping" or "Radio" or "Playlists" => Api != null,
                     _ => true,
                 }
         );
@@ -510,6 +517,7 @@ sealed partial class Session : INotifyPropertyChanged
             candidate = null;
             Scope = new(user, machine, lib.Str("key"));
             LibraryName = lib.Str("title");
+            importRoots = MusicImport.Roots(lib);
             serverName = name;
             owned = owner;
             writable = owner || lib.Str("allowEdit").ToLowerInvariant() is "1" or "true";
@@ -770,22 +778,7 @@ sealed partial class Session : INotifyPropertyChanged
             return;
         try
         {
-            var bytes = await Api.Thumbnail(track.Thumb, ct);
-            var image = await Task.Run(
-                () =>
-                {
-                    using var stream = new MemoryStream(bytes);
-                    var bmp = new System.Windows.Media.Imaging.BitmapImage();
-                    bmp.BeginInit();
-                    bmp.DecodePixelWidth = 96;
-                    bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
-                    bmp.StreamSource = stream;
-                    bmp.EndInit();
-                    bmp.Freeze();
-                    return bmp;
-                },
-                ct
-            );
+            var image = await Thumbnail(Api, track.Thumb, ct);
             ct.ThrowIfCancellationRequested();
             Artwork = image;
             Changed(nameof(Artwork));
@@ -793,6 +786,26 @@ sealed partial class Session : INotifyPropertyChanged
         catch (Exception)
         { /* A missing cover does not change playback. */
         }
+    }
+
+    internal static async Task<System.Windows.Media.Imaging.BitmapImage> Thumbnail(Plex api, string key, CancellationToken ct, bool albumCover = false)
+    {
+        var bytes = await api.Thumbnail(key, ct, albumCover);
+        return await Task.Run(
+            () =>
+            {
+                using var stream = new MemoryStream(bytes);
+                var bmp = new System.Windows.Media.Imaging.BitmapImage();
+                bmp.BeginInit();
+                if (!albumCover) bmp.DecodePixelWidth = 96;
+                bmp.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                bmp.StreamSource = stream;
+                bmp.EndInit();
+                bmp.Freeze();
+                return bmp;
+            },
+            ct
+        );
     }
 
     public Task Preview(Track t, Cue cue) => Start(t, preview: cue);
@@ -1038,6 +1051,10 @@ sealed partial class Session : INotifyPropertyChanged
                 connection.Cancel();
                 sync.Cancel();
                 break;
+            case "Choose import folder…":
+            case "Import music…":
+                await ImportMusic(cmd == "Choose import folder…");
+                break;
             case "Sync":
                 await Sync();
                 break;
@@ -1275,6 +1292,52 @@ sealed partial class Session : INotifyPropertyChanged
                 Status = "Share mapping saved for this library.";
                 break;
         }
+    }
+
+    async Task ImportMusic(bool folderOnly)
+    {
+        var api = Api ?? throw new IOException("Connect to a Plex music library first.");
+        var scope = Scope;
+        var ct = connection.Token;
+        if (importRoots.Length == 0)
+            throw new IOException("Plex didn’t provide any music folders for this library. Check your library access.");
+        var root = importRoots.Length == 1 ? importRoots[0] : importRoots[Dialogs.Choose("Import into music folder", importRoots)];
+        string? ChooseFolder()
+        {
+            var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Choose the local or shared folder for " + root };
+            return dialog.ShowDialog(Application.Current.MainWindow) == true ? dialog.FolderName : null;
+        }
+        if (folderOnly)
+        {
+            if (ChooseFolder() is {} chosen)
+            {
+                Store.Set(scope.Key, "import-folder:" + root, chosen);
+                Status = "Import folder saved.";
+            }
+            return;
+        }
+        var picker = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Import music", Multiselect = true,
+            Filter = "Audio files|" + string.Join(";", MusicImport.Extensions.Select(e => "*" + e))
+        };
+        if (picker.ShowDialog(Application.Current.MainWindow) != true) return;
+        var files = picker.FileNames;
+        var mappings = JsonSerializer.Deserialize<Mapping[]>(Store.Get(scope.Key, "mappings") ?? "[]") ?? [];
+        var folder = MusicImport.SavedFolder(Store, scope, root, mappings);
+        if (folder == null || !Directory.Exists(folder))
+        {
+            folder = ChooseFolder();
+            if (folder == null) return;
+        }
+        ct.ThrowIfCancellationRequested();
+        Store.Set(scope.Key, "import-folder:" + root, folder);
+        IProgress<string> progress = new Progress<string>(text => Status = text);
+        var result = await MusicImport.Run(api, scope, root, folder, files,
+            (i, name) => progress.Report($"Importing {i} of {files.Length} · {name}"), ct);
+        if (Api == api && Section == "Songs" && result.Copied > 0) await Refresh();
+        Status = result.Summary;
+        if (result.Errors.Count > 0) Dialogs.Review("Import results", result.Summary, result.Errors, null);
     }
 
     static Track External(string title, long ms) =>

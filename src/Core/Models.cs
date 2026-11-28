@@ -13,6 +13,9 @@ public record Scope(string Account, string Server, string Library)
     public string Key => JsonSerializer.Serialize(this);
 }
 
+public sealed record AlbumSong(string Id, string Title, int Disc, int Number, string Length);
+public sealed record AlbumCover(string Title, string Artist, string Thumb);
+
 public record Part(string Id, string Key, string File, long Size, string Container);
 
 public record Track(
@@ -60,7 +63,7 @@ public record Track(
             )
         );
 
-    static string CleanKey(string key)
+    internal static string CleanKey(string key)
     {
         if (
             key.Contains('?')

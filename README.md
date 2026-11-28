@@ -17,8 +17,9 @@ Unzip the download and open `Mixamp.exe` on Windows 11 or `Mixamp.app` on macOS 
 - Open **Radio** for Plex stations or build a mix around a few artists or albums. **All stations** takes you back while the queue keeps playing.
 - Choose **Cast → Google Cast** to play the current track and the rest of Up Next on a nearby Cast speaker. Keep Mixamp open while casting. On macOS, **Cast → AirPlay via Mac Sound output** opens Sound settings, where choosing an AirPlay output routes your Mac’s audio to that speaker.
 - Press **Space** to play or pause. Use the arrow keys to browse and **Enter** to play a track.
+- Click **Import music…** in the sidebar on Mac or Windows and choose one or more audio files. On first use, choose the writable folder on this computer that corresponds to the Plex music folder shown. A mounted network share works too. Mixamp remembers that folder for this library, copies the files, and asks Plex to scan it. Artist and album tags determine the destination folders. Existing filenames are skipped. To change the destination, use **Library → Choose import folder…**.
 - Use **Library → Share mapping** to rename files or organize a batch by artist. **Edit → Undo** and **Redo** work for file moves and renames. Deleting tracks from the server is permanent.
-- **View → Themes** includes Bitstream 98, my take on classic Winamp, alongside Dracula, Nord, and Solarized Light. Choose **View → Background visualizer** for a pixel spectrum, mirrored peaks, or a dot matrix behind Now Playing. **Off** is the default.
+- **View → Themes** includes Bitstream 98, my take on classic Winamp, alongside Dracula, Nord, and Solarized Light. Choose **View → Now Playing visualizer** to switch the meter beside the clock between Pixel spectrum, Mirrored peaks, Dot matrix, and Oscilloscope, or turn it off. Click the cover or album title in Now Playing to expand the player around the current track, clock, and visualizer. The larger cover follows playback, with a scrollable Queue or Album list alongside it. The cover loads when you expand the player, and album tracks load when you select Album.
 
 ## Build
 

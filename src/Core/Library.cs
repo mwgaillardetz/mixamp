@@ -91,7 +91,24 @@ public sealed partial class Library(Plex api, Scope scope)
         return changed;
     }
 
-    async Task<List<Track>> WholeAlbum(string path)
+    public async Task<AlbumCover> ReadAlbumCover(string albumId, CancellationToken ct)
+    {
+        var result = await api.Call("/library/metadata/" + Plex.E(albumId), ct: ct);
+        var album = result.Items("Metadata").FirstOrDefault(n => n.Str("ratingKey") == albumId && n.Str("type") == "album")
+            ?? throw new IOException("Plex could not find the playing album.");
+        var section = album.Str("librarySectionID");
+        if (section != "" && section != scope.Library) throw new IOException("The album belongs to another library.");
+        return new(album.Str("title"), album.Str("parentTitle"), Track.CleanKey(album.Str("thumb")));
+    }
+
+    public async Task<AlbumSong[]> ReadAlbumSongs(string albumId, CancellationToken ct)
+    {
+        var tracks = await WholeAlbum("/library/metadata/" + Plex.E(albumId) + "/children", albumId, ct);
+        return tracks.OrderBy(t => t.Disc).ThenBy(t => t.Number)
+            .Select(t => new AlbumSong(t.Id, t.Title, t.Disc, t.Number, t.Length)).ToArray();
+    }
+
+    async Task<List<Track>> WholeAlbum(string path, string? displayAlbum = null, CancellationToken ct = default)
     {
         List<Track> tracks = [];
         int? expected = null;
@@ -99,6 +116,7 @@ public sealed partial class Library(Plex api, Scope scope)
         {
             var response = await api.Call(
                 path + "?X-Plex-Container-Start=" + tracks.Count + "&X-Plex-Container-Size=256"
+                    + (displayAlbum == null ? "" : "&excludeElements=Media"), ct: ct
             );
             var page = response.Items("Metadata").Select(Track.Read).ToList();
             if (response["offset"] != null && response.Num("offset") != tracks.Count)
@@ -110,13 +128,14 @@ public sealed partial class Library(Plex api, Scope scope)
                     throw new IOException("Album size changed during review.");
                 expected = total;
             }
-            if (
-                page.Any(t =>
-                    (t.LibraryId != "" ? t.LibraryId : response.Str("librarySectionID"))
-                    != scope.Library
-                )
-            )
-                throw new IOException("Album scope could not be verified.");
+            foreach (var track in page)
+            {
+                var section = track.LibraryId != "" ? track.LibraryId : response.Str("librarySectionID");
+                if (section != scope.Library && (displayAlbum == null || section != ""))
+                    throw new IOException("Album scope could not be verified.");
+                if (displayAlbum != null && track.AlbumId != displayAlbum)
+                    throw new IOException("The playing album changed.");
+            }
             tracks.AddRange(page);
             if (expected == tracks.Count || expected == null && page.Count < 256)
                 break;

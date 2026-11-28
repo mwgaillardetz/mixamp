@@ -11,13 +11,17 @@ sealed class MacLibrary : IDisposable
 {
     readonly CastSession cast=new();
     string libraryInstance="";
+    int importing;
+    public Func<string[], string[]>? PickMusicFiles { get; set; }
+    public Func<string, string?>? PickMusicFolder { get; set; }
+    public Action<string>? ImportProgress { get; set; }
     TrackMetadata? editor;
     string editorId = "";
     readonly Store store;
     readonly Account account;
     readonly Keychain keychain;
     readonly SemaphoreSlim gate = new(1);
-    sealed record BrowseSession(Plex Server, Scope Scope);
+    sealed record BrowseSession(Plex Server, Scope Scope, string Instance, string[] ImportRoots);
     volatile BrowseSession? browse;
     readonly System.Collections.Concurrent.ConcurrentDictionary<string,PlaylistBrowser> playlistViews=new();
     Scope scope;
@@ -27,8 +31,8 @@ sealed class MacLibrary : IDisposable
     bool owner, candidateOwner;
     sealed record StreamPart(string Name, AudioRelay Relay);
     volatile StreamPart? remote;
-    sealed record Cover(string Id, Plex Server, string Key);
-    volatile Cover? cover;
+    sealed record Cover(string Id, Plex Server, string Key, bool Expanded = false);
+    volatile Cover? cover, albumCover;
     string planId = "";
     Func<Task>? pending;
     List<RadioOption> radioStations = [];
@@ -53,12 +57,12 @@ sealed class MacLibrary : IDisposable
     }
     void SelectLibrary(string id)
     {
-        _ = sections.Single(s => s.Str("key") == id);
+        var importRoots = MusicImport.Roots(sections.Single(s => s.Str("key") == id));
         api?.Dispose(); api = candidate; candidate = null;
         owner = candidateOwner; scope = new(user,machine,id); libraryInstance=Guid.NewGuid().ToString("N");
         playlistViews.Clear();
-        browse = new(api!, scope);
-        editor = null; pending = null; remote?.Relay.Dispose(); remote = null; cover = null;
+        browse = new(api!, scope, libraryInstance, importRoots);
+        editor = null; pending = null; remote?.Relay.Dispose(); remote = null; cover = null; albumCover = null;
         radioStations.Clear(); radioChoices.Clear(); selectedRadio = null;
         store.Set("installation","lastScope",JsonSerializer.Serialize(scope));
     }
@@ -70,17 +74,57 @@ sealed class MacLibrary : IDisposable
         sections = (await candidate.Call("/library/sections",ct:ct)).Items("Directory").ToArray();
         machine = "mixamp-demo"; user = "demo"; candidateOwner = true; SelectLibrary("1");
     }
+    async Task<object> ImportMusic(Request r, CancellationToken ct)
+    {
+        if (Interlocked.Exchange(ref importing, 1) != 0) throw new IOException("An import is already in progress.");
+        try
+        {
+            var session = browse ?? throw new IOException("Connect to a Plex music library first.");
+            if (session.Instance != r.Extra || !session.ImportRoots.Contains(r.Id))
+                throw new IOException("The library changed. Open Import music again.");
+            if (PickMusicFiles == null || PickMusicFolder == null) throw new IOException("Open the desktop app to import music.");
+            if (r.Action == "importFolder")
+            {
+                var picked = PickMusicFolder("Choose the local or mounted folder for " + r.Id);
+                if (picked == null) return new { canceled = true };
+                store.Set(session.Scope.Key, "import-folder:" + r.Id, picked);
+                return new { summary = "Import folder saved." };
+            }
+            var files = PickMusicFiles(MusicImport.Extensions);
+            if (files.Length == 0) return new { canceled = true };
+            var mapping = JsonSerializer.Deserialize<Mapping>(store.Get(session.Scope.Key, "mount") ?? "null");
+            var folder = MusicImport.SavedFolder(store, session.Scope, r.Id, mapping == null ? [] : [mapping]);
+            if (folder == null || !Directory.Exists(folder))
+            {
+                folder = PickMusicFolder("Choose the local or mounted folder for " + r.Id);
+                if (folder == null) return new { canceled = true };
+            }
+            if (browse != session) throw new IOException("The library changed. Open Import music again.");
+            store.Set(session.Scope.Key, "import-folder:" + r.Id, folder);
+            var result = await MusicImport.Run(session.Server, session.Scope, r.Id, folder, files,
+                (i, name) => ImportProgress?.Invoke($"Importing {i} of {files.Length} · {name}"), ct);
+            return result;
+        }
+        finally { Volatile.Write(ref importing, 0); }
+    }
+
     public async Task<object> Command(Request r,CancellationToken ct)
     {
         // Preferences can be saved while a Plex request is in flight.
         if (r.Action=="setting")
         {
-            if (r.Id is not ("eq" or "columns" or "bars" or "theme" or "font" or "glass" or "songSort" or "visualizerBackground")) throw new ArgumentException();
-            if (r.Id=="visualizerBackground" && !VisualizerStyles.All.Contains(r.Value)) throw new ArgumentException("Unknown visualizer.");
+            if (r.Id is not ("eq" or "columns" or "theme" or "font" or "glass" or "songSort" or "nowPlayingVisualizer")) throw new ArgumentException();
+            if (r.Id=="nowPlayingVisualizer" && !VisualizerStyles.All.Contains(r.Value)) throw new ArgumentException("Unknown visualizer.");
             if (r.Id=="font" && r.Value is not ("ubuntu" or "theme")) throw new ArgumentException("Unknown font.");
             if (r.Id=="theme" && ThemeCatalog.All.All(t=>t.Name!=r.Value)) throw new ArgumentException("Unknown theme.");
             store.Set("installation",r.Id,r.Value); return true;
         }
+        if (r.Action == "importLocations")
+        {
+            var session = browse ?? throw new IOException("Connect to a Plex music library first.");
+            return new { instance = session.Instance, roots = session.ImportRoots };
+        }
+        if (r.Action is "importMusic" or "importFolder") return await ImportMusic(r, ct);
         if (r.Action=="castDevices")
         {
             var instance=libraryInstance;
@@ -88,17 +132,27 @@ sealed class MacLibrary : IDisposable
         }
         if (r.Action=="castControl")await cast.Control(r.Id);
         if (r.Action is "castControl" or "castState")
-            return new {device=cast.DeviceName,playing=cast.Playing,song=cast.CurrentSong,seconds=cast.Position};
+            return new {device=cast.DeviceName,playing=cast.Playing,song=cast.CurrentSong,index=cast.CurrentIndex,seconds=cast.Position};
         if (r.Action=="soundOutput")
         {
             using var settings=System.Diagnostics.Process.Start("/usr/bin/open","x-apple.systempreferences:com.apple.Sound-Settings.extension");
             return true;
         }
         if (r.Action == "eq") return ToneProfile.Choose(r.Value,r.Extra);
-        if (r.Action is "songs" or "playlists" or "playlist" or "openPlaylist" or "closePlaylist")
+        if (r.Action is "songs" or "playlists" or "playlist" or "openPlaylist" or "closePlaylist" or "albumCover" or "albumSongs")
         {
             var session = browse ?? throw new IOException("Connect to Plex first.");
             var library = new Library(session.Server,session.Scope);
+            if (r.Action=="albumSongs") return await library.ReadAlbumSongs(r.Id,ct);
+            if (r.Action=="albumCover")
+            {
+                var album = await library.ReadAlbumCover(r.Id,ct);
+                ct.ThrowIfCancellationRequested();
+                if (session != browse) throw new IOException("The library changed.");
+                var art = album.Thumb.Length == 0 ? null : new Cover(Guid.NewGuid().ToString("N"),session.Server,album.Thumb,true);
+                albumCover = art;
+                return new { album.Title,album.Artist,artwork=art==null ? null : "/artwork/"+art.Id };
+            }
             if(r.Action=="openPlaylist"){
                 var view=Guid.NewGuid().ToString("N");
                 playlistViews[view]=new(library,r.Id); return view;
@@ -240,8 +294,8 @@ sealed class MacLibrary : IDisposable
                     else if (cover?.Key != track.Thumb) cover = new(Guid.NewGuid().ToString("N"),api!,track.Thumb);
                     return new { url="/audio/"+remote.Name, cue=playCue, track, artwork=cover == null ? null : "/artwork/"+cover.Id };
                 case "launchSongs": return (object?)store.ReadLaunchSongs(scope,r.Id,r.Extra=="-1") ?? false;
-                case "config": return new { eq=store.Get("installation","eq") ?? "Auto", columns=store.Get("installation","columns"),bars=store.Get("installation","bars") != "off",
-                    visualizerStyles=VisualizerStyles.All, visualizerBackground=VisualizerStyles.Resolve(store.Get("installation","visualizerBackground")),
+                case "config": return new { eq=store.Get("installation","eq") ?? "Auto", columns=store.Get("installation","columns"),
+                    visualizerStyles=VisualizerStyles.All, nowPlayingVisualizer=VisualizerStyles.Read(store,"bars"),
                     songSort=store.Get("installation","songSort"), themes=ThemeCatalog.All, theme=ThemeCatalog.Resolve(store.Get("installation","theme")).Name,
                     glass=store.Get("installation","glass")=="on", ubuntuFont=store.Get("installation","font") == "ubuntu" };
                 case "review": return await Review(r);
@@ -283,10 +337,11 @@ sealed class MacLibrary : IDisposable
     public async Task<IResult> Artwork(string id,CancellationToken ct)
     {
         var current = cover;
+        if (current?.Id != id) current = albumCover;
         if (current == null || current.Id != id) return Results.NotFound();
         try
         {
-            var bytes = await current.Server.Thumbnail(current.Key,ct);
+            var bytes = await current.Server.Thumbnail(current.Key,ct,current.Expanded);
             string? mime = bytes switch
             {
                 [0xff,0xd8,0xff,..] => "image/jpeg",

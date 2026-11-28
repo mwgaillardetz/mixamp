@@ -49,12 +49,13 @@ public sealed class Plex : IDisposable
             add(header.Key, header.Value.Single());
     }
 
-    public async Task<byte[]> Thumbnail(string key, CancellationToken ct)
+    public async Task<byte[]> Thumbnail(string key, CancellationToken ct, bool albumCover = false)
     {
         Resolve(key);
+        string sizing = albumCover ? "width=960&height=960&minSize=0&upscale=0" : "width=144&height=144&minSize=1";
         using var request = new HttpRequestMessage(
             HttpMethod.Get,
-            Resolve("/photo/:/transcode?width=144&height=144&minSize=1&url=" + E(key))
+            Resolve("/photo/:/transcode?" + sizing + "&url=" + E(key))
         );
         using var response = await client.SendAsync(
             request,
@@ -62,7 +63,7 @@ public sealed class Plex : IDisposable
             ct
         );
         response.EnsureSuccessStatusCode();
-        const int max = 256 * 1024;
+        int max = albumCover ? 4 * 1024 * 1024 : 256 * 1024;
         using var stream = await response.Content.ReadAsStreamAsync(ct);
         using var buffer = new MemoryStream();
         byte[] block = new byte[8192];

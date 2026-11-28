@@ -27,6 +27,7 @@ class Library:
         self.root, self.count, self.options = root, count, options
         self.lock = threading.RLock()
         self.deleted, self.changes, self.playlists = set(), {}, {}
+        self.last_scan = ""
         self.delete_requests = 0
         self.retry_attempts = 0
         self.redirect_hits = 0
@@ -115,7 +116,12 @@ def handler(lib):
             if path == "/identity":
                 return self.respond(200, dict(machineIdentifier="mixamp-demo"))
             if path == "/library/sections":
-                return self.respond(200, dict(Directory=[dict(type="artist", key="1", title="Demo · Listening room")]))
+                return self.respond(200, dict(Directory=[dict(type="artist", key="1", title="Demo · Listening room", Location=[dict(path="/demo")])]))
+            if path == "/library/sections/1/refresh":
+                lib.last_scan = q.get("path", "/demo")
+                return self.respond(200 if lib.last_scan == "/demo" or lib.last_scan.startswith("/demo/") else 400)
+            if path == "/fixture/scan":
+                return self.respond(200, dict(path=lib.last_scan))
             if path == "/:/prefs":
                 return self.respond(200, dict(Setting=[dict(id="allowMediaDeletion", value=not lib.options.deny_writes)]))
             if path == "/:/timeline":
@@ -184,6 +190,11 @@ def handler(lib):
                 return self.respond(403)
             if path == "/hubs/sections/1":
                 return self.respond(200, {"Hub": [] if lib.options.no_station else [{"context": "hub.music.stations", "Metadata": [{"title": "Demo · Library Radio", "key": "/demo/station"}]}]})
+            if path in ("/library/metadata/a", "/library/metadata/b"):
+                album = path.rsplit("/", 1)[1]
+                return self.respond(200, dict(Metadata=[dict(type="album", ratingKey=album, librarySectionID="1",
+                    title="Room Tapes" if album == "a" else "Studio B", parentTitle=lib.artist[album],
+                    thumb="/library/metadata/a/thumb/1" if album == "a" else "")]))
             if path in ("/library/metadata/g", "/library/metadata/v"):
                 return self.respond(200, dict(Metadata=[dict(Stations=dict(Metadata=[] if lib.options.no_station else [dict(title="Demo · Artist Radio", key="/demo/station")]))]))
             if match := re.fullmatch(r"/library/metadata/(\d+)/nearest",path):
