@@ -587,7 +587,8 @@ function drawBands(canvas,style){
     c.strokeStyle=spectrumInk;c.lineWidth=1.75*scale;c.globalAlpha=.9;c.lineJoin="round";c.stroke();return;
   }
   analyser.getByteFrequencyData(fft);
-  const mirror=style==="Mirrored peaks",bands=24,levels=8,slot=w/bands,step=h/(mirror?2*levels:levels);
+  const bands=currentTheme==="Bitstream 98"?24:52;
+  const mirror=style==="Mirrored peaks",levels=8,slot=w/bands,step=h/(mirror?2*levels:levels);
   for(let i=0;i<bands;i++){
     const bin=Math.max(1,Math.round((fft.length-1)**(i/(bands-1))));
     const lit=Math.round(fft[bin]*levels/255);
