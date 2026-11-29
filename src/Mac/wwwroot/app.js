@@ -137,7 +137,7 @@ function show(name,rows,id=""){
   playlistView="";clearTimeout(searchDelay);
   ++radioView;songCount=0;resetSongRequests();
   const browsing=name==="Radio" && !id;
-  $("filter").hidden=name!=="Songs" || !!id;
+  $("importMusic").hidden=$("filter").hidden=name!=="Songs" || !!id;
   $("radioPane").hidden=!browsing;grid.hidden=browsing;$("search").hidden=browsing;
   $("radio").classList.toggle("active",browsing);
   section=name;listId=id;source=rows;const songs=name==="Songs" && !id;sort=songs?songSort:"";direction=songs?songDirection:1;$("queueBack").hidden=!(inQueue()&&stationName);$("heading").textContent=inQueue()&&stationName?stationName+" · Up Next":name;$("search").value="";

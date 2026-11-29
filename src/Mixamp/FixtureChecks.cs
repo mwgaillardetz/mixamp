@@ -284,7 +284,7 @@ public partial class MainWindow
                     throw new IOException("The bundled font did not load: "+name);
             }
             await vm.Run("Radio");
-            if (!RadioPane.IsVisible || Songs.IsVisible || !StationList.Children.OfType<Button>().Any(b => Equals(b.Content, "Artist Mix Builder")))
+            if (ImportMusicButton.IsVisible || !RadioPane.IsVisible || Songs.IsVisible || !StationList.Children.OfType<Button>().Any(b => Equals(b.Content, "Artist Mix Builder")))
                 throw new IOException("Radio navigation did not open the station browser.");
             await OpenRadioChoices(vm.Stations.Single(s => s.Kind == "artist"));
             RadioChoicesList.SelectedIndex = 0;
@@ -381,7 +381,7 @@ public partial class MainWindow
             await vm.Run("Radio");
             await vm.PlayRadio(vm.Stations.First(s => s.Kind == "station"), []);
             UpdateLayout();
-            if (!QueueBack.IsVisible || !Songs.IsVisible || Songs.Items.Count == 0 || !ReferenceEquals(vm.Rows,vm.Queue))
+            if (ImportMusicButton.IsVisible || !QueueBack.IsVisible || !Songs.IsVisible || Songs.Items.Count == 0 || !ReferenceEquals(vm.Rows,vm.Queue))
                 throw new IOException("Starting a station did not open the live queue.");
             await vm.Run("Radio");
             if (!RadioPane.IsVisible || QueueBack.IsVisible || vm.Queue.Count == 0)

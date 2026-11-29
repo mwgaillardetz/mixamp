@@ -300,7 +300,7 @@ public partial class MainWindow : Window
         vm.PropertyChanged += (_, e) =>
         {
             if(e.PropertyName==nameof(vm.Selected))RefreshDetails();
-            if(e.PropertyName==nameof(vm.Section))SearchField.Visibility=vm.Section=="Songs"?Visibility.Visible:Visibility.Collapsed;
+            if(e.PropertyName==nameof(vm.Section))ImportMusicButton.Visibility=SearchField.Visibility=vm.Section=="Songs"?Visibility.Visible:Visibility.Collapsed;
             if (e.PropertyName == nameof(vm.Now)) RefreshAlbum();
             if (e.PropertyName == nameof(vm.Section))
                 foreach (Button link in Sources.Children)
