@@ -23,7 +23,13 @@ internal static class Program
             "Library","Application Support","Mixamp");
         using var library = new MacLibrary(profile,allowKeychainPrompt:!fixture && !checkWindow);
         string root = Path.Combine(AppContext.BaseDirectory,"wwwroot");
-        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { ContentRootPath=AppContext.BaseDirectory,WebRootPath=root });
+        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
+        {
+            ContentRootPath = AppContext.BaseDirectory,
+            WebRootPath = root,
+            // The app bundle is immutable. Starting a configuration watcher can block the macOS UI thread.
+            Args = ["--hostBuilder:reloadConfigOnChange=false"]
+        });
         builder.Logging.ClearProviders();
         builder.WebHost.UseKestrel(o=>o.Listen(IPAddress.Loopback,0));
         var web = builder.Build();

@@ -2,6 +2,48 @@ namespace Mixamp;
 
 public partial class MainWindow
 {
+    async void PlayExpandedTrack(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if(ItemsControl.ContainerFromElement(PlayerRows,e.OriginalSource as DependencyObject) is not ListBoxItem row)return;
+        try { await vm.PlayExpanded(PlayerRows.ItemContainerGenerator.IndexFromContainer(row),row.DataContext); }
+        catch(Exception ex){vm.Status=Session.Message(ex);}
+    }
+
+    void ToggleDetails(object sender,RoutedEventArgs e)
+    {
+        Inspector.Visibility=Inspector.IsVisible?Visibility.Collapsed:Visibility.Visible;
+        RefreshDetails();
+    }
+    CancellationTokenSource? detailRequest;
+    async void RefreshDetails()
+    {
+        detailRequest?.Cancel();
+        DetailArt.Source=null;DetailRange.Text="";
+        if(!Inspector.IsVisible || vm.Api is not {} api || vm.Selected is not {} track || track.Id=="")return;
+        using var request=new CancellationTokenSource();
+        detailRequest=request;
+        try
+        {
+            var cue=await new Library(api,vm.Scope).PlaybackCue(vm.Store,track,request.Token);
+            request.Token.ThrowIfCancellationRequested();
+            DetailRange.Text=$"Playback range  {Cue.Format(cue.Start??0)} – {Cue.Format(cue.End??track.Duration)}";
+            if(track.Thumb.Length>0)
+            {
+                var image=await Session.Thumbnail(api,track.Thumb,request.Token);
+                if(!request.IsCancellationRequested)DetailArt.Source=image;
+            }
+        }
+        catch(OperationCanceledException) when(request.IsCancellationRequested) { }
+        catch(Exception ex){if(!request.IsCancellationRequested)vm.Status=Session.Message(ex);}
+        finally{if(detailRequest==request)detailRequest=null;}
+    }
+
+    async void ChangeSearchField(object sender,SelectionChangedEventArgs e)
+    {
+        if(vm==null || SearchField.SelectedItem is not ComboBoxItem choice)return;
+        vm.SearchField=(string)choice.Tag;
+        if(vm.Section=="Songs")await vm.Refresh();
+    }
     bool albumExpanded;
     (Plex? Api, string Id) shownAlbum;
     CancellationTokenSource? albumRequest;

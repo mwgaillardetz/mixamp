@@ -108,7 +108,13 @@ public sealed partial class Library(Plex api, Scope scope)
             .Select(t => new AlbumSong(t.Id, t.Title, t.Disc, t.Number, t.Length)).ToArray();
     }
 
-    async Task<List<Track>> WholeAlbum(string path, string? displayAlbum = null, CancellationToken ct = default)
+    public async Task<Track[]> ReadAlbumQueue(string albumId, CancellationToken ct)
+    {
+        var tracks = await WholeAlbum("/library/metadata/" + Plex.E(albumId) + "/children", albumId, ct, includeMedia:true);
+        return tracks.OrderBy(t => t.Disc).ThenBy(t => t.Number).ToArray();
+    }
+
+    async Task<List<Track>> WholeAlbum(string path, string? displayAlbum = null, CancellationToken ct = default, bool includeMedia = false)
     {
         List<Track> tracks = [];
         int? expected = null;
@@ -116,7 +122,7 @@ public sealed partial class Library(Plex api, Scope scope)
         {
             var response = await api.Call(
                 path + "?X-Plex-Container-Start=" + tracks.Count + "&X-Plex-Container-Size=256"
-                    + (displayAlbum == null ? "" : "&excludeElements=Media"), ct: ct
+                    + (displayAlbum == null || includeMedia ? "" : "&excludeElements=Media"), ct: ct
             );
             var page = response.Items("Metadata").Select(Track.Read).ToList();
             if (response["offset"] != null && response.Num("offset") != tracks.Count)

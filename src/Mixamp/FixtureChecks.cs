@@ -273,6 +273,16 @@ public partial class MainWindow
             await vm.Run("Demo");
             if (Songs.Items.Count == 0)
                 throw new IOException("No demo rows realized.");
+            if(vm.SortColumn!=nameof(Track.Artist) || vm.Descending ||
+                Songs.Columns.Single(c=>c.SortMemberPath==nameof(Track.ArtistDisplay)).Visibility!=Visibility.Collapsed)
+                throw new IOException("Songs should open with album artist sorted A–Z.");
+            foreach(var name in new[]{"Ubuntu","Barlow","Atkinson Hyperlegible Next"})
+            {
+                fontMenu.Items.Cast<MenuItem>().Single(m=>Equals(m.Header,name)).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                if(!new Typeface(FontFamily,FontStyles.Normal,FontWeights.Normal,FontStretches.Normal).TryGetGlyphTypeface(out var face)
+                    || !face.FamilyNames.Values.Contains(name))
+                    throw new IOException("The bundled font did not load: "+name);
+            }
             await vm.Run("Radio");
             if (!RadioPane.IsVisible || Songs.IsVisible || !StationList.Children.OfType<Button>().Any(b => Equals(b.Content, "Artist Mix Builder")))
                 throw new IOException("Radio navigation did not open the station browser.");
@@ -350,8 +360,7 @@ public partial class MainWindow
                 using var stream = File.Create(Path.Combine(destination, name + ".png"));
                 png.Save(stream);
             }
-            ubuntuFont.IsChecked = true;
-            ubuntuFont.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            fontMenu.Items.Cast<MenuItem>().Single(m => Equals(m.Tag,"ubuntu")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             Apply("Bitstream 98");
             foreach (var family in new[] { Songs.FontFamily, libraryMenu.FontFamily, TrackDisplay.FontFamily })
             {
@@ -359,11 +368,10 @@ public partial class MainWindow
                     .TryGetGlyphTypeface(out var glyphs) || !glyphs.FamilyNames.Values.Contains("Ubuntu"))
                     throw new IOException("The Ubuntu option did not load the bundled font.");
             }
-            ubuntuFont.IsChecked = false;
-            ubuntuFont.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            fontMenu.Items.Cast<MenuItem>().Single(m => Equals(m.Tag,"theme")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             if (FontFamily.Source != (SystemParameters.HighContrast ? "Segoe UI" : "Tahoma") ||
                 vm.Store.Get("installation","font") != "theme")
-                throw new IOException("Turning off Ubuntu did not restore the theme font.");
+                throw new IOException("Selecting Theme font did not restore the theme font.");
             var selectedTrack = (Mixamp.Core.Track)selected;
             await ExerciseEditor(selectedTrack);
             var scroll = VisualChildren<System.Windows.Controls.Primitives.ScrollBar>(Songs)

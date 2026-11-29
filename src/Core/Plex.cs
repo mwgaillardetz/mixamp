@@ -11,7 +11,7 @@ public sealed class Plex : IDisposable
 
     public static string E(string value) => Uri.EscapeDataString(value);
 
-    public Plex(Uri origin, string identifier, string? token = null)
+    public Plex(Uri origin, string identifier, string? token = null, bool requestXml = false)
     {
         if (origin.Scheme != "https" && !(origin.IsLoopback && origin.Scheme == "http"))
             throw new ArgumentException("Use a secure Plex connection.");
@@ -20,7 +20,7 @@ public sealed class Plex : IDisposable
         {
             Timeout = TimeSpan.FromSeconds(20),
         };
-        client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
+        client.DefaultRequestHeaders.Accept.ParseAdd(requestXml ? "application/xml" : "application/json");
         client.DefaultRequestHeaders.Add("X-Plex-Product", "Mixamp");
         client.DefaultRequestHeaders.Add("X-Plex-Client-Identifier", identifier);
         if (token != null)

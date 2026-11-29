@@ -69,11 +69,6 @@ input[type=range]{accent-color:var(--accent)}.body{flex:1;display:flex;min-heigh
 #classicTitle{display:none}
 input,select,textarea,dialog{color:var(--ink);background-color:var(--paper)}
 #grid{background:var(--paper)}
-#menu .themeFolder{font-weight:700;padding:6px 10px;min-width:165px}
-#menu .themeChoice{padding-left:26px;white-space:nowrap;text-align:left}
-#menu .themeChoice[aria-checked=true]{font-weight:600;color:var(--accent)}
-#menu [role=menuitemcheckbox]::before{content:"";display:inline-block;width:1.3em;color:var(--accent)}
-#menu [role=menuitemcheckbox][aria-checked=true]::before{content:"✓"}
 :root[data-theme="Phosphor FM"]{font-family:Menlo,Consolas,monospace}
 :root[data-theme="Bitstream 98"]{font-family:Tahoma,Geneva,sans-serif}
 [data-theme="Bitstream 98"] #classicTitle{display:flex;align-items:center;justify-content:center;height:21px;flex-shrink:0;
@@ -99,7 +94,6 @@ input,select,textarea,dialog{color:var(--ink);background-color:var(--paper)}
 [data-theme="Bitstream 98"] .row{color:var(--accent);font-family:Arial,sans-serif}
 [data-theme="Bitstream 98"] .row.selected{color:white}
 [data-theme="Bitstream 98"] .toolbar button,[data-theme="Bitstream 98"] .toolbar input{border-radius:0}
-:root.ubuntuFont,.ubuntuFont .row,.ubuntuFont .record,.ubuntuFont:not([data-theme="Bitstream 98"]) .deck time{font-family:Ubuntu,sans-serif}
 @media(forced-colors:active){#classicTitle{forced-color-adjust:auto}}
 ::-webkit-scrollbar{width:12px;height:12px}
 ::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:var(--side)}
@@ -162,3 +156,51 @@ input,select,textarea,dialog{color:var(--ink);background-color:var(--paper)}
 .playerIndex,.playerLength{color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
 .playerIndex{min-width:2.4ch;text-align:right}
 .playerTitle{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* Compact library chrome inherits the active theme, including its glass surfaces. */
+:root:not([data-theme="Bitstream 98"]) header{padding:4px 14px;gap:12px}
+:root:not([data-theme="Bitstream 98"]) .deck{padding:2px 10px;gap:0 12px;grid-template-columns:minmax(0,1fr) minmax(38px,13%)}
+:root:not([data-theme="Bitstream 98"]) .deck:has(#bars[hidden]){grid-template-columns:minmax(0,1fr)}
+:root:not([data-theme="Bitstream 98"]) #cover{width:26px;height:26px}
+:root:not([data-theme="Bitstream 98"]) .deck #seek{height:10px}
+:root:not([data-theme="Bitstream 98"]) .deck #bars{height:18px}
+aside{width:156px;padding:12px 8px}
+.brand{font-size:16px;gap:7px;margin:0 6px 14px}.brand img{width:22px;height:22px}
+.navHeading,aside summary{font-size:11px;font-weight:650;letter-spacing:.045em;color:var(--muted);margin:15px 4px 4px;padding:0}
+.nav,#lists button{padding:6px 8px;border-radius:4px}
+.nav:hover,#lists button:hover{background:var(--tint)}
+.toolbar{flex-wrap:wrap;gap:6px;padding:10px 12px;border-bottom:1px solid var(--line)}
+.libraryTitle{margin-right:auto;min-width:70px}.libraryTitle h1{font-size:19px}.libraryTitle small{font-size:11px;color:var(--muted)}
+.toolbar input{width:clamp(98px,16vw,210px)}.toolbar select{padding:4px;border:1px solid var(--line);border-radius:4px}
+#inspect[aria-expanded=true]{background:var(--tint)}
+.row{height:24px;position:relative;border-bottom:1px solid color-mix(in srgb,var(--line) 42%,transparent)}
+.row span{padding:3px 8px}.row [data-field=title]{font-weight:600}
+.row :is([data-field=album],[data-field=artist],[data-field=artistDisplay]){color:var(--muted)}
+#head [data-field=length],.row [data-field=length]{text-align:right;font-variant-numeric:tabular-nums}
+.row.selected,.glass .row.selected{background:color-mix(in srgb,var(--accent) 16%,var(--paper))}
+.row.current::after{content:"";position:absolute;left:1px;top:7px;height:9px;width:3px;border-radius:2px;background:var(--accent)}
+#inspector{flex:0 0 clamp(180px,20vw,260px);padding:14px;overflow:auto;background:var(--paper);border-left:1px solid var(--line);overflow-wrap:anywhere}
+#inspector h2{font-size:15px;margin:0 0 12px}#inspector h3{margin:8px 0 2px;font-size:17px}
+#detailArtist,#detailPrompt,#detailFacts dt{color:var(--muted)}
+#detailArtist{margin:0}#detailFacts dt{margin:9px 0 2px;font-size:11px;font-weight:600}
+#detailFacts dd{margin:0}#detailArt{width:min(100%,162px);aspect-ratio:1;object-fit:contain}
+#sourceState{color:var(--ink);white-space:nowrap}
+footer{justify-content:flex-start;font-size:11px;min-height:26px}#collectionCount{white-space:nowrap}
+@media(max-width:900px){.toolbar{gap:4px;padding:6px 8px}.toolbar button{padding:4px 6px}aside{width:136px}.volume input{width:60px}}
+
+#sourceName:not([hidden]){display:block;font-weight:600;margin:6px 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#detailFacts dd{white-space:pre-line}
+
+@font-face{font-family:Barlow;src:url("fonts/Barlow-Regular.ttf");font-weight:400;font-display:swap}
+@font-face{font-family:Barlow;src:url("fonts/Barlow-SemiBold.ttf");font-weight:500 600;font-display:swap}
+@font-face{font-family:Barlow;src:url("fonts/Barlow-Bold.ttf");font-weight:700;font-display:swap}
+@font-face{font-family:"Atkinson Hyperlegible Next";src:url("fonts/AtkinsonHyperlegibleNext.ttf");font-weight:200 800;font-display:swap}
+:root[data-font=ubuntu]{--ui-font:Ubuntu,sans-serif}
+:root[data-font=barlow]{--ui-font:Barlow,sans-serif}
+:root[data-font=atkinson]{--ui-font:"Atkinson Hyperlegible Next",sans-serif}
+:root[data-font]:not([data-font=theme]),:root[data-font]:not([data-font=theme]) :is(.row,.record){font-family:var(--ui-font)}
+:root.boldText,:root.boldText :is(button,input,select,textarea,.row span){font-weight:700}
+:root button,:root #head button,:root #menu button,:root #radioPane button,:root #lists button,:root .toolbar button,:root .nav{border-radius:9px}
+:root .transport button,:root #play,:root #cast{border-radius:999px}
+#playerRows li{cursor:pointer;user-select:none}
+#playerRows li:hover{background:var(--tint)}

@@ -6,13 +6,15 @@ const fields = [
   ["album","Album",160],["genre","Genre",100],["disc","Disc",48],["number","#",52],
   ["year","Year",58],["length","Time",65],["filePath","File path",300],["format","Format",78],["bitrate","kbps",62]
 ];
-let columns = new Set(["title","artistDisplay","album","length"]), source=[], visible=[], lists=[], queue=[];
-let selection=new Set(), anchor=-1, cursor=-1, section="Songs", listId="", sort="title", direction=1, playing=null, queueAt=-1;
-let connected=false, songCount=0, songRequest=0, scrollTimer, reconnecting, opening;
+let columns = new Set(["title","artist","album","length"]), source=[], visible=[], lists=[], queue=[];
+let selection=new Set(), anchor=-1, cursor=-1, section="Songs", listId="", sort="artist", direction=1, playing=null, queueAt=-1;
+let canDelete=false, connected=false, songCount=0, songRequest=0, scrollTimer, reconnecting, opening;
+const rowHeight=24;
+let collectionTotal=null, exactCount=true;
 const songPageSize=128, songPages=new Map(), pendingSongs=new Map();
 let missingSongs=new Set(), connectionMessage="", retryOffset;
 const songErrors=new Map();
-let songSort="title", songDirection=1, sortSaved=Promise.resolve();
+let songSort="artist", songDirection=1, sortSaved=Promise.resolve();
 let glassWanted=false, meterStyle="Pixel spectrum", visualizerStyles=[];
 let themes=[], currentTheme="", spectrumInk="#16696B";
 let eqMode="Auto", ctx, filters, preamp, analyser, fft, waveform, frame=0, lastFrame=0, sequence=0, eqSeq=0, clipEnd=null;
@@ -41,7 +43,8 @@ function applyTheme(entry) {
   const root=document.documentElement;
   root.dataset.theme=entry.name;
   for(const [key,value] of Object.entries(entry.palette))root.style.setProperty("--"+key,value);
-  root.style.colorScheme=["Silver Halide","Cyanotype"].includes(entry.name)?"light":"dark";
+  const [r,g,b]=entry.palette.paper.slice(1).match(/../g).map(hex=>parseInt(hex,16));
+  root.style.colorScheme=(.2126*r+.7152*g+.0722*b)>145?"light":"dark";
   syncGlass();
   const classic=entry.name==="Bitstream 98", seek=$("seek");
   const seekParent=document.querySelector(classic?"header":".deck");
@@ -76,51 +79,10 @@ async function chooseTheme(name){
   await call("setting",{id:"theme",value:name});
   applyTheme(themes.find(entry=>entry.name===name));
 }
-$("view").onclick=()=>{
-  const anchor=$("view").getBoundingClientRect();
-  const folder=document.createElement("details"), heading=document.createElement("summary");
-  heading.textContent="Themes";heading.className="themeFolder";folder.append(heading);
-  for(const entry of themes){
-    const choice=document.createElement("button");
-    choice.className="themeChoice";choice.setAttribute("role","menuitemradio");
-    const active=entry.name===currentTheme;
-    choice.setAttribute("aria-checked",String(active));choice.textContent=(active?"✓　":"　　")+entry.name;
-    choice.title=entry.description;
-    choice.onclick=run(async()=>{
-      menu.hidden=true;$("view").focus();
-      await chooseTheme(entry.name);
-    });
-    folder.append(choice);
-  }
-  heading.onkeydown=e=>{
-    if(e.key==="ArrowRight"||e.key==="ArrowLeft"){e.preventDefault();folder.open=e.key==="ArrowRight";}
-  };
-  const font=document.createElement("button"), root=document.documentElement;
-  const enabled=root.classList.contains("ubuntuFont");
-  font.setAttribute("role","menuitemcheckbox");font.setAttribute("aria-checked",String(enabled));
-  font.textContent="Use Ubuntu font";
-  font.onclick=run(async()=>{
-    menu.hidden=true;$("view").focus();
-    await call("setting",{id:"font",value:enabled?"theme":"ubuntu"});
-    root.classList.toggle("ubuntuFont",!enabled);
-  });
-  const glass=document.createElement("button");glass.setAttribute("role","menuitemcheckbox");
-  glass.setAttribute("aria-checked",String(glassWanted));glass.textContent="Glass appearance";
-  glass.onclick=run(async()=>{menu.hidden=true;$("view").focus();await toggleGlass();});
-  const backgrounds=document.createElement("details"), caption=document.createElement("summary");
-  caption.textContent="Now Playing visualizer";backgrounds.append(caption);
-  for(const style of visualizerStyles){
-    const choice=document.createElement("button");
-    choice.textContent=style;choice.setAttribute("role","menuitemradio");
-    choice.setAttribute("aria-checked",String(style===meterStyle));
-    choice.onclick=run(async()=>{menu.hidden=true;$("view").focus();await chooseMeter(style);});
-    backgrounds.append(choice);
-  }
-  menu.replaceChildren(folder,backgrounds,font,glass);menu.hidden=false;
-  const position=()=>{menu.style.left=Math.max(2,Math.min(anchor.left,innerWidth-menu.offsetWidth-4))+"px";
-    menu.style.top=Math.max(2,Math.min(anchor.bottom+2,innerHeight-menu.offsetHeight-4))+"px";};
-  backgrounds.ontoggle=folder.ontoggle=position;position();heading.focus();
-};
+const fontChoices={ubuntu:"Ubuntu",barlow:"Barlow",atkinson:"Atkinson Hyperlegible Next",theme:"Theme font"};
+function applyFont(key){
+  document.documentElement.dataset.font=Object.hasOwn(fontChoices,key)?key:"ubuntu";
+}
 function ask(title,{value,choices,lines}={}){
   const dlg=$("review"),body=$("reviewBody"); body.replaceChildren();dlg.querySelector("h2").textContent=title;
   let control;
@@ -138,7 +100,7 @@ function ask(title,{value,choices,lines}={}){
 function headers(){
   const shown=fields.filter(f=>columns.has(f[0]));grid.style.setProperty("--cols",shown.map(f=>"minmax("+f[2]+"px,"+(f[0]==="title"?2:1)+"fr)").join(" "));
   grid.style.setProperty("--width",shown.reduce((n,f)=>n+f[2],0)+"px");$("head").replaceChildren();
-  for(const [key,label] of shown){const b=document.createElement("button");b.textContent=label+(sort===key?(direction===1?" ↑":" ↓"):"");b.onclick=run(async()=>{
+  for(const [key,label] of shown){const b=document.createElement("button");b.dataset.field=key;b.textContent=label+(sort===key?(direction===1?" ↑":" ↓"):"");b.onclick=run(async()=>{
       direction=sort===key?-direction:1;sort=key;
       if(section==="Songs" && !listId){
         songSort=sort;songDirection=direction;
@@ -165,7 +127,7 @@ function refreshView(){
 function ranged(){return inSongs() || !!listId;}
 function rowCount(){return ranged()?songCount:visible.length;}
 function resetRows(){
-  selection.clear();anchor=cursor=-1;grid.scrollTop=0;$("spacer").style.height=rowCount()*26+"px";headers();render();
+  selection.clear();anchor=cursor=-1;grid.scrollTop=0;$("spacer").style.height=rowCount()*rowHeight+"px";headers();render();
 }
 let playlistView="",rangeQuery="";
 let radioView=0, radioQueue="", stationName="", sonicQueue=false;
@@ -175,6 +137,7 @@ function show(name,rows,id=""){
   playlistView="";clearTimeout(searchDelay);
   ++radioView;songCount=0;resetSongRequests();
   const browsing=name==="Radio" && !id;
+  $("filter").hidden=name!=="Songs" || !!id;
   $("radioPane").hidden=!browsing;grid.hidden=browsing;$("search").hidden=browsing;
   $("radio").classList.toggle("active",browsing);
   section=name;listId=id;source=rows;const songs=name==="Songs" && !id;sort=songs?songSort:"";direction=songs?songDirection:1;$("queueBack").hidden=!(inQueue()&&stationName);$("heading").textContent=inQueue()&&stationName?stationName+" · Up Next":name;$("search").value="";
@@ -203,21 +166,23 @@ async function songPage(offset,viewportOnly=false,revalidate=false){
   songErrors.delete(offset);
   const request=songRequest,controller=new AbortController();
   const params=listId ? {offset,id:playlistView,extra:sort,descending:direction<0,value:rangeQuery} :
-    {offset,id:songSort,extra:String(songDirection),value:rangeQuery};
+    {offset,searchField:$("filter").value,id:songSort,extra:String(songDirection),value:rangeQuery};
   const pending=call(listId?"playlist":"songs",params,controller.signal).then(page=>{
     if(request!==songRequest || controller.signal.aborted)return [];
     const end=offset+page.tracks.length;
+    exactCount=page.total!=null || !page.more;
+    if(inSongs() && !rangeQuery && exactCount)collectionTotal=page.total??end;
     songCount=page.total??(page.more?Math.max(songCount,end+1):end);
     for(const t of page.tracks)t.filePath=t.parts?.[0]?.file??"";
     songPages.set(offset,page.tracks);
     // Keep a small window around the viewport. Explicit selections can be fetched again.
     if(songPages.size>5){
-      const top=grid.scrollTop/26;
+      const top=grid.scrollTop/rowHeight;
       const oldest=[...songPages.keys()].filter(k=>k!==offset).sort((a,b)=>Math.abs(b-top)-Math.abs(a-top))[0];
       songPages.delete(oldest);
     }
-    $("spacer").style.height=rowCount()*26+"px";
-    if(!opening && !playing)$("status").textContent=page.total==null?"Connected to Plex":page.total.toLocaleString()+" tracks";
+    $("spacer").style.height=rowCount()*rowHeight+"px";
+
     render();return page.tracks;
   }).catch(error=>{
     if(controller.signal.aborted || request!==songRequest)return [];
@@ -241,7 +206,7 @@ function updateBrowseActivity(){
   let message="";
   retryOffset=undefined;
   if(ranged()){
-    const relevant=offset=>missingSongs.has(offset) || offset===0 && grid.scrollTop<songPageSize*26;
+    const relevant=offset=>missingSongs.has(offset) || offset===0 && grid.scrollTop<songPageSize*rowHeight;
     retryOffset=[...songErrors.keys()].find(relevant);
     if(connectionMessage && inSongs())message=connectionMessage;
     else if(retryOffset!==undefined)message=(listId?"Couldn’t load playlist. ":"Couldn’t load tracks. ")+songErrors.get(retryOffset);
@@ -259,14 +224,24 @@ function updateBrowseActivity(){
 $("retrySongs").onclick=()=>{if(retryOffset!==undefined)void displaySongPage(retryOffset,false,true);};
 function openSongs(){show("Songs",[]);return firstSongs();}
 function trackAt(index){return ranged()?songPages.get(index-index%songPageSize)?.[index%songPageSize]:visible[index];}
+function updateTotals(){
+  const count=rowCount(), known=!ranged() || exactCount;
+  $("viewCount").textContent=grid.hidden || (ranged() && !songPages.size) ? "" :
+    (known?count:Math.max(0,count-1)).toLocaleString()+(known?"":"+")+(known&&count===1?" track":" tracks");
+  $("collectionCount").textContent=collectionTotal==null?"":collectionTotal.toLocaleString()+" in library";
+  $("sourceState").textContent=connected?"Plex · Connected":"Plex · Disconnected";
+}
 function render(){
-  const start=Math.max(0,Math.floor(grid.scrollTop/26)-3), end=Math.min(rowCount(),start+Math.ceil(grid.clientHeight/26)+8);
+  updateTotals();
+  updateDetails();
+  const start=Math.max(0,Math.floor(grid.scrollTop/rowHeight)-3), end=Math.min(rowCount(),start+Math.ceil(grid.clientHeight/rowHeight)+8);
   const frag=document.createDocumentFragment();const shown=fields.filter(f=>columns.has(f[0]));
   const missing=new Set();
   for(let i=start;i<end;i++){
     const t=trackAt(i),row=document.createElement("div");row.className="row"+(selection.has(i)?" selected":"");if(t)row.dataset.index=i;
     else{row.classList.add("pending");missing.add(i-i%songPageSize);frag.append(row);continue;}
-    for(const [key] of shown){const cell=document.createElement("span");cell.textContent=key==="filePath"?(t.parts?.[0]?.file??""):(t[key]??"");row.append(cell);}
+    if(t.id && t.id===currentTrackId())row.classList.add("current");
+    for(const [key] of shown){const cell=document.createElement("span");cell.dataset.field=key;cell.textContent=key==="filePath"?(t.parts?.[0]?.file??""):(t[key]??"");row.append(cell);}
     frag.append(row);
   }
   for(const [offset,entry] of pendingSongs){
@@ -289,7 +264,7 @@ function render(){
     },45);
   }
   updateBrowseActivity();
-  $("rows").style.transform="translateY("+start*26+"px)";$("rows").replaceChildren(frag);
+  $("rows").style.transform="translateY("+start*rowHeight+"px)";$("rows").replaceChildren(frag);
 }
 let scrollFrame;
 grid.onscroll=()=>{
@@ -300,6 +275,7 @@ $("search").oninput=()=>{
   clearTimeout(searchDelay);
   searchDelay=setTimeout(run(()=>ranged()?firstSongs():refreshView()),180);
 };
+$("filter").onchange=run(firstSongs);
 function indexAt(e){const row=e.target.closest(".row");return row?.hasAttribute("data-index")?Number(row.dataset.index):-1;}
 function select(i,e){
   cursor=i;
@@ -307,6 +283,7 @@ function select(i,e){
   else if(e.metaKey||e.ctrlKey){if(selection.has(i))selection.delete(i);else selection.add(i);anchor=i;}
   else{selection=new Set([i]);anchor=i;}
   for(const row of $("rows").children)row.classList.toggle("selected",selection.has(Number(row.dataset.index)));
+  updateDetails();
 }
 grid.onclick=e=>{const i=indexAt(e);if(i>=0){grid.focus({preventScroll:true});select(i,e);}};
 grid.ondblclick=run(async e=>{const i=indexAt(e);if(i>=0){select(i,{});await startSelection();}});
@@ -359,6 +336,7 @@ function drawPlayerRows(){
   const fragment=document.createDocumentFragment();
   for(let i=start;i<end;i++){
     const song=playerItems[i], row=document.createElement("li");
+    row.dataset.index=i;
     row.style.top=(i*playerRowHeight)+"px";
     row.setAttribute("aria-posinset",i+1);row.setAttribute("aria-setsize",playerItems.length);
     if(i===playerIndex)row.setAttribute("aria-current","true");
@@ -421,6 +399,29 @@ for(const [id,tab] of [["playerQueue","queue"],["playerAlbum","album"]]){
     refreshPlayerList();
   };
 }
+$("playerRows").ondblclick=run(async event=>{
+  const row=event.target.closest("li[data-index]");
+  if(!row)return;
+  let index=Number(row.dataset.index), tracks=playerItems;
+  const selected=tracks[index];
+  if(!selected?.id)return;
+  if(playerTab==="album"){
+    const album=albumTrack.albumId;
+    tracks=await call("albumQueue",{id:album});
+    if(albumTrack?.albumId!==album || playerTab!=="album")return;
+    index=tracks.findIndex(t=>t.id===selected.id);
+    if(index<0)throw Error("The album changed. Select the track again.");
+  }
+  if(castDevice){
+    await sendToSpeaker(castTarget,castInstance,tracks.slice(index),0);
+    return;
+  }
+  if(playerTab==="album"){
+    queue=tracks;radioQueue=stationName="";sonicQueue=false;
+    if(inQueue())show("Up Next",queue);
+  }
+  queueAt=index;refreshQueue();await start(selected);
+});
 $("playerScroll").onscroll=drawPlayerRows;
 new ResizeObserver(drawPlayerRows).observe($("playerScroll"));
 async function refreshAlbum(track){
@@ -508,7 +509,7 @@ function refreshQueue(){
   if(!$("albumPanel").hidden&&playerTab==="queue")refreshPlayerList();
   if(!inQueue())return;
   if(sort||$("search").value){refreshView();return;}
-  visible=queue.slice();$("spacer").style.height=rowCount()*26+"px";render();
+  visible=queue.slice();$("spacer").style.height=rowCount()*rowHeight+"px";render();
 }
 async function addQueue(){const t=await chosen();queue.push(...t);$("status").textContent="Added "+t.length+" to Up Next";refreshQueue();}
 async function resumeAudio(){
@@ -529,7 +530,15 @@ if(navigator.mediaSession){
     try{navigator.mediaSession.setActionHandler(action,run(handler));}catch(e){if(e.name!=="NotSupportedError")throw e;}
   }
 }
+function currentTrackId(){return castDevice?castTracks[castIndex]?.id:playing?.id;}
+function markPlaying(){
+  for(const row of $("rows").children){
+    const id=trackAt(Number(row.dataset.index))?.id;
+    row.classList.toggle("current",!!id && id===currentTrackId());
+  }
+}
 function updateTransport(active){
+  markPlaying();
   const action=active?"Pause":"Play", button=$("play");
   button.classList.toggle("playing",active);button.setAttribute("aria-label",action);button.title=action+" (Space)";
   if(navigator.mediaSession)navigator.mediaSession.playbackState=active?"playing":"paused";
@@ -621,7 +630,7 @@ async function addList(){const ids=(await chosen()).map(t=>t.id);await loadLists
   await call("addList",{id,ids});$("status").textContent="Playlist updated";}
 $("folders").oncontextmenu=e=>{e.preventDefault();popup([["New playlist",newList]],e.clientX,e.clientY);};
 $("songs").onclick=run(openSongs);$("queue").onclick=()=>show("Up Next",queue);
-let castDevice="";
+let castDevice="", castTarget="", castInstance="";
 function setCastIcon(){
   const button=$("cast");
   button.classList.toggle("casting",!!castDevice);
@@ -635,12 +644,12 @@ function clearCastDevice(){
     $("now").textContent=playing?.title||"Ready to play";$("by").textContent=playing?.artistDisplay||"";
     $("clock").textContent=time(audio.currentTime);updateTransport(!audio.paused);
   }
-  castDevice="";castTracks=[];castIndex=-1;refreshAlbum(playing);setCastIcon();$("seek").disabled=$("volume").disabled=false;
+  castDevice="";castTracks=[];castIndex=-1;markPlaying();refreshAlbum(playing);setCastIcon();$("seek").disabled=$("volume").disabled=false;
 }
 function renderCast(state){
   if(!state.device){clearCastDevice();$("status").textContent="Casting ended";return;}
   updateTransport(state.playing);$("clock").textContent=time(state.seconds);
-  castIndex=state.index;refreshAlbum(state.song);
+  castIndex=state.index;markPlaying();refreshAlbum(state.song);
   if(state.song){$("now").textContent=state.song.title;$("by").textContent=state.song.artist;}
 }
 function watchCast(){
@@ -665,10 +674,13 @@ async function castQueue(){
   if(!choices.length)throw Error("No Google Cast devices found. Mixamp can’t cast to Echo speakers over Wi-Fi.");
   const id=await ask("Play on Google Cast",{choices});
   const seconds=playing?.id===tracks[0].id?audio.currentTime:0;
+  await sendToSpeaker(id,instance,tracks,seconds);
+}
+async function sendToSpeaker(id,instance,tracks,seconds){
   const songs=tracks.map(t=>({id:t.id,title:t.title,artist:t.artistDisplay,album:t.album,albumId:t.albumId,format:t.parts?.[0]?.container||t.format}));
   $("status").textContent="Connecting to speaker…";
   castDevice=await call("castStart",{id,songs,seconds,extra:instance});
-  castTracks=tracks;castIndex=0;
+  castTarget=id;castInstance=instance;castTracks=tracks;castIndex=0;
   audio.pause();$("seek").disabled=$("volume").disabled=true;watchCast();setCastIcon();$("status").textContent="Playing on "+castDevice;
 }
 tool("cast",()=>[
@@ -768,7 +780,13 @@ async function chooseRadio(station,id) {
 }
 $("radio").onclick=$("queueBack").onclick=run(browseRadio);
 $("folders").ontoggle=run(async()=>{if(connected && $("folders").open)await loadLists();});
-async function reload(){connected=true;$("importMusic").disabled=importing;connectionMessage="";await openSongs();if($("folders").open)await loadLists();}
+function setSource(result){
+  canDelete=result?.canDelete===true;
+  const source=$("sourceName");
+  source.textContent=source.title=result?.libraryTitle??"";
+  source.hidden=!source.textContent;
+}
+async function reload(){connected=true;collectionTotal=null;$("importMusic").disabled=importing;connectionMessage="";await openSongs();if($("folders").open)await loadLists();}
 async function apply(plan){await ask(plan.title,{lines:plan.lines});await call("apply",{id:plan.id});await reload();}
 async function review(action){
   const items=await chosen(),ids=items.map(t=>t.id);let value="",extra="";
@@ -820,16 +838,51 @@ async function editMetadata(){
   const patch=Object.fromEntries(rows.filter(changed).map(r=>[r.field.key,r.input.value]));
   if(ok&&Object.keys(patch).length){await call(target.value==="files"?"saveFileMetadata":"saveMetadata",{id:data.id,value:JSON.stringify(patch)});await reload();}
 }
+async function editRange(){const t=await one(),c=await call("readCue",{id:t.id});
+    const from=await ask("Start time (blank for beginning)",{value:c.start==null?"":time(c.start/1000)});
+    const to=await ask("Stop time (blank for end)",{value:c.end==null?"":time(c.end/1000)});
+    const keep=(text,ms)=>ms!=null&&text===time(ms/1000)?text+"."+String(ms%1000).padStart(3,"0"):text;
+    await call("cue",{id:t.id,value:keep(from,c.start),extra:keep(to,c.end)});
+  detailTrack=null;updateDetails();
+}
+let detailTrack=null, detailRequest;
+function detailFact(label,value){
+  if(!value)return;
+  const term=document.createElement("dt"), description=document.createElement("dd");
+  term.textContent=label;description.textContent=value;$("detailFacts").append(term,description);
+}
+async function updateDetails(){
+  const track=!$("inspector").hidden && selection.size===1 ? trackAt(selection.values().next().value) : null;
+  if(track===detailTrack)return;
+  detailRequest?.abort();detailTrack=track;
+  $("detailPrompt").hidden=!!track;$("detailContent").hidden=!track;
+  const art=$("detailArt");art.hidden=true;art.removeAttribute("src");
+  if(!track)return;
+  $("detailTitle").textContent=track.title;$("detailArtist").textContent=track.artistDisplay;
+  $("detailFacts").replaceChildren();
+  detailFact("Album",track.album);detailFact("Year",track.year);detailFact("Genre",track.genre);
+  detailFact("Audio",[track.format?.toUpperCase(),track.bitrate?track.bitrate+" kbps":"",track.length].filter(Boolean).join(" · "));
+  detailFact("File",track.parts?.map(p=>p.file).join("\n"));
+  if(!connected)return;
+  const request=new AbortController();detailRequest=request;
+  try{
+    const data=await call("trackDetails",{id:track.id},request.signal);
+    if(request.signal.aborted)return;
+    detailFact("Playback range",time((data.range.start??0)/1000)+" – "+time((data.range.end??track.duration)/1000));
+    if(data.artwork){art.onload=()=>{if(!request.signal.aborted)art.hidden=false;};art.src=data.artwork;}
+  }catch(error){if(!request.signal.aborted)detailFact("Playback range",error.message);}
+}
+$("inspect").onclick=()=>{
+  const pane=$("inspector");pane.hidden=!pane.hidden;
+  $("inspect").setAttribute("aria-expanded",String(!pane.hidden));updateDetails();
+};
+
 function edits(){return [["Undo",()=>historyAction("undo")],["Redo",()=>historyAction("redo")],["Edit…",editMetadata],["Rename track title",async()=>{const t=await one();await call("title",{id:t.id,value:await ask("Track title",{value:t.title})});await reload();}],
   ["Edit file tags",async()=>{const t=await one();const tags={TITLE:"title",ARTIST:"artistDisplay",ALBUM:"album",ALBUMARTIST:"artist",GENRE:"genre"};
     const key=await ask("File tag",{choices:Object.keys(tags).map(k=>({id:k,name:k}))});
     const value=await ask("Edit "+key.toLowerCase(),{value:t[tags[key]]||""});await call("editFile",{id:t.id,value:key,extra:value});await reload();}],
-  ["Edit playback range",async()=>{const t=await one(),c=await call("readCue",{id:t.id});
-    const from=await ask("Start time (blank for beginning)",{value:c.start==null?"":time(c.start/1000)});
-    const to=await ask("Stop time (blank for end)",{value:c.end==null?"":time(c.end/1000)});
-    const keep=(text,ms)=>ms!=null&&text===time(ms/1000)?text+"."+String(ms%1000).padStart(3,"0"):text;
-    await call("cue",{id:t.id,value:keep(from,c.start),extra:keep(to,c.end)});}],
-  ["Rename file",()=>review("rename")],["Organize files by artist",()=>review("organize")],["Delete tracks from server",()=>review("delete")],
+  ["Edit playback range",editRange],
+  ["Rename file",()=>review("rename")],["Organize files by artist",()=>review("organize")],...(canDelete?[["Delete tracks from server",()=>review("delete")]]:[]),
   ...(listId?[["Remove from playlist",async()=>{for(const t of await chosen())await call("removeEntry",{id:listId,value:t.playlistItem});await playlist({id:listId,name:section});}]]:[])];}
 async function customEq(){
   const original=eqMode, dlg=$("review"),body=$("reviewBody");
@@ -872,7 +925,7 @@ async function addPlexLibrary(fresh=false){
     if(!libraries.length)throw Error("This server has no music libraries available to your account.");
     const library=await ask("Choose your music library",{choices:libraries});
     $("status").textContent="Loading your music library…";
-    const result=await call("library",{id:library});clearCastDevice();$("reconnect").hidden=true;await reload();
+    const result=await call("library",{id:library});setSource(result);clearCastDevice();$("reconnect").hidden=true;await reload();
     if(result.warning)$("status").textContent=result.warning;
   }catch(error){
     if(error.message!=="Canceled")throw error;
@@ -881,18 +934,44 @@ async function addPlexLibrary(fresh=false){
     connecting=false;$("addLibrary").disabled=false;
   }
 }
-$("reconnect").onclick=run(async()=>{
-  if(connecting)return;
-  connectionMessage="Reconnecting to Plex…";updateBrowseActivity();
-  connecting=true;$("reconnect").disabled=$("addLibrary").disabled=true;
+async function guideReconnect(reason=""){
+  if(connecting || connected)return;
+  connecting=true;
+  $("reconnect").hidden=false;
+  $("reconnect").disabled=$("addLibrary").disabled=true;
   try{
-    $("status").textContent="Reconnecting to your Plex library…";
-    const result=await call("reconnect");clearCastDevice();
-    $("reconnect").hidden=true;await reload();
-    if(result.warning)$("status").textContent=result.warning;
-  }catch(error){connectionMessage="Couldn’t reconnect to Plex.";throw error;}
-  finally{updateBrowseActivity();connecting=false;$("reconnect").disabled=$("addLibrary").disabled=false;}
-});
+    for(;;){
+      if(reason){
+        connectionMessage="";updateBrowseActivity();
+        const next=await ask(reason,{choices:[
+          {id:"retry",name:"Retry the saved library"},
+          {id:"choose",name:"Sign in and choose a library"}
+        ]});
+        if(next==="choose"){
+          connecting=false;
+          await addPlexLibrary(true);
+          return;
+        }
+      }else{
+        await ask("Reconnect to Plex",{lines:["Continue to reopen your saved music library. Plex may ask you to sign in or choose your Home profile."]});
+      }
+      connectionMessage="Reconnecting to Plex…";updateBrowseActivity();
+
+      let result;
+      try{result=await call("reconnect");}
+      catch(error){reason=error.message;continue;}
+      if(!result){reason="The saved library is unavailable.";continue;}
+      setSource(result);clearCastDevice();
+      $("reconnect").hidden=true;await reload();
+      if(result.warning)$("status").textContent=result.warning;
+      return;
+    }
+  }finally{
+    if(!connected)connectionMessage="Reconnect to browse your Plex library.";
+    updateBrowseActivity();connecting=false;$("reconnect").disabled=$("addLibrary").disabled=false;
+  }
+}
+$("reconnect").onclick=run(()=>guideReconnect());
 $("addLibrary").onclick=run(addPlexLibrary);
 let importing=false;
 async function importMusic(folderOnly=false){
@@ -914,7 +993,7 @@ $("importMusic").onclick=run(()=>importMusic());
 tool("library",()=>[["Add Plex Library",addPlexLibrary],["Import music…",()=>importMusic()],["Choose import folder…",()=>importMusic(true)],["Sign in with Plex…",()=>addPlexLibrary(true)],["Sync",async()=>{if(!connected)throw Error("Connect to Plex first.");await reload();}],
   ["Share mapping",async()=>{const value=await ask("Server music root",{value:"/music"});const extra=await ask("Mounted music folder",{value:"/Volumes/"});await call("mapping",{value,extra});}],
   ["New playlist",newList],
-  ["Demo",async()=>{await call("demo");clearCastDevice();$("reconnect").hidden=true;await reload();}]]);
+  ["Demo",async()=>{setSource(await call("demo"));clearCastDevice();$("reconnect").hidden=true;await reload();}]]);
 function installNativeMenus(){
   const bridge=window.external;
   if(!bridge?.receiveMessage||!bridge?.sendMessage)return;
@@ -926,8 +1005,13 @@ function installNativeMenus(){
     {label:"Edit",children:actions(edits().filter(([label])=>label!=="Remove from playlist"))},
     {label:"View",children:[
       {label:"Themes",children:themes.map(t=>item(t.name,()=>chooseTheme(t.name)))},
-      item("Use Ubuntu font",async()=>{const root=document.documentElement,enabled=!root.classList.contains("ubuntuFont");
-        await call("setting",{id:"font",value:enabled?"ubuntu":"theme"});root.classList.toggle("ubuntuFont",enabled);}),
+      {label:"Font",children:Object.entries(fontChoices).map(([key,label])=>item(label,async()=>{
+        await call("setting",{id:"font",value:key});applyFont(key);
+      }))},
+      item("Bold text",async()=>{
+        const root=document.documentElement, enabled=!root.classList.contains("boldText");
+        await call("setting",{id:"boldText",value:enabled?"on":"off"});root.classList.toggle("boldText",enabled);
+      }),
       {label:"Now Playing visualizer",children:visualizerStyles.map(style=>item(style,()=>chooseMeter(style)))},
       item("Glass appearance",toggleGlass)
     ]},
@@ -936,7 +1020,8 @@ function installNativeMenus(){
   function checks(){
     const options=[...groups[0].children,...groups[2].children.flatMap(e=>e.children??[e]),...groups[3].children];
     const active=new Set([currentTheme,meterStyle,eqMode.startsWith("Custom|")?"Custom…":eqMode]);
-    if(document.documentElement.classList.contains("ubuntuFont"))active.add("Use Ubuntu font");
+    active.add(fontChoices[document.documentElement.dataset.font]);
+    if(document.documentElement.classList.contains("boldText"))active.add("Bold text");
     if(glassWanted)active.add("Glass appearance");
     bridge.sendMessage("checks:"+JSON.stringify(options.filter(e=>active.has(e.label)).map(e=>e.id)));
   }
@@ -952,7 +1037,7 @@ function installNativeMenus(){
     }
     if(msg==="menus-ready"){
       syncGlass();
-      for(const id of ["library","edit","view","eq"])$(id).hidden=true;
+      for(const id of ["library","edit","eq"])$(id).hidden=true;
       checks();return;
     }
     if(!msg.startsWith("menu:")||$("review").open)return;
@@ -997,40 +1082,43 @@ document.onkeydown=run(async e=>{
   if(mod && key.toLowerCase()==="z"){e.preventDefault();await historyAction(e.shiftKey?"redo":"undo");return;}
   if(target!==grid || !rowCount())return;
   if(key==="Enter"){e.preventDefault();if(!e.repeat)await startSelection();return;}
-  const page=Math.max(1,Math.floor((grid.clientHeight-28)/26));
+  const page=Math.max(1,Math.floor((grid.clientHeight-28)/rowHeight));
   const positions={ArrowDown:cursor+1,ArrowUp:cursor-1,PageDown:cursor+page,PageUp:cursor-page,Home:0,End:rowCount()-1};
   if(!(key in positions))return;
   e.preventDefault();
   const i=Math.max(0,Math.min(positions[key],rowCount()-1));
   select(i,{shiftKey:e.shiftKey});
-  if(i*26<grid.scrollTop)grid.scrollTop=i*26;
-  else if((i+1)*26+28>grid.scrollTop+grid.clientHeight)grid.scrollTop=(i+1)*26+28-grid.clientHeight;
+  if(i*rowHeight<grid.scrollTop)grid.scrollTop=i*rowHeight;
+  else if((i+1)*rowHeight+28>grid.scrollTop+grid.clientHeight)grid.scrollTop=(i+1)*rowHeight+28-grid.clientHeight;
 });
 run(async()=>{const config=await call("config");themes=config.themes;glassWanted=config.glass;
   visualizerStyles=config.visualizerStyles;meterStyle=config.nowPlayingVisualizer;$("bars").hidden=meterStyle==="Off";
-  document.documentElement.classList.toggle("ubuntuFont",config.ubuntuFont);applyTheme(themes.find(t=>t.name===config.theme));$("view").disabled=false;eqMode=config.eq;
+  applyFont(config.font);document.documentElement.classList.toggle("boldText",config.boldText);applyTheme(themes.find(t=>t.name===config.theme));eqMode=config.eq;
   if(config.columns){const saved=config.columns.split("|").filter(k=>fields.some(f=>f[0]===k));if(saved.length)columns=new Set(saved);}
   const [key,order]=(config.songSort??"").split("|");
   if(fields.some(f=>f[0]===key) && (order==="1"||order==="-1")){songSort=key;songDirection=Number(order);}
   installNativeMenus();show("Songs",[]);
   const cached=await call("launchSongs",{id:songSort,extra:String(songDirection)});
   if(cached && inSongs() && !$("search").value){
+    exactCount=cached.total!=null || !cached.more;
+    if(exactCount)collectionTotal=cached.total??cached.tracks.length;
     songCount=cached.total??cached.tracks.length+(cached.more?1:0);
     songPages.set(0,cached.tracks);
-    $("spacer").style.height=rowCount()*26+"px";
-    $("status").textContent="Reconnecting to Plex…";
+    $("spacer").style.height=rowCount()*rowHeight+"px";
     render();
   }
   connectionMessage="Reconnecting to Plex…";updateBrowseActivity();
-  reconnecting=call("resume").then(resumed=>{
+  let needsReconnect=false, reason="";
+  const restore=new AbortController();
+  const timeout=setTimeout(()=>restore.abort(),8000);
+  reconnecting=call("resume",{},restore.signal).then(resumed=>{
+    setSource(resumed);
     connected=!!resumed && !resumed.needsSignIn;
-    connectionMessage="";
-    if(!connected && (cached || resumed.needsSignIn)){
-      connectionMessage="Reconnect to load tracks.";
-      $("reconnect").hidden=false;$("status").textContent="Reconnect to browse your Plex library.";
-    }
-  }).catch(error=>{connectionMessage="Couldn’t reconnect to Plex."; $("reconnect").hidden=false;throw error;});
-  try{await reconnecting;}finally{reconnecting=null;updateBrowseActivity();}
+    $("importMusic").disabled=!connected;updateTotals();detailTrack=null;updateDetails();
+    needsReconnect=!connected && (!!cached || !!resumed?.needsSignIn);
+  }).catch(error=>{needsReconnect=true;reason=restore.signal.aborted?"Plex is taking longer than expected to reconnect.":error.message;});
+  try{await reconnecting;}finally{clearTimeout(timeout);reconnecting=null;connectionMessage="";updateBrowseActivity();}
+  if(needsReconnect){await guideReconnect(reason);return;}
   if(connected && inSongs()){
     const cachedSelection=[...selection].map(i=>[i,trackAt(i)?.id]);
     const generation=songRequest;

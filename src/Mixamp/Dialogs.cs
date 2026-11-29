@@ -17,7 +17,7 @@ static class Dialogs
             Content = body,
             ShowInTaskbar = false,
         };
-        if (w.Owner is MainWindow { UsesUbuntuFont: true } owner) w.FontFamily = owner.FontFamily;
+        if (w.Owner is MainWindow owner) { w.FontFamily = owner.FontFamily; w.FontWeight = owner.FontWeight; }
         w.PreviewKeyDown += (s, e) =>
         {
             if (e.Key == Key.Escape)
@@ -74,6 +74,20 @@ static class Dialogs
             buttons.Children.Add(commit);
         }
         return window.ShowDialog() == true;
+    }
+
+    public static string HomePin()
+    {
+        var panel = new StackPanel { Margin = new Thickness(16) };
+        var pin = new PasswordBox { MaxLength = 4 };
+        var ok = new Button { Content = "Continue", IsDefault = true };
+        panel.Children.Add(pin);
+        panel.Children.Add(ok);
+        var window = Window("Enter your Plex Home PIN", panel);
+        ok.Click += (_, _) => window.DialogResult = true;
+        window.Loaded += (_, _) => pin.Focus();
+        if (window.ShowDialog() != true) throw new OperationCanceledException();
+        return pin.Password;
     }
 
     public static string Input(string title, string current = "")

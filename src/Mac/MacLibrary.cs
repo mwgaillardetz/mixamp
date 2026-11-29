@@ -5,12 +5,12 @@ using Microsoft.AspNetCore.Http;
 
 namespace Mixamp;
 
-sealed record Request(string Action, string Id = "", string Value = "", string Extra = "", string[]? Ids = null, int Offset = 0, bool Descending = false, CastSong[]? Songs = null, double Seconds = 0);
+sealed record Request(string Action, string Id = "", string Value = "", string Extra = "", string[]? Ids = null, int Offset = 0, bool Descending = false, string SearchField = "", CastSong[]? Songs = null, double Seconds = 0);
 
 sealed class MacLibrary : IDisposable
 {
     readonly CastSession cast=new();
-    string libraryInstance="";
+    string libraryInstance="", libraryTitle="";
     int importing;
     public Func<string[], string[]>? PickMusicFiles { get; set; }
     public Func<string, string?>? PickMusicFolder { get; set; }
@@ -19,9 +19,12 @@ sealed class MacLibrary : IDisposable
     string editorId = "";
     readonly Store store;
     readonly Account account;
-    readonly Keychain keychain;
+    readonly Keychain keychain, profileKeychain;
     readonly SemaphoreSlim gate = new(1);
-    sealed record BrowseSession(Plex Server, Scope Scope, string Instance, string[] ImportRoots);
+    sealed record BrowseSession(Plex Server, Scope Scope, string Instance, string[] ImportRoots)
+    {
+        public Library Library { get; } = new(Server, Scope);
+    }
     volatile BrowseSession? browse;
     readonly System.Collections.Concurrent.ConcurrentDictionary<string,PlaylistBrowser> playlistViews=new();
     Scope scope;
@@ -32,7 +35,7 @@ sealed class MacLibrary : IDisposable
     sealed record StreamPart(string Name, AudioRelay Relay);
     volatile StreamPart? remote;
     sealed record Cover(string Id, Plex Server, string Key, bool Expanded = false);
-    volatile Cover? cover, albumCover;
+    volatile Cover? cover, albumCover, detailCover;
     string planId = "";
     Func<Task>? pending;
     List<RadioOption> radioStations = [];
@@ -43,26 +46,61 @@ sealed class MacLibrary : IDisposable
     {
         store = new Store(directory,useCatalog:false);
         keychain = new(store);
-        account = new(store, () => keychain.Read(allowKeychainPrompt), keychain.Write);
+        profileKeychain = new(store, "plexProfileKeychainAccount");
+        account = new(store, ChooseProfile, HomePin, () => keychain.Read(allowKeychainPrompt), keychain.Write,
+            () => profileKeychain.Read(allowKeychainPrompt), profileKeychain.Write);
         scope = JsonSerializer.Deserialize<Scope>(store.Get("installation","lastScope") ?? "null") ?? new("","","");
     }
+    static string ProfileDialog(string script, params string[] args)
+    {
+        var start = new System.Diagnostics.ProcessStartInfo("/usr/bin/osascript")
+            { UseShellExecute = false, RedirectStandardOutput = true };
+        start.ArgumentList.Add("-e");
+        start.ArgumentList.Add(script);
+        foreach (var arg in args) start.ArgumentList.Add(arg);
+        using var process = System.Diagnostics.Process.Start(start)!;
+        string result = process.StandardOutput.ReadToEnd().TrimEnd('\r', '\n');
+        process.WaitForExit();
+        if (process.ExitCode != 0 || result.Length == 0) throw new OperationCanceledException();
+        return result;
+    }
+
+    static int ChooseProfile(string[] names)
+    {
+        var choices = names.Select((name, i) => $"{i + 1}. {name}").ToArray();
+        var choice = ProfileDialog("""
+            on run choices
+                set picked to choose from list choices with prompt "Choose your Plex Home profile"
+                if picked is false then return ""
+                return item 1 of picked
+            end run
+            """, choices);
+        return Array.IndexOf(choices, choice);
+    }
+
+    static string HomePin() => ProfileDialog("""
+        text returned of (display dialog "Enter your Plex Home PIN" default answer "" with hidden answer)
+        """);
+
     async Task SelectServer(string id,CancellationToken ct)
     {
         var server = servers.Single(s => s.Str("clientIdentifier") == id);
         candidate?.Dispose();
         candidate = await account.Connect(server,ct);
         machine = id;
-        candidateOwner = server["owned"]?.GetValue<bool>() == true;
+        candidateOwner = server["canDelete"]?.GetValue<bool>() == true;
         sections = (await candidate.Call("/library/sections",ct:ct)).Items("Directory").Where(l => l.Str("type") == "artist").ToArray();
     }
     void SelectLibrary(string id)
     {
-        var importRoots = MusicImport.Roots(sections.Single(s => s.Str("key") == id));
+        var section = sections.Single(s => s.Str("key") == id);
+        libraryTitle = section.Str("title");
+        var importRoots = MusicImport.Roots(section);
         api?.Dispose(); api = candidate; candidate = null;
         owner = candidateOwner; scope = new(user,machine,id); libraryInstance=Guid.NewGuid().ToString("N");
         playlistViews.Clear();
         browse = new(api!, scope, libraryInstance, importRoots);
-        editor = null; pending = null; remote?.Relay.Dispose(); remote = null; cover = null; albumCover = null;
+        editor = null; pending = null; remote?.Relay.Dispose(); remote = null; cover = null; albumCover = null; detailCover = null;
         radioStations.Clear(); radioChoices.Clear(); selectedRadio = null;
         store.Set("installation","lastScope",JsonSerializer.Serialize(scope));
     }
@@ -113,9 +151,9 @@ sealed class MacLibrary : IDisposable
         // Preferences can be saved while a Plex request is in flight.
         if (r.Action=="setting")
         {
-            if (r.Id is not ("eq" or "columns" or "theme" or "font" or "glass" or "songSort" or "nowPlayingVisualizer")) throw new ArgumentException();
+            if (r.Id is not ("eq" or "columns" or "theme" or "font" or "boldText" or "glass" or "songSort" or "nowPlayingVisualizer")) throw new ArgumentException();
             if (r.Id=="nowPlayingVisualizer" && !VisualizerStyles.All.Contains(r.Value)) throw new ArgumentException("Unknown visualizer.");
-            if (r.Id=="font" && r.Value is not ("ubuntu" or "theme")) throw new ArgumentException("Unknown font.");
+            if (r.Id=="font" && r.Value is not ("ubuntu" or "barlow" or "atkinson" or "theme")) throw new ArgumentException("Unknown font.");
             if (r.Id=="theme" && ThemeCatalog.All.All(t=>t.Name!=r.Value)) throw new ArgumentException("Unknown theme.");
             store.Set("installation",r.Id,r.Value); return true;
         }
@@ -139,10 +177,11 @@ sealed class MacLibrary : IDisposable
             return true;
         }
         if (r.Action == "eq") return ToneProfile.Choose(r.Value,r.Extra);
-        if (r.Action is "songs" or "playlists" or "playlist" or "openPlaylist" or "closePlaylist" or "albumCover" or "albumSongs")
+        if (r.Action is "songs" or "playlists" or "playlist" or "openPlaylist" or "closePlaylist" or "albumCover" or "albumSongs" or "albumQueue")
         {
             var session = browse ?? throw new IOException("Connect to Plex first.");
-            var library = new Library(session.Server,session.Scope);
+            var library = session.Library;
+            if (r.Action=="albumQueue") return await library.ReadAlbumQueue(r.Id,ct);
             if (r.Action=="albumSongs") return await library.ReadAlbumSongs(r.Id,ct);
             if (r.Action=="albumCover")
             {
@@ -164,7 +203,7 @@ sealed class MacLibrary : IDisposable
             }
             if (r.Action == "playlists")
                 return (await library.Playlists(ct)).Select(p => new { id=p.Str("ratingKey"), name=p.Str("title") });
-            var page = await library.Songs(r.Offset,r.Id,r.Extra=="-1",r.Value,ct);
+            var page = await library.Songs(r.Offset,r.Id,r.Extra=="-1",r.Value,ct,r.SearchField);
             if (r.Offset == 0 && string.IsNullOrWhiteSpace(r.Value) && browse == session && !ct.IsCancellationRequested)
                 store.SaveLaunchSongs(session.Scope,r.Id,r.Extra=="-1",page);
             return page;
@@ -189,18 +228,19 @@ sealed class MacLibrary : IDisposable
                         (string AccountId, JsonNode[] Servers) discovery;
                         try { discovery = await account.Discover(ct,r.Action=="reconnect"); }
                         catch (PlexSignInRequired) when (r.Action=="resume") { return new { needsSignIn=true }; }
-                        if (discovery.AccountId != scope.Account) throw new IOException("This account differs from the saved library’s account. Choose Add Plex Library to switch libraries.");
+                        if (r.Action == "resume" && discovery.AccountId != scope.Account) return new { needsSignIn=true };
                         user = discovery.AccountId; servers = discovery.Servers;
                         await SelectServer(scope.Server,ct); SelectLibrary(scope.Library);
                     }
-                    return new { warning=keychain.SaveWarning };
+                    return new { warning=keychain.SaveWarning ?? profileKeychain.SaveWarning, canDelete=owner, libraryTitle };
                 case "connect":
+                    owner = false; pending = null; candidateOwner = false; servers = []; sections = [];
                     (user,servers) = await account.Discover(ct,freshLogin:r.Value=="fresh");
                     return servers.Select(s => new { id=s.Str("clientIdentifier"), name=s.Str("name") });
                 case "server":
                     await SelectServer(r.Id,ct); return sections.Select(s => new { id=s.Str("key"), name=s.Str("title") });
-                case "library": SelectLibrary(r.Id); return new { warning=keychain.SaveWarning };
-                case "demo": await Demo(ct); return true;
+                case "library": SelectLibrary(r.Id); return new { warning=keychain.SaveWarning ?? profileKeychain.SaveWarning, canDelete=owner, libraryTitle };
+                case "demo": await Demo(ct); return new { canDelete=owner, libraryTitle };
                 case "stations":
                     radioStations = await Library.RadioStations();
                     return radioStations;
@@ -251,6 +291,12 @@ sealed class MacLibrary : IDisposable
                         store.SaveCue(scope,cueTrack,cue);
                     }
                     return true;
+                case "trackDetails":
+                    var selected = await Fresh(r.Id,ct);
+                    var range = await Library.PlaybackCue(store,selected,ct);
+                    ct.ThrowIfCancellationRequested();
+                    detailCover = selected.Thumb.Length == 0 ? null : new Cover(Guid.NewGuid().ToString("N"),api!,selected.Thumb);
+                    return new { range, artwork = detailCover == null ? null : "/artwork/"+detailCover.Id };
                 case "readCue": return await Library.PlaybackCue(store,await Fresh(r.Id));
                 case "editFile":
                     var edited=await Fresh(r.Id);
@@ -297,7 +343,7 @@ sealed class MacLibrary : IDisposable
                 case "config": return new { eq=store.Get("installation","eq") ?? "Auto", columns=store.Get("installation","columns"),
                     visualizerStyles=VisualizerStyles.All, nowPlayingVisualizer=VisualizerStyles.Read(store,"bars"),
                     songSort=store.Get("installation","songSort"), themes=ThemeCatalog.All, theme=ThemeCatalog.Resolve(store.Get("installation","theme")).Name,
-                    glass=store.Get("installation","glass")=="on", ubuntuFont=store.Get("installation","font") == "ubuntu" };
+                    glass=store.Get("installation","glass")=="on", font=store.Get("installation","font") ?? "ubuntu", boldText=store.Get("installation","boldText")=="on" };
                 case "review": return await Review(r);
                 case "history": return new { undo=store.HistoryName(scope,false), redo=store.HistoryName(scope,true) };
                 case "apply":
@@ -338,6 +384,7 @@ sealed class MacLibrary : IDisposable
     {
         var current = cover;
         if (current?.Id != id) current = albumCover;
+        if (current?.Id != id) current = detailCover;
         if (current == null || current.Id != id) return Results.NotFound();
         try
         {

@@ -7,11 +7,20 @@ using System.Runtime.InteropServices;
 
 namespace Mixamp;
 
+public sealed class PlayingMarker : IMultiValueConverter
+{
+    public object Convert(object[] values, Type targetType, object parameter, System.Globalization.CultureInfo culture) =>
+        values is [string id,string current] && id.Length>0 && id==current ? "▶" : "";
+    public object[] ConvertBack(object value, Type[] types, object parameter, System.Globalization.CultureInfo culture) =>
+        throw new NotSupportedException();
+}
+
 public partial class MainWindow : Window
 {
     readonly Session vm;
     readonly MenuItem themeMenu = new() { Header = "Themes", FontWeight = FontWeights.Bold };
-    readonly MenuItem ubuntuFont = new() { Header = "Use Ubuntu font", IsCheckable = true };
+    readonly MenuItem fontMenu = new() { Header = "Font" };
+    string fontKey = "ubuntu";
     static readonly FontFamily Ubuntu = new(new Uri("pack://application:,,,/"), "./Fonts/Ubuntu/#Ubuntu");
     string theme = "";
     double normalHeight;
@@ -166,14 +175,27 @@ public partial class MainWindow : Window
         var appearance = new MenuItem { Header = "_View" };
         Menus.Items.Add(appearance);
         appearance.Items.Add(themeMenu);
-        appearance.Items.Add(ubuntuFont);
-        ConfigureGlass(appearance);
-        ubuntuFont.IsChecked = vm.Store.Get("installation", "font") == "ubuntu";
-        ubuntuFont.Click += (_, _) =>
+        appearance.Items.Add(fontMenu);
+        fontKey = vm.Store.Get("installation","font") ?? "ubuntu";
+        foreach (var (key, label) in new[]{("ubuntu","Ubuntu"),("barlow","Barlow"),("atkinson","Atkinson Hyperlegible Next"),("theme","Theme font")})
         {
-            vm.Store.Set("installation", "font", ubuntuFont.IsChecked ? "ubuntu" : "theme");
-            ApplyFont();
+            var item = new MenuItem { Header=label, Tag=key, IsCheckable=true, IsChecked=key==fontKey };
+            fontMenu.Items.Add(item);
+            item.Click += (_,_) => {
+                fontKey=key;
+                vm.Store.Set("installation","font",key);
+                foreach (MenuItem option in fontMenu.Items) option.IsChecked=option==item;
+                ApplyFont();
+            };
+        }
+        var bold = new MenuItem { Header="Bold text", IsCheckable=true, IsChecked=vm.Store.Get("installation","boldText")=="on" };
+        appearance.Items.Add(bold);
+        FontWeight=bold.IsChecked ? FontWeights.Bold : FontWeights.Normal;
+        bold.Click += (_,_) => {
+            FontWeight=bold.IsChecked ? FontWeights.Bold : FontWeights.Normal;
+            vm.Store.Set("installation","boldText",bold.IsChecked?"on":"off");
         };
+        ConfigureGlass(appearance);
         foreach (var entry in ThemeCatalog.All)
         {
             var option = new MenuItem { Header = entry.Name, FontWeight = FontWeights.Normal,
@@ -277,6 +299,8 @@ public partial class MainWindow : Window
         Closed += (_, _) => { albumRequest?.Cancel(); memberRequest?.Cancel(); };
         vm.PropertyChanged += (_, e) =>
         {
+            if(e.PropertyName==nameof(vm.Selected))RefreshDetails();
+            if(e.PropertyName==nameof(vm.Section))SearchField.Visibility=vm.Section=="Songs"?Visibility.Visible:Visibility.Collapsed;
             if (e.PropertyName == nameof(vm.Now)) RefreshAlbum();
             if (e.PropertyName == nameof(vm.Section))
                 foreach (Button link in Sources.Children)
@@ -475,7 +499,7 @@ public partial class MainWindow : Window
         ClassicTitle.Visibility = amp ? Visibility.Visible : Visibility.Collapsed;
         SidebarBrand.Visibility = amp ? Visibility.Collapsed : Visibility.Visible;
         ApplyFont();
-        Songs.RowHeight = amp ? 22 : 26;
+        Songs.RowHeight = amp ? 22 : 24;
         Songs.SetResourceReference(ForegroundProperty, amp ? "Accent" : "Ink");
         Grid.SetColumn(PlayerScreen, amp ? 0 : 1);
         Grid.SetColumnSpan(PlayerScreen, amp ? 3 : 1);
@@ -524,15 +548,16 @@ public partial class MainWindow : Window
     void ApplyFont()
     {
         bool classic = theme == "Bitstream 98" && !SystemParameters.HighContrast;
-        FontFamily = ubuntuFont.IsChecked ? Ubuntu :
-            new FontFamily(theme == "Phosphor FM" ? "Consolas" : classic ? "Tahoma" : "Segoe UI");
+        FontFamily = fontKey switch {
+            "barlow" => new FontFamily(new Uri("pack://application:,,,/"), "./Fonts/Library/#Barlow"),
+            "atkinson" => new FontFamily(new Uri("pack://application:,,,/"), "./Fonts/Library/#Atkinson Hyperlegible Next"),
+            "theme" => new FontFamily(theme == "Phosphor FM" ? "Consolas" : classic ? "Tahoma" : "Segoe UI"),
+            _ => Ubuntu
+        };
         Menus.FontFamily = FontFamily;
-        TrackDisplay.FontFamily = classic && !ubuntuFont.IsChecked ? new FontFamily("Consolas") : FontFamily;
-        TimeDisplay.FontFamily = classic ? new FontFamily(new Uri("pack://application:,,,/"), "./Fonts/#Mixamp Meter")
-            : ubuntuFont.IsChecked ? Ubuntu : new FontFamily("Consolas");
+        TrackDisplay.FontFamily = classic && fontKey=="theme" ? new FontFamily("Consolas") : FontFamily;
+        TimeDisplay.FontFamily = classic ? new FontFamily(new Uri("pack://application:,,,/"), "./Fonts/#Mixamp Meter") : FontFamily;
     }
-
-    internal bool UsesUbuntuFont => ubuntuFont.IsChecked;
 
     void DoubleClick(object s, MouseButtonEventArgs e)
     {

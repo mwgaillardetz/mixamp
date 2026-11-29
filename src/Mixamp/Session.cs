@@ -61,8 +61,8 @@ sealed partial class Session : INotifyPropertyChanged
     readonly Account account;
     public Plex? Api { get; private set; }
     public Scope Scope { get; private set; } = new("", "", "");
-    Library Library =>
-        Api == null ? throw new IOException("Connect to a library first.") : new(Api, Scope);
+    Library? library;
+    Library Library => library ?? throw new IOException("Connect to a library first.");
     string[] importRoots = [];
     readonly IPlayback audio;
     readonly CastSession cast=new();
@@ -87,7 +87,7 @@ sealed partial class Session : INotifyPropertyChanged
         searchText = "",
         section = "Songs",
         caption = "Your library",
-        order = "Title",
+        order = "Artist",
         queueId = "",
         playlistId = "";
     bool descending,
@@ -167,6 +167,8 @@ sealed partial class Session : INotifyPropertyChanged
             ScheduleSearch();
         }
     }
+    public string SearchField { get; set; } = "";
+    public string CollectionCount { get; private set; } = "";
     public string ViewTitle => Section == "Playlists"
         ? Playlists.FirstOrDefault(p => p.Id == playlistId)?.Name ?? "Playlist"
         : IsStationQueue ? stationName + " · Up Next" : Section;
@@ -259,7 +261,7 @@ sealed partial class Session : INotifyPropertyChanged
         this.audio = audio;
         audio.EqMode = store.Get("installation", "eq") ?? "Auto";
         Store = store;
-        account = new(store);
+        account = new(store, names => Dialogs.Choose("Choose your Plex Home profile", names), Dialogs.HomePin);
         Action = new Command(
             Run,
             s => Status = s,
@@ -406,11 +408,22 @@ sealed partial class Session : INotifyPropertyChanged
             startupOrder=order;
             startupDescending=descending;
             Show(rows);
-            Status = "Reconnecting to Plex…";
+            Status = "";
         }
         try { restoring=Connect(saved.Account=="demo" && saved.Server=="mixamp-demo", saved); await restoring; }
         catch (OperationCanceledException) { }
-        catch (Exception ex) { Status=Message(ex);if(Api==null) LibraryProgress="Reconnect to load tracks."; }
+        catch (Exception ex)
+        {
+            Status=Message(ex);
+            if(Api==null && saved.Account!="demo" && MessageBox.Show(
+                Status+"\n\nReconnect and choose your Plex profile and library?", "Reconnect to Plex",
+                MessageBoxButton.YesNo, MessageBoxImage.Question)==MessageBoxResult.Yes)
+            {
+                try { await Connect(false); }
+                catch (OperationCanceledException) { }
+                catch (Exception retry) { Status=Message(retry); }
+            }
+        }
         finally {restoring=null;}
     }
 
@@ -452,13 +465,13 @@ sealed partial class Session : INotifyPropertyChanged
             string user,
                 machine,
                 name;
-            bool owner;
+            bool owner, canDelete;
             if (demo)
             {
                 user = "demo";
                 machine = "mixamp-demo";
                 name = "Demo server";
-                owner = true;
+                owner = canDelete = true;
                 candidate = new(
                     new Uri("http://127.0.0.1:32491"),
                     account.Identifier,
@@ -470,7 +483,13 @@ sealed partial class Session : INotifyPropertyChanged
             else
             {
                 Status = "Waiting for Plex sign-in and server discovery…";
-                var discovery = await account.Discover(ct, interactive: resume == null);
+                owned = false;
+                using var discoveryTimeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
+                if(resume!=null)discoveryTimeout.CancelAfter(TimeSpan.FromSeconds(8));
+                (string AccountId, System.Text.Json.Nodes.JsonNode[] Servers) discovery;
+                try { discovery=await account.Discover(discoveryTimeout.Token, interactive: resume == null); }
+                catch(OperationCanceledException) when(!ct.IsCancellationRequested && discoveryTimeout.IsCancellationRequested)
+                { throw new TimeoutException("Plex is taking longer than expected to reconnect."); }
                 user = discovery.AccountId;
                 var s = resume != null
                     ? discovery.Servers.FirstOrDefault(s => user == resume.Account && s.Str("clientIdentifier") == resume.Server)
@@ -484,6 +503,7 @@ sealed partial class Session : INotifyPropertyChanged
                 machine = s.Str("clientIdentifier");
                 name = s.Str("name");
                 owner = s["owned"]?.GetValue<bool>() == true;
+                canDelete = s["canDelete"]?.GetValue<bool>() == true;
                 candidate = await account.Connect(s, ct);
             }
             var sections = (await candidate.Call("/library/sections", ct: ct))
@@ -516,10 +536,11 @@ sealed partial class Session : INotifyPropertyChanged
             Api = candidate;
             candidate = null;
             Scope = new(user, machine, lib.Str("key"));
+            library = new(Api,Scope);
             LibraryName = lib.Str("title");
             importRoots = MusicImport.Roots(lib);
             serverName = name;
-            owned = owner;
+            owned = canDelete;
             writable = owner || lib.Str("allowEdit").ToLowerInvariant() is "1" or "true";
             Playlists = [];
             Changed(nameof(Playlists));
@@ -561,7 +582,7 @@ sealed partial class Session : INotifyPropertyChanged
 
     Task<SongPage> ReadPage(int offset,CancellationToken ct)
     {
-        if(Section!="Playlists")return Library.Songs(offset,order,descending,SearchText,ct);
+        if(Section!="Playlists")return Library.Songs(offset,order,descending,SearchText,ct,SearchField);
         var browser=playlistBrowser ?? throw new IOException("Reopen the playlist to continue.");
         var query=SearchText;var sort=playlistSort;var reverse=playlistDescending;
         return Task.Run(()=>browser.Read(offset,query,sort,reverse,ct),ct);
@@ -593,7 +614,12 @@ sealed partial class Session : INotifyPropertyChanged
         }
         if (generation!=readGeneration || Api!=api || Section!=sectionAtStart || ct.IsCancellationRequested) return;
         RefreshStatus("");
-        if (Section=="Songs" && string.IsNullOrWhiteSpace(query)) Store.SaveLaunchSongs(Scope,column,reverse,page);
+        if (Section=="Songs" && string.IsNullOrWhiteSpace(query))
+        {
+            Store.SaveLaunchSongs(Scope,column,reverse,page);
+            CollectionCount=page.Total is {} total ? $"{total:N0} in library" : "";
+            Changed(nameof(CollectionCount));
+        }
         if(Section=="Songs" && startupRows!=null && Rows==startupRows && column==startupOrder && reverse==startupDescending && query=="")
         {
             var rows=startupRows;
@@ -703,6 +729,7 @@ sealed partial class Session : INotifyPropertyChanged
         foreach (
             var n in new[]
             {
+                nameof(PlayingTrackId),
                 nameof(Playing),
                 nameof(TransportAction),
                 nameof(Now),
@@ -831,6 +858,35 @@ sealed partial class Session : INotifyPropertyChanged
         }
         if(Section=="Playlists" && tracks.Any(t=>t.Id==""))throw new IOException("This entry is unavailable.");
         return tracks;
+    }
+
+    string castTarget="";
+    public async Task PlayExpanded(int position, object item)
+    {
+        var api=Api ?? throw new IOException("Connect to Plex first.");
+        Track[]? album=null;
+        if(item is AlbumSong song)
+        {
+            var id=PlayingAlbumId;
+            album=await Library.ReadAlbumQueue(id,default);
+            if(api!=Api || id!=PlayingAlbumId)return;
+            position=Array.FindIndex(album,t=>t.Id==song.Id);
+            if(position<0)throw new IOException("The album changed. Select the track again.");
+        }
+        if(cast.DeviceName!=null)
+        {
+            var songs=album==null ? cast.Songs.Skip(position).ToArray() : album.Skip(position).Select(CastSong.From).ToArray();
+            var scope=Scope;
+            await Task.Run(()=>cast.Start(castTarget,api,scope,songs,0));
+            UpdatePlayer();return;
+        }
+        if(album!=null)
+        {
+            Queue.Clear();foreach(var track in album)Queue.Add(track);
+            queueId="";SetStationName("");
+        }
+        else if((uint)position>=Queue.Count || !ReferenceEquals(item,Queue[position]))return;
+        index=position;await Start(Queue[index]);
     }
 
     async Task PlaySelection(bool full)
@@ -1034,6 +1090,7 @@ sealed partial class Session : INotifyPropertyChanged
                 Status="Connecting to speaker…";
                 var handoffPosition=Current?.Id==tracksToCast.FirstOrDefault()?.Id ? Position/1000.0 : 0;
                 await Task.Run(()=>cast.Start(chosen.Id,castApi,castScope,tracksToCast.Select(CastSong.From).ToArray(),handoffPosition));
+                castTarget=chosen.Id;
                 if(audio.Playing)audio.Toggle();
                 UpdatePlayer();timer.Start();
                 Status="Playing on "+chosen.Name;

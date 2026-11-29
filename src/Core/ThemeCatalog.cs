@@ -33,15 +33,22 @@ public static class ThemeCatalog
         new("Nord", "Frost blue controls on slate", new(
             "#2E3440", "#282E39", "#2E3440", "#343B49", "#ECEFF4", "#CCD5E1",
             "#88C0D0", "#3B4252", "#566379", "#3B4252", "#2E3440")),
-        new("Solarized Light", "Warm ivory, dark teal ink and cyan controls", new(
-            "#FDF6E3", "#EEE8D5", "#FFF9E9", "#F5EFDA", "#073642", "#495F65",
-            "#006B70", "#D6E5D9", "#A7B5A9", "#FDF6E3", "#E5DDC5")),
+        new("Tokyo Night", "Ink blue with electric periwinkle accents", new(
+            "#1A1B26", "#16161E", "#1F2335", "#24283B", "#C0CAF5", "#A9B1D6",
+            "#7AA2F7", "#283457", "#414868", "#292E42", "#16161E")),
+        new("Everforest", "Forest greens, warm parchment text and sage accents", new(
+            "#2D353B", "#272E33", "#2D353B", "#343F44", "#D3C6AA", "#B5BDAB",
+            "#A7C080", "#3C4841", "#4F585E", "#374145", "#272E33")),
+        new("Rosé Pine Dawn", "Pale rose, plum ink and deep berry accents", new(
+            "#FAF4ED", "#F2E9E1", "#FFFAF3", "#FAF4ED", "#575279", "#6E6A86",
+            "#904563", "#F0DCE2", "#D8CFC8", "#FFFAF3", "#F2E9E1")),
     ];
 
     public static PlayerTheme Resolve(string? saved)
     {
         string? name = saved switch
         {
+            "Solarized Light" => "Rosé Pine Dawn",
             "Silver Library" => "Silver Halide",
             "Terminal Green" => "Phosphor FM",
             "Midnight Amp" => "Bitstream 98",

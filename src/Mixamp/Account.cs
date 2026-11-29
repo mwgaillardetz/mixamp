@@ -9,7 +9,7 @@ namespace Mixamp;
 
 sealed class PlexSignInRequired(string message) : IOException(message);
 
-sealed class Account(Store store, Func<string?>? readLogin = null, Action<string?>? writeLogin = null)
+sealed class Account(Store store, Func<string[], int> chooseProfile, Func<string> enterPin, Func<string?>? readLogin = null, Action<string?>? writeLogin = null, Func<string?>? readProfile = null, Action<string?>? writeProfile = null)
 {
     const string Global = "installation";
     public string Identifier { get; } = StableId(store);
@@ -26,25 +26,23 @@ sealed class Account(Store store, Func<string?>? readLogin = null, Action<string
 
     public async Task<(string AccountId, JsonNode[] Servers)> Discover(CancellationToken ct, bool interactive = true,bool freshLogin = false)
     {
-        var saved = store.Get(Global, "login");
-        string? token = freshLogin ? null : readLogin?.Invoke();
-        if (!freshLogin && readLogin == null && OperatingSystem.IsWindows() && !string.IsNullOrEmpty(saved))
+        // A resumed Home session can browse with its own credential. Deletion still needs interactive authorization.
+        string? savedProfile = !interactive ? ReadSecret("profileLogin", readProfile) : null;
+        if (!string.IsNullOrEmpty(savedProfile))
         {
+            using var profile = new Plex(new Uri("https://plex.tv"), Identifier, savedProfile);
             try
             {
-                token = Encoding.UTF8.GetString(
-                    ProtectedData.Unprotect(
-                        Convert.FromBase64String(saved),
-                        null,
-                        DataProtectionScope.CurrentUser
-                    )
-                );
+                var identity = await profile.Call("/api/v2/user", ct: ct);
+                return (identity.Str("id"), await Servers(profile, false, ct));
             }
-            catch (CryptographicException)
+            catch (HttpRequestException ex) when (ex.StatusCode is System.Net.HttpStatusCode.Unauthorized or System.Net.HttpStatusCode.Forbidden)
             {
-                store.Set(Global, "login", "");
+                SaveSecret("profileLogin", null, writeProfile);
+                throw new PlexSignInRequired("Plex expired the saved profile. Reconnect to select it again.");
             }
         }
+        string? token = freshLogin ? null : ReadSecret("login", readLogin);
         bool signingIn = token == null;
         using var cloud = new Plex(new Uri("https://plex.tv"), Identifier);
         if (token == null)
@@ -75,46 +73,87 @@ sealed class Account(Store store, Func<string?>? readLogin = null, Action<string
                 throw new TimeoutException("Plex sign-in expired.");
         }
         using var auth = new Plex(new Uri("https://plex.tv"), Identifier, token);
+        bool validatedLogin = false;
         try
         {
-            var userRequest = auth.Call("/api/v2/user", ct: ct);
-            var resourcesRequest = auth.Call("/api/v2/resources?includeHttps=1&includeRelay=1", ct: ct);
-            await Task.WhenAll(userRequest, resourcesRequest);
-            var user = await userRequest;
-            var servers = (JsonArray)await resourcesRequest;
-            if (writeLogin != null)
+            var user = await auth.Call("/api/v2/user", ct: ct);
+            validatedLogin = true;
+            string? selectedId = null;
+            bool admin = false;
+            string profileToken = token!;
+            if (user.Str("home").ToLowerInvariant() is "false" or "0")
+                admin = true;
+            else
             {
-                if (signingIn) writeLogin(token);
+                using var home = new Plex(new Uri("https://plex.tv"), Identifier, token, requestXml: true);
+                var profiles = (await home.Call("/api/home/users", ct: ct)).Items("User").ToArray();
+                if (profiles.Length == 0) throw new IOException("Plex returned no Home profiles.");
+                if (!interactive) throw new PlexSignInRequired("Choose your Plex Home profile to connect.");
+                var profile = profiles[chooseProfile(profiles.Select(p => p.Str("title")).ToArray())];
+                selectedId = profile.Str("id");
+                if (string.IsNullOrEmpty(selectedId)) throw new IOException("Missing Plex Home profile ID.");
+                bool locked = profile.Str("protected").ToLowerInvariant() is "true" or "1";
+                string pin = locked ? "?pin=" + Plex.E(enterPin()) : "";
+                var switched = await home.Call("/api/home/users/" + Plex.E(selectedId) + "/switch" + pin, HttpMethod.Post, ct);
+                profileToken = switched.Str("authenticationToken");
+                if (profileToken.Length == 0) throw new IOException("Plex did not authorize the selected profile.");
+                admin = (profile.Str("admin").ToLowerInvariant() is "true" or "1") && (profiles.Length == 1 || locked);
             }
-            else if (OperatingSystem.IsWindows()) store.Set(
-                Global,
-                "login",
-                Convert.ToBase64String(
-                    ProtectedData.Protect(
-                        Encoding.UTF8.GetBytes(token),
-                        null,
-                        DataProtectionScope.CurrentUser
-                    )
-                )
-            );
-            return (
-                user.Str("id"),
-                servers
-                    .OfType<JsonNode>()
-                    .Where(s => s.Str("provides").Split(',').Contains("server"))
-                    .ToArray()
-            );
+            using var profileApi = new Plex(new Uri("https://plex.tv"), Identifier, profileToken);
+            if (selectedId != null)
+            {
+                user = await profileApi.Call("/api/v2/user", ct: ct);
+                if (user.Str("id") != selectedId) throw new IOException("Plex returned a different Home profile.");
+            }
+            var servers = await Servers(profileApi, admin, ct);
+            if (signingIn) SaveSecret("login", token, writeLogin);
+            if (interactive) SaveSecret("profileLogin", selectedId == null ? null : profileToken, writeProfile);
+            return (user.Str("id"), servers);
         }
         catch (HttpRequestException ex)
-            when (ex.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+            when (!validatedLogin && ex.StatusCode == System.Net.HttpStatusCode.Unauthorized)
         {
             if (writeLogin == null) store.Set(Global, "login", ""); else writeLogin(null);
             throw new PlexSignInRequired("Plex revoked this sign-in. Connect again.");
         }
     }
 
+    string? ReadSecret(string key, Func<string?>? read)
+    {
+        if (read != null) return read();
+        var saved = store.Get(Global, key);
+        if (!OperatingSystem.IsWindows() || string.IsNullOrEmpty(saved)) return null;
+        try
+        {
+            return Encoding.UTF8.GetString(ProtectedData.Unprotect(Convert.FromBase64String(saved), null, DataProtectionScope.CurrentUser));
+        }
+        catch (Exception ex) when (ex is CryptographicException or FormatException)
+        {
+            store.Set(Global, key, "");
+            return null;
+        }
+    }
+
+    void SaveSecret(string key, string? token, Action<string?>? write)
+    {
+        if (write != null) write(token);
+        else if (OperatingSystem.IsWindows()) store.Set(Global, key, token == null ? "" :
+            Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(token), null, DataProtectionScope.CurrentUser)));
+    }
+
+    static async Task<JsonNode[]> Servers(Plex profile, bool admin, CancellationToken ct)
+    {
+        var resources = (JsonArray)await profile.Call("/api/v2/resources?includeHttps=1&includeRelay=1", ct: ct);
+        var servers = resources.OfType<JsonObject>().Where(s => s.Str("provides").Split(',').Contains("server")).ToArray();
+        foreach (var server in servers)
+            server["canDelete"] = admin && server["owned"]?.GetValue<bool>() == true;
+        return servers;
+    }
+
     public async Task<Plex> Connect(JsonNode server, CancellationToken ct)
     {
+        if (string.IsNullOrWhiteSpace(server.Str("accessToken")))
+            throw new IOException("Plex did not issue a server token for this profile.");
         string scope = "server/" + server.Str("clientIdentifier");
         string? previous = store.Get(scope,"lastEndpoint");
         foreach (

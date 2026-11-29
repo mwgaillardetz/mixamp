@@ -52,7 +52,7 @@ class Library:
         path = self.versions.get(i, self.wav)
         titles = ["Signal Room", "Night Ferry", "Open Rehearsal", "After the Rain", "Blue Lantern", "Paper Moon", "Second Take", "Pacific Avenue", "Back of the Hall", "North Window", "First Light", "Marigold"]
         title = titles[(i-1) % len(titles)] + (f" · Take {(i-1)//len(titles)+1}" if i>len(titles) else "")
-        t = dict(ratingKey=str(i), updatedAt=1, type="track", librarySectionID="1", title=title, originalTitle=["Mira", "池田", "Léon"][i % 3],
+        t = dict(ratingKey=str(i), updatedAt=1, type="track", librarySectionID="1", title=title, originalTitle=["Mira", "池田", "Léon"][i % 3] if i % 7 else "",
                     parentRatingKey=album, parentTitle="Room Tapes" if album == "a" else "Studio B",
                     grandparentRatingKey="v" if self.artist[album] == "Various Artists" else "g",
                     grandparentTitle=self.artist[album], parentIndex=i % 2 + 1, index=i, year=2024, duration=260000,
@@ -164,11 +164,13 @@ def handler(lib):
                 if q.get("artist.id") or q.get("album.id"):
                     field, seed = ("grandparentRatingKey", q["artist.id"]) if "artist.id" in q else ("parentRatingKey", q["album.id"])
                     ids = [i for i in ids if lib.track(i)[field] == seed]
-                if "track.title" in q:
-                    terms=[t.casefold() for t in parse_qs(url.query)["track.title"]]
+                search_fields = {"track.title":"title","album.title":"parentTitle","artist.title":"grandparentTitle"}
+                keys = [key for key in search_fields if key in q]
+                if keys:
+                    terms=[t.casefold() for t in parse_qs(url.query)[keys[0]]]
                     def matches(i):
                         track=lib.track(i)
-                        fields=[track[key].casefold() for key in ("title","parentTitle","grandparentTitle")]
+                        fields=[track[search_fields[key]].casefold() for key in keys]
                         return all(any(term in field for field in fields) for term in terms)
                     ids=[i for i in ids if matches(i)]
                 field, _, direction = q.get("sort", "").partition(":")
@@ -206,6 +208,9 @@ def handler(lib):
                 rows = [t for t in rows if group in (t["parentRatingKey"], t["grandparentRatingKey"])]
                 start=int(q.get("X-Plex-Container-Start",0))
                 return self.respond(200,dict(offset=start,totalSize=len(rows),Metadata=rows[start:start+int(q.get("X-Plex-Container-Size",len(rows)))]))
+            if self.command=="GET" and (match := re.fullmatch(r"/library/metadata/(\d+(?:,\d+)+)",path)):
+                ids = [int(key) for key in match[1].split(",")]
+                return self.respond(200,dict(Metadata=[lib.track(i) for i in reversed(ids) if 1 <= i <= lib.count and i not in lib.deleted]))
             if path.startswith("/library/metadata/"):
                 i = int(path.rsplit("/", 1)[1])
                 if self.command=="DELETE":

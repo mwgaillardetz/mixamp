@@ -22,8 +22,8 @@ public sealed class Deletion(Plex api, Scope scope, bool owner)
         var setting = prefs
             .Items("Setting")
             .FirstOrDefault(s => s.Str("id") == "allowMediaDeletion");
-        if (setting != null && setting.Str("value").ToLowerInvariant() is not ("true" or "1"))
-            throw new IOException("Allow media deletion is disabled.");
+        if (setting == null || setting.Str("value").ToLowerInvariant() is not ("true" or "1"))
+            throw new IOException("Plex must explicitly enable media deletion.");
         var response = await api.Call("/library/metadata/" + Plex.E(id));
         var metadata = response.Items("Metadata").Single();
         var t = Track.Read(metadata);

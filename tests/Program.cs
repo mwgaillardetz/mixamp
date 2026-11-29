@@ -410,6 +410,22 @@ try
             albumSongs.SequenceEqual(albumSongs.OrderBy(t => t.Disc).ThenBy(t => t.Number)) &&
             albumSongs.All(t => int.Parse(t.Id) % 4 != 0 && t.Length.Length > 0),
             "read the complete playing album in disc and track order");
+        foreach(var column in new[]{"artist","artistDisplay"})
+        foreach(var descending in new[]{false,true})
+        {
+            List<Track> all=[];
+            while(all.Count<fixtureCount)
+            {
+                var artistPage=await library.Songs(all.Count,column,descending,"");
+                all.AddRange(artistPage.Tracks);
+                if(!artistPage.More)break;
+            }
+            var names=all.Select(t=>column=="artist"?t.Artist:t.ArtistDisplay);
+            var comparer=StringComparer.CurrentCultureIgnoreCase;
+            Check(all.Count==fixtureCount && all.Select(t=>t.Id).Distinct().Count()==fixtureCount &&
+                names.SequenceEqual(descending?names.OrderDescending(comparer):names.Order(comparer)),
+                $"page by displayed {column}, descending={descending}");
+        }
         var lastOffset=Math.Max(0,firstSongs.Total.Value-3);
         var lastSongs=await library.Songs(lastOffset,"title",false,"");
         Check(lastSongs.Tracks.Count==3 && !lastSongs.More,"scroll directly to the final three songs");
@@ -527,6 +543,15 @@ try
             review.Track.Parts.Single().File == "/demo/track-4.wav",
             "review exact disposable source"
         );
+        var sharedUser = new Deletion(api, new Scope("shared", "mixamp-demo", "1"), false);
+        try
+        {
+            await sharedUser.Commit(review);
+            throw new Exception("A shared user accepted the owner's deletion review.");
+        }
+        catch (IOException ex) when (ex.Message.Contains("server owner")) { }
+        Check((await api.Call("/fixture/deletes")).Num("count") == submitted,
+            "shared user cannot submit a server deletion");
         Check(await deletion.Commit(review), "delete once and reconcile through metadata reread");
         Check(
             (await api.Call("/fixture/deletes")).Num("count") == submitted + 1,

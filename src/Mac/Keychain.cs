@@ -5,10 +5,10 @@ using Mixamp.Core;
 
 namespace Mixamp;
 
-sealed class Keychain(Store store)
+sealed class Keychain(Store store, string preference = "plexKeychainAccount")
 {
     const string Security = "/System/Library/Frameworks/Security.framework/Security";
-    const string Service = "Mixamp Plex", LegacyAccount = "Plex account", Preference = "plexKeychainAccount";
+    const string Service = "Mixamp Plex", LegacyAccount = "Plex account";
     const int NotFound = -25300;
     [DllImport(Security)] static extern int SecKeychainFindGenericPassword(nint keychain,uint serviceLength,string service,uint accountLength,string account,out uint length,out nint password,out nint item);
     [DllImport(Security)] static extern int SecKeychainItemFreeContent(nint attributes,nint data);
@@ -21,7 +21,7 @@ sealed class Keychain(Store store)
     public string? SaveWarning { get; private set; }
 
     // Older installations used a fixed account name. Only the item name goes in preferences.
-    string AccountName => store.Get("installation",Preference) ?? LegacyAccount;
+    string AccountName => store.Get("installation",preference) ?? (preference == "plexKeychainAccount" ? LegacyAccount : "");
 
     public string? Read(bool allowPrompt)
     {
@@ -54,12 +54,13 @@ sealed class Keychain(Store store)
 
     public void Write(string? token)
     {
+        if (token != null && token == sessionLogin && SaveWarning == null) return;
         sessionLogin = token;
         SaveWarning = null;
         if (token == null)
         {
             // Plex has already revoked this token. Skip its item on the next sign-in.
-            store.Set("installation",Preference,"");
+            store.Set("installation",preference,"");
             return;
         }
 
@@ -69,7 +70,7 @@ sealed class Keychain(Store store)
         int status;
         try { status = SecKeychainAddGenericPassword(0,(uint)Service.Length,Service,(uint)name.Length,name,(uint)bytes.Length,bytes,0); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
-        if (status == 0) store.Set("installation",Preference,name);
+        if (status == 0) store.Set("installation",preference,name);
         else SaveWarning = $"Connected for this session. Keychain could not save the Plex login (macOS {status}).";
     }
 }
