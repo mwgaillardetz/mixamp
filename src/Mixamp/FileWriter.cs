@@ -121,7 +121,7 @@ sealed class FileWriter(Store store, Scope scope, Plex api)
         }
     }
 
-    public async Task<string> Write(Track t, Dictionary<string, string> edits, string? batch = null)
+    public async Task<string> Write(Track t, Dictionary<string, string> edits, string? batch = null, ArtistRelocation? move = null)
     {
         var fresh = await api.Fresh(t.Id);
         if (
@@ -139,7 +139,7 @@ sealed class FileWriter(Store store, Scope scope, Plex api)
         MappedFiles.Resolve(part.File, maps);
         string change = JsonSerializer.Serialize(edits.OrderBy(x => x.Key, StringComparer.Ordinal));
         var journal = new Replacement(store, scope, t.Id);
-        if (journal.Reconcile(path, change) is { } result)
+        if (journal.Reconcile(path, change) is { } result && move == null)
             return result;
         var tmp = Path.Combine(
             Path.GetDirectoryName(path)!,
@@ -185,9 +185,7 @@ sealed class FileWriter(Store store, Scope scope, Plex api)
             )
                 throw new IOException("Source identity changed before replacement.");
             pending = true;
-            string outcome = journal.Commit(path, before, tmp, change, recordBackup: batch == null ? null :
-                (backup, after) => store.Remember(scope, batch, "Edit song information",
-                    new(t, "Tags", part.File, backup, before, after, path)));
+            string outcome = journal.CommitTags(t,path,before,tmp,change,batch,move,p => new DirectoryLease(p));
             pending = false;
             return outcome;
         }

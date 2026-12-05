@@ -349,6 +349,16 @@ sealed class Editor : Window
                 await AlbumArtist(edits.Single(f => f.Plex == "albumRelation").Value.Text);
                 outcomes.Add("Plex album grouping verified.");
             }
+            if (edits.Any(f => f.Tag == "ARTIST"))
+            {
+                var tags = edits.ToDictionary(f => f.Tag, f => f.Value.Text);
+                var plex = edits.Where(f => f.Plex is not null and not "albumRelation")
+                    .ToDictionary(f => f.Plex!, f => f.Value.Text);
+                await SaveArtist(tags, plex);
+                saving = false;
+                DialogResult = true;
+                return;
+            }
             foreach (var t in tracks)
             {
                 var files = edits.ToDictionary(f => f.Tag, f => f.Value.Text);
@@ -411,5 +421,37 @@ sealed class Editor : Window
             save.IsEnabled = true;
             tabs.IsEnabled = true;
         }
+    }
+
+    async Task SaveArtist(Dictionary<string,string> tags, Dictionary<string,string> plex)
+    {
+        var api = vm.Api!;
+        var scope = vm.Scope;
+        var store = vm.Store;
+        var metadata = await TrackMetadata.Open(api,scope,tracks.Select(t => t.Id));
+        if (!metadata.Tracks.Zip(tracks).All(pair => pair.First.Identity == pair.Second.Identity))
+            throw new IOException("Recording changed. Reopen Edit.");
+        Task WriteTags(Track track, string batch, ArtistRelocation? move) =>
+            Task.Run(() => new FileWriter(store,scope,api).Write(track,tags,batch,move));
+        if (target.SelectedIndex == 1)
+        {
+            var batch = Guid.NewGuid().ToString();
+            var moves = await Task.Run(() => ArtistRelocation.Plan(store,scope,metadata.Tracks,tags["ARTIST"]));
+            bool moved = false;
+            try
+            {
+                foreach (var track in metadata.Tracks)
+                {
+                    var move = moves.GetValueOrDefault(track.Id);
+                    await WriteTags(track,batch,move);
+                    moved |= move != null;
+                    if (move == null) await api.Call("/library/metadata/" + Plex.E(track.Id) + "/refresh",HttpMethod.Put);
+                }
+            }
+            finally { if (moved) await api.Call("/library/sections/" + Plex.E(scope.Library) + "/refresh"); }
+        }
+        else
+            await metadata.Save(store,plex,p => new FileWriter.DirectoryLease(p),target.SelectedIndex == 2 ? WriteTags : null);
+        await vm.Run("Sync");
     }
 }

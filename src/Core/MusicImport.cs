@@ -119,7 +119,7 @@ public static class MusicImport
         finally { File.Delete(temp); }
     }
 
-    static string PortableName(string value)
+    internal static string PortableName(string value)
     {
         var name = string.Concat(value.Select(c => char.IsControl(c) || "<>:\"/\\|?*".Contains(c) ? '_' : c)).Trim().Trim(' ', '.');
         if (System.Text.RegularExpressions.Regex.IsMatch(name, @"^(CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(\.|$)",

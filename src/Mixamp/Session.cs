@@ -155,6 +155,7 @@ sealed partial class Session : INotifyPropertyChanged
             Changed();
             Changed(nameof(ViewTitle));
             Changed(nameof(IsStationQueue));
+            Changed(nameof(ShuffleLabel));
         }
     }
     public string SearchText
@@ -172,15 +173,22 @@ sealed partial class Session : INotifyPropertyChanged
     public string ViewTitle => Section == "Playlists"
         ? Playlists.FirstOrDefault(p => p.Id == playlistId)?.Name ?? "Playlist"
         : IsStationQueue ? stationName + " · Up Next" : Section;
+    public string ShuffleLabel => Section switch {
+        "Playlists" => "Shuffle playlist", "Radio" => "Shuffle radio",
+        "Up Next" => IsStationQueue ? "Shuffle radio" : "Shuffle queue", _ => "Shuffle library"
+    };
+    string radioCursor = "";
     string stationName = "";
     bool sonicRadio;
     public bool IsStationQueue => Section == "Up Next" && stationName.Length > 0;
     void SetStationName(string name,bool sonic=false)
     {
+        radioCursor = "";
         stationName = name;
         sonicRadio = sonic;
         Changed(nameof(ViewTitle));
         Changed(nameof(IsStationQueue));
+        Changed(nameof(ShuffleLabel));
     }
     public void PreviewEq(string mode) => audio.EqMode = mode;
     public string EqMode
@@ -278,7 +286,8 @@ sealed partial class Session : INotifyPropertyChanged
                     "Remove from playlist" or "Move up" => Section == "Playlists"
                         && Selected?.PlaylistItem.Length > 0,
                     "New playlist" => Api != null,
-                    "Sonically similar radio" => Api != null && Selected != null && Selection().Length == 1,
+                    "Shuffle" or "Library Shuffle" => Api != null && (cmd=="Library Shuffle" || Section!="Up Next" || Queue.Count>0),
+                    "Shuffle artist" or "Sonically similar radio" => Api != null && Selected != null && Selection().Length == 1,
                     "Edit…" => Api != null && Selected != null,
                     "Add to playlist" => Api != null && Selected != null,
                     "Song Info"
@@ -427,7 +436,7 @@ sealed partial class Session : INotifyPropertyChanged
         finally {restoring=null;}
     }
 
-    record QueueState(Track[] Tracks, int Index, string QueueId, bool Repeat, string? StationName = null,bool Sonic=false);
+    record QueueState(Track[] Tracks, int Index, string QueueId, bool Repeat, string? StationName = null,bool Sonic=false,string Cursor="");
 
     void SaveQueue()
     {
@@ -435,7 +444,7 @@ sealed partial class Session : INotifyPropertyChanged
             Store.Set(
                 Scope.Key,
                 "queue",
-                JsonSerializer.Serialize(new QueueState(Queue.ToArray(), index, queueId, Repeat, stationName, sonicRadio))
+                JsonSerializer.Serialize(new QueueState(Queue.ToArray(), index, queueId, Repeat, stationName, sonicRadio, radioCursor))
             );
     }
 
@@ -449,6 +458,7 @@ sealed partial class Session : INotifyPropertyChanged
         index = state.Index;
         queueId = state.QueueId;
         SetStationName(state.StationName ?? (queueId.Length > 0 ? "Radio" : ""),state.Sonic);
+        radioCursor=state.Cursor;
         Repeat = state.Repeat;
     }
 
@@ -561,6 +571,7 @@ sealed partial class Session : INotifyPropertyChanged
 
     async Task Sync()
     {
+        library?.InvalidateArtistIndex();
         sync.Cancel();
         sync = new();
         await Refresh(sync.Token);
@@ -954,7 +965,7 @@ sealed partial class Session : INotifyPropertyChanged
         int next = index + step;
         if (next >= Queue.Count && !sonicRadio && queueId != "" && Queue.Count > 0)
         {
-            var last = Queue[^1].QueueItem;
+            var last = string.IsNullOrEmpty(radioCursor) ? Queue[^1].QueueItem : radioCursor;
             var pendingQueue=queueId;
             var window=await Library.ContinueQueue(queueId,last);
             if(queueId!=pendingQueue || next!=index+step)return;
@@ -963,6 +974,7 @@ sealed partial class Session : INotifyPropertyChanged
                 .Select(Track.Read)
                 .ToList();
             int anchor = batch.FindIndex(t => t.QueueItem == last);
+            if (anchor >= 0) radioCursor=batch[^1].QueueItem;
             if (anchor >= 0)
                 foreach (var t in batch.Skip(anchor + 1))
                     if (t.QueueItem != "" && !Queue.Any(q => q.QueueItem == t.QueueItem))
@@ -1071,6 +1083,48 @@ sealed partial class Session : INotifyPropertyChanged
         SetStationName(option.Name,option.Kind=="sonic");
         Section = "Up Next";
         Show(Queue);
+        await Start(Queue[0]);
+    }
+
+    public RadioOption? ShuffleRadioOption { get; set; }
+
+    async Task Shuffle(string command)
+    {
+        var library=Library;
+        var section=Section;
+        var playlist=playlistId;
+        int request=++radioPlayRequest;
+        var source=command=="Shuffle artist" ? "artist" : command=="Library Shuffle" ? "library" : section switch {
+            "Playlists"=>"playlist", "Radio"=>"radio", "Up Next"=>"queue", _=>"library"
+        };
+        string name="", id="", cursor="";
+        bool sonic=false;
+        List<Track> tracks;
+        if(source=="radio")
+        {
+            var result=await library.ShuffleRadio(Store,ShuffleRadioOption is {} option ? [option] : Stations);
+            var entries=result.Queue.Items("Metadata").Select(Track.Read).ToList();
+            name=result.Station.Name;
+            id=result.Queue.Str("playQueueID");
+            cursor=entries.LastOrDefault()?.QueueItem ?? "";
+            tracks=library.ShuffleTracks(Store,"radio:"+name,entries);
+        }
+        else if(source=="queue")
+        {
+            name=stationName;id=queueId;sonic=sonicRadio;
+            cursor=string.IsNullOrEmpty(radioCursor)?Queue.LastOrDefault()?.QueueItem ?? "":radioCursor;
+            tracks=library.ShuffleTracks(Store,"queue:"+name,Queue);
+        }
+        else
+        {
+            var key=source=="artist"?(await SelectedTracks()).Single().ArtistId:source=="playlist"?playlist:"";
+            tracks=await library.ShuffleCollection(Store,source,key);
+        }
+        if(library!=this.library || request!=radioPlayRequest || Section!=section || playlistId!=playlist)return;
+        Queue.Clear();
+        foreach(var track in tracks)Queue.Add(track);
+        index=0;queueId=id;SetStationName(name,sonic);radioCursor=cursor;
+        Section="Up Next";Show(Queue);
         await Start(Queue[0]);
     }
 
@@ -1242,6 +1296,12 @@ sealed partial class Session : INotifyPropertyChanged
             case "Play full track once":
                 await PlaySelection(cmd != "Play");
                 break;
+            case "Stop":
+                if(cast.DeviceName!=null){await Run("Stop casting");break;}
+                if(audio.Playing)audio.Toggle();
+                if(Seekable)Seek(Minimum);
+                UpdatePlayer();
+                break;
             case "Toggle":
                 if(cast.DeviceName!=null){await cast.Control("toggle");break;}
                 if (Current == null && Selected == null && Queue.Count > 0)
@@ -1280,18 +1340,9 @@ sealed partial class Session : INotifyPropertyChanged
                 }
                 break;
             case "Library Shuffle":
-                var shuffled=await (Api ?? throw new IOException("Connect to Plex first.")).Call(
-                    $"/library/sections/{Plex.E(Scope.Library)}/all?type=10&sort=random&X-Plex-Container-Size=100");
-                var sample=shuffled.Items("Metadata").Take(100).Select(Track.Read).ToList();
-                if (sample.Count == 0)
-                    return;
-                Queue.Clear();
-                foreach (var t in sample)
-                    Queue.Add(t);
-                index = 0;
-                queueId = "";
-                SetStationName("");
-                await Start(Queue[0]);
+            case "Shuffle":
+            case "Shuffle artist":
+                await Shuffle(cmd);
                 break;
             case "Sonically similar radio":
                 var seed = (await SelectedTracks()).Single();
@@ -1307,7 +1358,7 @@ sealed partial class Session : INotifyPropertyChanged
                 var changes = MetadataWindow.Edit(metadata, this);
                 if (changes != null)
                 {
-                    try { await metadata.Save(Store,changes); }
+                    try { await metadata.Save(Store,changes,path => new FileWriter.DirectoryLease(path)); }
                     finally { await Sync(); }
                 }
                 break;
@@ -1392,7 +1443,7 @@ sealed partial class Session : INotifyPropertyChanged
         IProgress<string> progress = new Progress<string>(text => Status = text);
         var result = await MusicImport.Run(api, scope, root, folder, files,
             (i, name) => progress.Report($"Importing {i} of {files.Length} · {name}"), ct);
-        if (Api == api && Section == "Songs" && result.Copied > 0) await Refresh();
+        if (Api == api && Section == "Songs" && result.Copied > 0) await Sync();
         Status = result.Summary;
         if (result.Errors.Count > 0) Dialogs.Review("Import results", result.Summary, result.Errors, null);
     }

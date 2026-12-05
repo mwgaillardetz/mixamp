@@ -3,6 +3,18 @@ namespace Mixamp.Core;
 public record Change(Track Track, string Type, string From, string To, string Before, string After,
     string SourcePath = "", string TargetPath = "")
 {
+    public bool MatchesTrack(Track current)
+    {
+        if (current.Identity == Track.Identity) return true;
+        if (Type != "Metadata" || Track.Parts.Length != 1 || current.Parts.Length != 1) return false;
+        if (current.FilePath != Track.FilePath && current.FilePath != To) return false;
+        var part = Track.Parts[0] with { File = current.FilePath };
+        // A combined tag edit can also change the container size while Plex is indexing the move.
+        if (From == "Tags" && part.Id.Length > 0 && part.Id == current.Parts[0].Id)
+            part = part with { Size = current.Parts[0].Size };
+        return current.Identity == (Track with { Parts = [part] }).Identity;
+    }
+
     public Change Reverse() => Type switch
     {
         "Move" => this with { From = To, To = From, Before = After, After = Before,

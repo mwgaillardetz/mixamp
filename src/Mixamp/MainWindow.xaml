@@ -58,7 +58,104 @@
     <TextBlock Text="M I X A M P" HorizontalAlignment="Center" Background="#303043" Foreground="#F4F3FA" Padding="10,0" FontFamily="Tahoma" FontWeight="Bold" FontStyle="Italic" FontSize="11"/>
    </Grid>
   </Border>
+  <Border x:Name="LimeShell" DockPanel.Dock="Top" Visibility="Collapsed" Background="Transparent">
+   <Viewbox Stretch="Uniform"><Grid Height="404">
+    <Grid.Resources>
+     <LinearGradientBrush x:Key="WingBevel" StartPoint="0,0" EndPoint="0,1">
+      <GradientStop Color="#96D826" Offset="0"/><GradientStop Color="#8ED512" Offset=".12"/>
+      <GradientStop Color="#87D300" Offset=".35"/><GradientStop Color="#83D000" Offset="1"/>
+     </LinearGradientBrush>
+     <Style x:Key="WingGrip" TargetType="Thumb">
+      <Setter Property="Width" Value="12"/><Setter Property="Height" Value="32"/><Setter Property="Cursor" Value="SizeWE"/>
+      <Setter Property="Focusable" Value="True"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Thumb">
+       <Grid Background="Transparent"><Border Width="5" Height="19" BorderThickness="1,0" BorderBrush="#54731C"/></Grid>
+      </ControlTemplate></Setter.Value></Setter>
+      <EventSetter Event="DragStarted" Handler="BeginWingResize"/><EventSetter Event="DragDelta" Handler="DragWingResize"/>
+      <EventSetter Event="DragCompleted" Handler="SaveWingResize"/><EventSetter Event="PreviewKeyDown" Handler="WingResizeKey"/>
+     </Style>
+     <Style x:Key="SpeakerArrow" TargetType="Button"><Setter Property="Width" Value="24"/><Setter Property="Height" Value="40"/>
+      <Setter Property="Cursor" Value="Hand"/><Setter Property="Template"><Setter.Value>
+       <ControlTemplate TargetType="Button"><Border Background="Transparent"/></ControlTemplate>
+      </Setter.Value></Setter>
+     </Style>
+    </Grid.Resources>
+    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="236"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <Canvas x:Name="BrowseWing" Grid.Column="0" Width="260" Visibility="Collapsed">
+     <Rectangle Canvas.Left="0" Canvas.Top="89" Width="86" Height="172" IsHitTestVisible="False"><Rectangle.Fill><ImageBrush ImageSource="lime-shell.png" ViewboxUnits="Absolute" Viewbox="30,119,86,172" Stretch="Fill"/></Rectangle.Fill></Rectangle>
+     <Rectangle x:Name="BrowseStretch" Canvas.Left="86" Canvas.Top="89" Width="164" Height="172" IsHitTestVisible="False"><Rectangle.Fill><ImageBrush ImageSource="lime-shell.png" ViewboxUnits="Absolute" Viewbox="116,119,164,172" Stretch="Fill"/></Rectangle.Fill></Rectangle>
+     <Rectangle Canvas.Right="-16" Canvas.Top="89" Width="26" Height="172" IsHitTestVisible="False"><Rectangle.Fill><ImageBrush ImageSource="lime-shell.png" ViewboxUnits="Absolute" Viewbox="280,119,26,172" Stretch="Fill"/></Rectangle.Fill></Rectangle>
+     <Border x:Name="BrowseScreen" Canvas.Left="84" Canvas.Top="100" Width="167" Height="141" Background="#285902" ClipToBounds="True"/>
+     <Rectangle Canvas.Left="71" Canvas.Top="96" Width="14" Height="13" Fill="{StaticResource WingBevel}" IsHitTestVisible="False"/>
+     <Button Canvas.Left="7" Canvas.Top="170" Style="{StaticResource SpeakerArrow}" Click="ToggleLimeNav" ToolTip="Close Browse" AutomationProperties.Name="Close Browse"/>
+     <Thumb x:Name="BrowseGrip" Canvas.Left="2" Canvas.Top="115" Style="{StaticResource WingGrip}" ToolTip="Drag to resize Browse" AutomationProperties.Name="Resize Browse"/>
+    </Canvas>
+    <Canvas x:Name="LibraryWing" Grid.Column="2" Width="264" Visibility="Collapsed">
+     <Rectangle Canvas.Left="-18" Canvas.Top="89" Width="23" Height="172" IsHitTestVisible="False"><Rectangle.Fill><ImageBrush ImageSource="lime-shell.png" ViewboxUnits="Absolute" Viewbox="508,119,23,172" Stretch="Fill"/></Rectangle.Fill></Rectangle>
+     <Rectangle x:Name="LibraryStretch" Canvas.Left="5" Canvas.Top="89" Width="172" Height="172" IsHitTestVisible="False"><Rectangle.Fill><ImageBrush ImageSource="lime-shell.png" ViewboxUnits="Absolute" Viewbox="531,119,172,172" Stretch="Fill"/></Rectangle.Fill></Rectangle>
+     <Rectangle Canvas.Right="0" Canvas.Top="89" Width="87" Height="172" IsHitTestVisible="False"><Rectangle.Fill><ImageBrush ImageSource="lime-shell.png" ViewboxUnits="Absolute" Viewbox="703,119,87,172" Stretch="Fill"/></Rectangle.Fill></Rectangle>
+     <Border x:Name="LibraryScreen" Canvas.Left="5" Canvas.Top="100" Width="173" Height="141" Background="#285902" ClipToBounds="True"/>
+     <Rectangle Canvas.Right="71" Canvas.Top="96" Width="14" Height="13" Fill="{StaticResource WingBevel}" IsHitTestVisible="False"/>
+     <Button Canvas.Right="8" Canvas.Top="170" Style="{StaticResource SpeakerArrow}" Click="ToggleLimeShelf" ToolTip="Close Library" AutomationProperties.Name="Close Library"/>
+     <Thumb x:Name="LibraryGrip" Canvas.Right="2" Canvas.Top="115" Style="{StaticResource WingGrip}" ToolTip="Drag to resize Library" AutomationProperties.Name="Resize Library"/>
+    </Canvas>
+    <Canvas Grid.Column="1" Width="236" Height="404" MouseLeftButtonDown="DragLimeHead">
+    <Canvas.Clip><PathGeometry Figures="M103,4 C65,10 29,33 15,70 C4,91 2,123 2,176 L4,242 C4,273 22,302 40,323 C59,345 74,392 107,398 Q118,402 132,395 C162,379 174,350 196,322 C219,297 232,274 232,242 L233,151 Q232,94 217,65 C198,27 158,7 134,4 Z"/></Canvas.Clip>
+    <Canvas Canvas.Left="-290" Canvas.Top="-3" Width="820" Height="410">
+    <Canvas.Resources>
+     <Style x:Key="SkinButton" TargetType="Button">
+      <Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button"><Border Background="{TemplateBinding Background}"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border></ControlTemplate></Setter.Value></Setter>
+     </Style>
+    </Canvas.Resources>
+    <Image Source="lime-shell.png" Width="820" Height="462" Canvas.Top="-27"/>
+    <StackPanel Canvas.Left="383" Canvas.Top="8" Orientation="Horizontal" Background="#78A829">
+     <Button Width="24" Height="23" Padding="0" Background="#A6D950" Foreground="#183200" Content="−" FontSize="16" Click="MinimizeLime" ToolTip="Minimize" AutomationProperties.Name="Minimize"/>
+     <Button Width="24" Height="23" Padding="0" Background="#A6D950" Foreground="#183200" Content="×" FontSize="16" Click="CloseLime" ToolTip="Close player" AutomationProperties.Name="Close player"/>
+    </StackPanel>
+    <StackPanel Canvas.Left="339" Canvas.Top="37" Orientation="Horizontal">
+     <Button Width="25" Height="25" Style="{StaticResource SkinButton}" AutomationProperties.Name="Previous" ToolTip="Previous" Command="{Binding Action}" CommandParameter="Previous"/>
+     <Button Width="25" Height="25" Style="{StaticResource SkinButton}" AutomationProperties.Name="{Binding TransportAction}" ToolTip="{Binding TransportAction}" Command="{Binding Action}" CommandParameter="Toggle"><Border Background="#DC95EF" Visibility="{Binding Playing,Converter={StaticResource VisibleWhenTrue}}"><TextBlock FontSize="9" FontWeight="Bold" Foreground="#220B2C" Text="Ⅱ"/></Border></Button>
+     <Button Width="25" Height="25" Style="{StaticResource SkinButton}" AutomationProperties.Name="Stop" ToolTip="Stop" Click="LimeStop"/>
+     <Button Width="25" Height="25" Style="{StaticResource SkinButton}" AutomationProperties.Name="Next" ToolTip="Next" Command="{Binding Action}" CommandParameter="Next"/>
+    </StackPanel>
+    <Button Canvas.Left="457" Canvas.Top="37" Width="25" Height="25" Style="{StaticResource SkinButton}" ToolTip="Cast to a device" AutomationProperties.Name="Cast to a device" Command="{Binding Action}" CommandParameter="Google Cast…"/>
+    <Button Canvas.Left="329" Canvas.Top="70" Width="22" Height="19" Style="{StaticResource SkinButton}" ToolTip="Previous forehead view" AutomationProperties.Name="Previous forehead view" Click="PreviousLimeView"/>
+    <Button Canvas.Left="462" Canvas.Top="70" Width="22" Height="19" Style="{StaticResource SkinButton}" ToolTip="Next forehead view" AutomationProperties.Name="Next forehead view" Click="NextLimeView"/>
+    <StackPanel Canvas.Left="327" Canvas.Top="242" Orientation="Horizontal">
+     <StackPanel.Resources><Style TargetType="Button"><Setter Property="Background" Value="#9DD238"/><Setter Property="Foreground" Value="#142C00"/><Setter Property="FontSize" Value="11"/><Setter Property="Padding" Value="4,0"/><Setter Property="Height" Value="19"/></Style></StackPanel.Resources>
+     <Button Content="‹ Browse" ToolTip="Playlists and radio" Click="ToggleLimeNav"/>
+     <Button Content="Modern" ToolTip="Switch to modern layout" Click="ToggleLimeStyle"/>
+     <Button Content="Library ›" ToolTip="Toggle library" Click="ToggleLimeShelf"/>
+    </StackPanel>
+    <Button x:Name="LimeMeterMode" Canvas.Left="351" Canvas.Top="70" Width="111" Height="19" Style="{StaticResource SkinButton}" ToolTip="Change visualizer"><TextBlock x:Name="LimeMeterLabel" Background="#AADD25" Foreground="Black" FontSize="10" TextAlignment="Center" Width="110"/></Button>
+    <Border x:Name="LimeVisor" Canvas.Left="308" Canvas.Top="92" Width="200" Height="124" CornerRadius="14">
+     <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="22.5*"/><ColumnDefinition Width="55*"/><ColumnDefinition Width="22.5*"/></Grid.ColumnDefinitions>
+      <local:Visualizer x:Name="LimeBars" Grid.Column="1" BottomAligned="True" Multicolor="True" IsHitTestVisible="False"/>
+      <DockPanel Grid.ColumnSpan="3" VerticalAlignment="Bottom" Margin="5,0" Background="#030702"><TextBlock DockPanel.Dock="Right" Margin="5,0" Foreground="#D1F77C" FontSize="11" Text="{Binding Clock}"/><TextBlock TextTrimming="CharacterEllipsis" Foreground="#D1F77C" FontSize="11" Text="{Binding Now}"/></DockPanel>
+     </Grid>
+    </Border>
+    <Slider Canvas.Left="330" Canvas.Top="224" Width="163" Height="18" Background="#73A922" Style="{StaticResource MetalFader}" IsEnabled="{Binding Seekable}" AutomationProperties.Name="Playback position" Minimum="{Binding Minimum}" Maximum="{Binding Maximum}" Value="{Binding Position,Mode=OneWay}" PreviewMouseLeftButtonUp="SeekRelease" PreviewKeyUp="SeekKeys"/>
+    <Grid x:Name="LimeTone" Visibility="Collapsed" Canvas.Left="311" Canvas.Top="93" Width="193" Height="122" Background="#326702">
+     <Grid.RowDefinitions><RowDefinition Height="30"/><RowDefinition/></Grid.RowDefinitions>
+     <DockPanel Margin="5,0"><TextBlock Text="Volume" Foreground="#E0FFA4" FontSize="11" VerticalAlignment="Center"/><Slider Margin="8,0" VerticalAlignment="Center" AutomationProperties.Name="Volume" Minimum="0" Maximum="1" Value="{Binding Volume}" Style="{StaticResource MetalFader}"/></DockPanel>
+     <UniformGrid Grid.Row="1" Columns="3">
+      <StackPanel><Slider x:Name="LimeBass" AutomationProperties.Name="Bass gain" Orientation="Vertical" Minimum="-6" Maximum="6" TickFrequency=".5" IsSnapToTickEnabled="True" Height="70" ValueChanged="LimeGainChanged"/><TextBlock HorizontalAlignment="Center" Foreground="#D8FF9D" FontSize="10" Text="Bass"/></StackPanel>
+      <StackPanel><Slider x:Name="LimeMid" AutomationProperties.Name="Mid gain" Orientation="Vertical" Minimum="-6" Maximum="6" TickFrequency=".5" IsSnapToTickEnabled="True" Height="70" ValueChanged="LimeGainChanged"/><TextBlock HorizontalAlignment="Center" Foreground="#D8FF9D" FontSize="10" Text="Mid"/></StackPanel>
+      <StackPanel><Slider x:Name="LimeTreble" AutomationProperties.Name="Treble gain" Orientation="Vertical" Minimum="-6" Maximum="6" TickFrequency=".5" IsSnapToTickEnabled="True" Height="70" ValueChanged="LimeGainChanged"/><TextBlock HorizontalAlignment="Center" Foreground="#D8FF9D" FontSize="10" Text="Treble"/></StackPanel>
+     </UniformGrid>
+    </Grid>
+    <Grid x:Name="LimeTracks" Visibility="Collapsed" Canvas.Left="311" Canvas.Top="93" Width="193" Height="122" Background="#295B02">
+     <TextBlock Margin="3" Text="Queue empty" Foreground="#E9FFD5" FontSize="12"/>
+     <ListBox x:Name="LimeQueue" ItemsSource="{Binding PlayingQueue}" Background="#295B02" Foreground="White" BorderThickness="0" FontSize="11" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" MouseDoubleClick="PlayLimeQueue" AutomationProperties.Name="Playback queue">
+      <ListBox.Style><Style TargetType="ListBox"><Style.Triggers><Trigger Property="HasItems" Value="False"><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers></Style></ListBox.Style>
+      <ListBox.ItemTemplate><DataTemplate><DockPanel><TextBlock Text="{Binding Length}" DockPanel.Dock="Right"/><TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis"/></DockPanel></DataTemplate></ListBox.ItemTemplate>
+     </ListBox>
+    </Grid>
+   </Canvas></Canvas></Grid></Viewbox>
+  </Border>
   <Border x:Name="PlayerDeck" DockPanel.Dock="Top" Background="{DynamicResource Deck}" Padding="12,3" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,1">
+   <DockPanel><Button x:Name="TraditionalButton" DockPanel.Dock="Right" Margin="6,0" VerticalAlignment="Center" Visibility="Collapsed" Style="{StaticResource Key}" Click="ToggleLimeStyle" Content="Traditional"/>
    <Grid x:Name="DeckLayout"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
     <StackPanel x:Name="TransportKeys" Orientation="Horizontal" VerticalAlignment="Center">
      <Button Style="{StaticResource Key}" Command="{Binding Action}" CommandParameter="Previous" AutomationProperties.Name="Previous" ToolTip="Previous"><Path Fill="{DynamicResource Ink}" Data="M0,0 H2 V12 H0 Z M12,0 L3,6 L12,12 Z"/></Button>
@@ -128,15 +225,15 @@
      </Grid>
     </Border>
     <StackPanel x:Name="VolumePanel" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-     <Path Data="M1,5 H4 L9,1 V15 L4,11 H1 Z M12,5 Q15,8 12,11 M15,2 Q21,8 15,14" Stroke="{DynamicResource Muted}" StrokeLineJoin="Round" StrokeThickness="1.4" VerticalAlignment="Center" Margin="0,0,6,0"/>
+     <Path x:Name="VolumeGlyph" Data="M1,5 H4 L9,1 V15 L4,11 H1 Z M12,5 Q15,8 12,11 M15,2 Q21,8 15,14" Stroke="{DynamicResource Muted}" StrokeLineJoin="Round" StrokeThickness="1.4" VerticalAlignment="Center" Margin="0,0,6,0"/>
      <Slider x:Name="VolumeBar" AutomationProperties.Name="Volume" ToolTip="{Binding Volume,StringFormat=Volume {0:P0}}" Width="82" Height="24" Maximum="1" SmallChange=".05" LargeChange=".1" IsMoveToPointEnabled="True" Value="{Binding Volume}"/>
     </StackPanel>
-   </Grid>
+   </Grid></DockPanel>
   </Border>
   <Border DockPanel.Dock="Bottom" Background="{DynamicResource Side}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="12,5"><DockPanel><Button DockPanel.Dock="Right" Content="Retry" Click="RetryBrowse" Margin="6,0,0,0" Padding="5,0"><Button.Style><Style TargetType="Button"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding CanRetryBrowse}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></Button.Style></Button><TextBlock DockPanel.Dock="Right" Margin="10,0,0,0" Text="{Binding LibraryProgress}" AutomationProperties.LiveSetting="Polite" TextTrimming="CharacterEllipsis" ToolTip="{Binding LibraryProgress}" Foreground="{DynamicResource Accent}"/><TextBlock DockPanel.Dock="Left" Text="{Binding Caption}" Margin="0,0,12,0"/><TextBlock DockPanel.Dock="Left" Text="{Binding CollectionCount}" Margin="0,0,12,0"/><TextBlock Text="{Binding Status}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Status}" Foreground="{DynamicResource Muted}"/></DockPanel></Border>
   <Grid x:Name="Body"><Grid.ColumnDefinitions><ColumnDefinition x:Name="RailWidth" Width="166" MinWidth="120" MaxWidth="460"/><ColumnDefinition Width="*" MinWidth="220"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
    <Border x:Name="Rail" Background="{DynamicResource Side}" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,1,0" Padding="10,15">
-    <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel><StackPanel x:Name="SidebarBrand" Orientation="Horizontal" Margin="4,0,0,18"><Image Source="mixtape.png" Width="22" Height="22" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" SnapsToDevicePixels="True"/><TextBlock Text="Mixamp" Margin="7,0,0,0" FontWeight="Bold" FontSize="16"/></StackPanel><TextBlock Text="Library" Foreground="{DynamicResource Muted}" Margin="3,0,0,4"/><StackPanel x:Name="Sources"/>
+    <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="NavigationStack"><StackPanel x:Name="SidebarBrand" Orientation="Horizontal" Margin="4,0,0,18"><Image Source="mixtape.png" Width="22" Height="22" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" SnapsToDevicePixels="True"/><TextBlock Text="Mixamp" Margin="7,0,0,0" FontWeight="Bold" FontSize="16"/></StackPanel><TextBlock Text="Library" Foreground="{DynamicResource Muted}" Margin="3,0,0,4"/><StackPanel x:Name="Sources"/>
      <TextBlock Text="Sources" Foreground="{DynamicResource Muted}" Margin="3,12,0,4"/><Button Content="Connect to Plex" Command="{Binding Action}" CommandParameter="Connect" Style="{StaticResource Navigation}"/>
      <Expander x:Name="PlaylistFolder" Header="Playlists" Margin="2,10" Foreground="{DynamicResource Ink}">
       <ListBox x:Name="PlaylistLinks" Margin="6,4,0,0" BorderThickness="0" Background="Transparent" Foreground="{DynamicResource Ink}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
@@ -145,14 +242,20 @@
    </Border>
    <GridSplitter x:Name="RailSplitter" Grid.Column="0" HorizontalAlignment="Right" VerticalAlignment="Stretch" Width="5" Background="Transparent" ResizeDirection="Columns" ResizeBehavior="CurrentAndNext" AutomationProperties.Name="Resize sidebar"/>
    <DockPanel Grid.Column="1">
-    <Grid DockPanel.Dock="Top" Margin="14,13"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <ScrollViewer x:Name="LibraryToolsScroll" DockPanel.Dock="Top" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled">
+    <Grid x:Name="LibraryTools" Margin="14,13"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
      <StackPanel><Button x:Name="QueueBack" HorizontalAlignment="Left" Visibility="{Binding IsStationQueue,Converter={StaticResource VisibleWhenTrue}}" Content="‹  All stations" Command="{Binding Action}" CommandParameter="Radio" Style="{StaticResource Key}" ToolTip="All stations (Alt+Left)"/><TextBlock Text="{Binding ViewTitle}" FontWeight="SemiBold" FontSize="19"/><TextBlock Text="{Binding Rows.Count,StringFormat={}{0:N0} tracks}" Foreground="{DynamicResource Muted}" FontSize="11"/></StackPanel>
-     <StackPanel x:Name="TrackSearch" Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal"><Button Style="{StaticResource Key}" Content="Details" Click="ToggleDetails"/><Button x:Name="ImportMusicButton" Style="{StaticResource Key}" Content="Import…" Command="{Binding Action}" CommandParameter="Import music…"/><ComboBox x:Name="SearchField" SelectedIndex="0" SelectionChanged="ChangeSearchField" VerticalAlignment="Center" AutomationProperties.Name="Search field"><ComboBoxItem Tag="" Content="All fields"/><ComboBoxItem Tag="artist" Content="Artist"/><ComboBoxItem Tag="album" Content="Album"/><ComboBoxItem Tag="title" Content="Title"/></ComboBox><Label Target="{Binding ElementName=Search}" Foreground="{DynamicResource Muted}" VerticalAlignment="Center">Search</Label><TextBox x:Name="Search" Background="{DynamicResource Paper}" Foreground="{DynamicResource Ink}" BorderBrush="{DynamicResource Line}" MinWidth="88" MaxWidth="180" VerticalAlignment="Center" Padding="8,5" ToolTip="Search library (Ctrl+F)" AutomationProperties.Name="Search library" Text="{Binding SearchText,UpdateSourceTrigger=PropertyChanged}"/></StackPanel>
-    </Grid>
+     <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal">
+      <Button Style="{StaticResource Key}" ToolTip="{Binding ShuffleLabel}" AutomationProperties.Name="{Binding ShuffleLabel}" Command="{Binding Action}" CommandParameter="Shuffle"><Path Stroke="{DynamicResource Ink}" StrokeThickness="1.6" Data="M1,4 H4 C8,4 10,14 14,14 H18 M15,11 L18,14 15,17 M1,14 H4 Q6,14 8,11 M11,6 Q13,4 15,4 H18 M15,1 L18,4 15,7"/></Button>
+      <StackPanel x:Name="TrackSearch" Orientation="Horizontal">
+       <Button x:Name="DetailsButton" Style="{StaticResource Key}" ToolTip="Toggle track details" AutomationProperties.Name="Toggle track details" Click="ToggleDetails"><Path Stroke="{DynamicResource Ink}" StrokeThickness="1.6" Data="M1,2 H18 V16 H1 Z M11,2 V16 M14,6 H16 M14,9 H16"/></Button>
+       <Button x:Name="ImportMusicButton" Style="{StaticResource Key}" ToolTip="Import music" AutomationProperties.Name="Import music" Command="{Binding Action}" CommandParameter="Import music…"><Path Stroke="{DynamicResource Ink}" StrokeThickness="1.6" Data="M9,1 V11 M5,7 L9,11 13,7 M2,11 V16 H16 V11"/></Button>
+       <ComboBox x:Name="SearchField" SelectedIndex="0" SelectionChanged="ChangeSearchField" VerticalAlignment="Center" AutomationProperties.Name="Search field"><ComboBoxItem Tag="" Content="All fields"/><ComboBoxItem Tag="artist" Content="Artist"/><ComboBoxItem Tag="album" Content="Album"/><ComboBoxItem Tag="title" Content="Title"/></ComboBox><Label Target="{Binding ElementName=Search}" Foreground="{DynamicResource Muted}" VerticalAlignment="Center">Search</Label><TextBox x:Name="Search" Background="{DynamicResource Paper}" Foreground="{DynamicResource Ink}" BorderBrush="{DynamicResource Line}" MinWidth="88" MaxWidth="180" VerticalAlignment="Center" Padding="8,5" ToolTip="Search library (Ctrl+F)" AutomationProperties.Name="Search library" Text="{Binding SearchText,UpdateSourceTrigger=PropertyChanged}"/></StackPanel></StackPanel>
+    </Grid></ScrollViewer>
     <Border x:Name="VisualizerPanel" DockPanel.Dock="Bottom" Height="76" Margin="12,6" CornerRadius="4" Background="{DynamicResource Deck}" Visibility="Collapsed" ClipToBounds="True">
      <local:Visualizer x:Name="Levels" Margin="8,4" AutomationProperties.Name="Playback level history"/>
     </Border>
-    <Grid>
+    <Grid x:Name="LibraryRows">
     <DockPanel x:Name="RadioPane" SizeChanged="RadioPaneResized" Margin="14,0,14,8" Visibility="Collapsed">
      <StackPanel DockPanel.Dock="Top">
       <Button x:Name="RadioBack" Click="BackToRadio" Content="‹  All stations" HorizontalAlignment="Left" Style="{StaticResource Key}"/>
@@ -176,8 +279,8 @@
        <DockPanel><TextBlock Width="14" Foreground="{DynamicResource Accent}" VerticalAlignment="Center"><TextBlock.Text><MultiBinding Converter="{StaticResource PlayingMarker}"><Binding Path="Id"/><Binding Path="DataContext.PlayingTrackId" RelativeSource="{RelativeSource AncestorType=DataGrid}"/></MultiBinding></TextBlock.Text></TextBlock>
        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/></DockPanel>
       </DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
-      <DataGridTextColumn Header="Track artist" Visibility="Collapsed" Binding="{Binding ArtistDisplay}" Width="*" MinWidth="94"/>
-      <DataGridTextColumn Header="Album artist" Binding="{Binding Artist}" Width="*" MinWidth="90"/>
+      <DataGridTextColumn Header="Track artist" SortMemberPath="TrackArtistSortKey" Visibility="Collapsed" Binding="{Binding ArtistDisplay}" Width="*" MinWidth="94"/>
+      <DataGridTextColumn Header="Artist" SortMemberPath="AlbumArtistSortKey" Binding="{Binding AlbumArtistDisplay}" Width="*" MinWidth="90"/>
       <DataGridTextColumn Header="Album" Binding="{Binding Album}" Width="*" MinWidth="90"/>
       <DataGridTextColumn Header="Disc" Binding="{Binding Disc}" Width="45"/>
       <DataGridTextColumn Header="#" Binding="{Binding Number}" Width="40"/>
@@ -191,12 +294,12 @@
     </DataGrid>
     </Grid>
    </DockPanel>
-   <StackPanel Grid.Column="2" x:Name="Inspector" Width="180" Margin="10" Visibility="Collapsed">
-    <TextBlock Text="Track details" FontWeight="SemiBold" Margin="0,0,0,12"/><Image x:Name="DetailArt" MaxHeight="100" Stretch="Uniform"/>
+   <Border Grid.Column="2" x:Name="Inspector" Width="200" Padding="10" Background="{DynamicResource Tint}" BorderBrush="{DynamicResource Line}" BorderThickness="1,0,0,0" Visibility="Collapsed"><StackPanel TextElement.Foreground="{DynamicResource Ink}">
+    <TextBlock Text="Track details" Foreground="{DynamicResource Accent}" FontWeight="SemiBold" Margin="0,0,0,12"/><Image x:Name="DetailArt" MaxHeight="100" Stretch="Uniform"/>
     <TextBlock Text="{Binding Selected.Title}" TextWrapping="Wrap" FontSize="18" FontWeight="SemiBold"/><TextBlock Text="{Binding Selected.ArtistDisplay}" TextWrapping="Wrap" Foreground="{DynamicResource Accent}" Margin="0,4"/>
     <TextBlock Text="{Binding Selected.Album}" TextWrapping="Wrap"/><TextBlock Text="{Binding Selected.Format}" Foreground="{DynamicResource Muted}"/>
     <TextBlock Text="{Binding Selected.FilePath}" TextWrapping="Wrap" Margin="0,8" ToolTip="{Binding Selected.FilePath}"/><TextBlock x:Name="DetailRange" TextWrapping="Wrap"/>
-   </StackPanel>
+   </StackPanel></Border>
    <DockPanel Grid.Column="2" x:Name="DockedQueue" Width="195" Background="{DynamicResource Side}" Visibility="Collapsed"><TextBlock DockPanel.Dock="Top" Text="Up Next" FontWeight="SemiBold" Margin="10"/><ListBox ItemsSource="{Binding Queue}" DisplayMemberPath="Title" Background="{DynamicResource Paper}" Foreground="{DynamicResource Ink}"/></DockPanel>
   </Grid>
  </DockPanel>

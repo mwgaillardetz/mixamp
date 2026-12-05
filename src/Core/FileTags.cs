@@ -17,6 +17,25 @@ public static class MappedFiles
             )
             ?? throw new IOException("No matching Plex root mapping.");
 
+    public static string ResolveMount(string server, Mapping m)
+    {
+        string prefix=m.ServerRoot.TrimEnd('/')+"/";
+        if (!server.StartsWith(prefix,StringComparison.Ordinal)) throw new IOException("File is outside the configured share.");
+        var parts=server[prefix.Length..].Split('/');
+        if(parts.Any(s=>s is "" or "." or ".." || s.Any(char.IsControl))) throw new IOException("Invalid file path.");
+        var root=Path.GetFullPath(m.Share);
+        if(!Directory.Exists(root)) throw new IOException("Mount the music share first.");
+        string path=root;
+        for (var p=new DirectoryInfo(root);p!=null;p=p.Parent)
+            if(p.LinkTarget!=null) throw new IOException("Choose a direct mounted path.");
+        foreach(var piece in parts)
+        {
+            path=Path.Combine(path,piece);
+            if(new FileInfo(path).LinkTarget != null) throw new IOException("Symbolic links cannot be moved.");
+        }
+        return path;
+    }
+
     public static string Resolve(string serverPath, IEnumerable<Mapping> mappings, bool allowMissing = false)
     {
         if (!serverPath.StartsWith('/') || serverPath.Contains('\\'))

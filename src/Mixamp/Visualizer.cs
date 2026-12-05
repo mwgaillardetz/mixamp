@@ -7,6 +7,9 @@ namespace Mixamp;
 
 public sealed class Visualizer : FrameworkElement
 {
+    static readonly Brush[] SpectrumColors =
+        [Brushes.LightGreen, Brushes.GreenYellow, Brushes.Gold, Brushes.Coral, Brushes.Plum, Brushes.LightSkyBlue];
+    public bool Multicolor { get; set; }
     readonly float[] peaks = new float[48];
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(50) };
     MMDevice? device;
@@ -152,6 +155,7 @@ public sealed class Visualizer : FrameworkElement
                 double amplitude = BottomAligned ? bands[i] : Math.Sqrt(peaks[(head + i) % count]);
                 if (Math.Round(amplitude * levels) <= level) continue;
                 double x = bounds.Left + i * slot;
+                if (Multicolor) ink = SpectrumColors[i * SpectrumColors.Length / count];
                 if (dots)
                 {
                     double radius = Math.Min(slot, step) * .35;

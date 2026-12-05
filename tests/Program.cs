@@ -55,6 +55,23 @@ try
             "fixture:" + i,
             [new(i.ToString(), "/part/" + i, "/demo/" + i + ".flac", 12345, "flac")]
         );
+    var artistScope = scope with { Library = "artist-order" };
+    string[] artistNames = ["Therapy?", "Frank Zappa", "tHe Beatles", "A Tribe Called Quest"];
+    store.Page(artistScope, artistNames.Select((name,i) => Make(i) with { Artist=name, Performer=name }).ToList(), "");
+    string[] expectedArtists = ["A Tribe Called Quest", "tHe Beatles", "Frank Zappa", "Therapy?"];
+    foreach (var column in new[] { "Artist", "ArtistDisplay" })
+    {
+        Check(store.Search(artistScope, sort:column).Select(t=>t.Artist).SequenceEqual(expectedArtists) &&
+            store.Search(artistScope, sort:column, descending:true).Select(t=>t.Artist).SequenceEqual(expectedArtists.Reverse()),
+            $"sort {column} by the displayed name, ignoring a leading The");
+    }
+    var kiss=Make(5) with {Artist=" ",Performer="KISS"};
+    store.Page(artistScope,[kiss],"");
+    Check(kiss.AlbumArtistDisplay=="KISS" && kiss.AlbumArtistSortKey=="KISS" &&
+        (kiss with {Artist="Various Artists"}).AlbumArtistDisplay=="Various Artists" &&
+        store.Search(artistScope,sort:"Artist").Select(t=>t.AlbumArtistDisplay).SequenceEqual(
+            ["A Tribe Called Quest","tHe Beatles","Frank Zappa","KISS","Therapy?"]),
+        "show and sort by the track credit when the album artist is blank");
     var track = Make(1);
     var startupStore = new Store(Path.Combine(dir.FullName,"startup"),useCatalog:false);
     var firstRange = new SongPage(Enumerable.Range(0,128).Select(Make).ToList(),31000,true);
@@ -87,6 +104,16 @@ try
         "auto EQ selects compatible tags, ambiguous and missing tags stay flat, manual override works");
     Check(Mixamp.ArtistOrganizer.Destination(track, new Mapping("/demo", ""), "AC/DC") == "/demo/AC_DC/Album 1/1.flac",
         "artist layout keeps album and filename, sanitizes separator");
+    foreach (var (from,to) in new[] {
+        ("/demo/Old artist/Album [remaster]/Disc 2/song.flac", "/demo/New_Artist/Album [remaster]/Disc 2/song.flac"),
+        ("/demo/Old artist/single.flac", "/demo/New_Artist/single.flac"),
+        ("/demo/single.flac", "/demo/New_Artist/single.flac"),
+        ("/demo/Album 1/song.flac", "/demo/New_Artist/Album 1/song.flac") })
+    {
+        var song = track with { Parts = [track.Parts[0] with { File = from }] };
+        Check(ArtistRelocation.Destination(song,new Mapping("/demo",""),"New/Artist") == to,
+            "artist edit preserves the existing layout for " + from);
+    }
     if (args.Contains("--artist-move"))
     {
         var unc = @"\\localhost\" + dir.FullName[0] + "$" + dir.FullName[2..];
@@ -410,6 +437,8 @@ try
             albumSongs.SequenceEqual(albumSongs.OrderBy(t => t.Disc).ThenBy(t => t.Number)) &&
             albumSongs.All(t => int.Parse(t.Id) % 4 != 0 && t.Length.Length > 0),
             "read the complete playing album in disc and track order");
+        int completedArtistScans=0;
+        library.ArtistIndexProgress+=(done,total)=>{if(done==total)completedArtistScans++;};
         foreach(var column in new[]{"artist","artistDisplay"})
         foreach(var descending in new[]{false,true})
         {
@@ -420,12 +449,18 @@ try
                 all.AddRange(artistPage.Tracks);
                 if(!artistPage.More)break;
             }
-            var names=all.Select(t=>column=="artist"?t.Artist:t.ArtistDisplay);
+            var names=all.Select(t=>column=="artist"?t.AlbumArtistDisplay:t.ArtistDisplay)
+                .Select(name=>name.StartsWith("The ",StringComparison.OrdinalIgnoreCase)?name[4..]:name);
             var comparer=StringComparer.CurrentCultureIgnoreCase;
             Check(all.Count==fixtureCount && all.Select(t=>t.Id).Distinct().Count()==fixtureCount &&
                 names.SequenceEqual(descending?names.OrderDescending(comparer):names.Order(comparer)),
                 $"page by displayed {column}, descending={descending}");
         }
+        await library.Songs(0,"artist",false,"");
+        Check(completedArtistScans==1,"artist columns, direction changes, and revisiting page one share one scan");
+        library.InvalidateArtistIndex();
+        await library.Songs(0,"artist",false,"");
+        Check(completedArtistScans==2,"sync rebuilds the artist index");
         var lastOffset=Math.Max(0,firstSongs.Total.Value-3);
         var lastSongs=await library.Songs(lastOffset,"title",false,"");
         Check(lastSongs.Tracks.Count==3 && !lastSongs.More,"scroll directly to the final three songs");
@@ -437,6 +472,17 @@ try
         var across=await library.Songs(0,"title",false,"tapes night");
         Check(across.Tracks.Count>0 && across.Tracks.All(t=>t.Title.Contains("Night") && t.Album.Contains("Tapes")),
             "search words can match separate title and album fields");
+        var shuffledPlaylist=await library.ShuffleCollection(store,"playlist","fixture-ranges");
+        Check(shuffledPlaylist.Count==136 && shuffledPlaylist.Select(t=>t.PlaylistItem).Distinct().Count()==136,
+            "shuffle all playable playlist entries across pages, including repeated recordings");
+        var shuffledArtist=await library.ShuffleCollection(store,"artist","g");
+        Check(shuffledArtist.Count>0 && shuffledArtist.All(t=>t.ArtistId=="g"),"shuffle the selected album artist");
+        string[] pair=["1","2"];
+        var firstOrder=library.ShuffleOrder(store,"pair",pair);
+        var nextOrder=library.ShuffleOrder(new Store(dir.FullName,useCatalog:false),"pair",pair);
+        Check(nextOrder.SequenceEqual(firstOrder.Reverse()),"a two-track shuffle remembers its opener across sessions");
+        var shuffledRadio=await library.ShuffleRadio(store,await library.RadioStations());
+        Check(shuffledRadio.Queue.Items("Metadata").Any(),"shuffle radio starts a playable Plex station");
         var browser=new PlaylistBrowser(library,"fixture-ranges");
         var window=await browser.Read(128);
         Check(window.Total==137 && window.Tracks.Count==9 && window.Tracks[0].PlaylistItem=="129","jump directly to a distant playlist entry");
@@ -470,6 +516,49 @@ try
             (await api.Fresh("1")).Title == "Edited fixture",
             "write title and reread through Plex adapter"
         );
+        var artistEditor = await TrackMetadata.Open(api, scope, ["7"]);
+        var inherited = artistEditor.Tracks.Single();
+        Check(inherited.Performer == "" && inherited.Artist.Length > 0 &&
+            artistEditor.Fields.Single(f => f.Key == "originalTitle").Value == inherited.Artist,
+            "Edit shows the inherited track artist");
+        try
+        {
+            await artistEditor.Save(store, new() { ["originalTitle"] = "Guest singer" });
+            throw new Exception("Artist edits require a mapped music folder.");
+        }
+        catch (IOException ex) when (ex.Message.Contains("Share mapping")) { }
+        Check((await api.Fresh(inherited.Id)).Performer == "", "unmapped edit preserves the original credit");
+        if (!OperatingSystem.IsWindows())
+        {
+            var share = dir.CreateSubdirectory("mapped").FullName;
+            if (OperatingSystem.IsMacOS() && share.StartsWith("/var/")) share = "/private" + share;
+            store.Set(scope.Key, "mount", JsonSerializer.Serialize(new Mapping("/demo",share)));
+            var source = Path.Combine(share, Path.GetFileName(inherited.FilePath));
+            var target = Path.Combine(share, "Guest singer", Path.GetFileName(source));
+            await using (var media = File.Create(source)) await api.CopyOriginal(inherited.Parts[0].Key,media,default);
+            var hash = Replacement.Digest(source);
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.WriteAllText(target,"occupied");
+            try
+            {
+                await artistEditor.Save(store,new(){ ["originalTitle"] = "Guest singer" });
+                throw new Exception("Expected a destination conflict.");
+            }
+            catch (IOException ex) when (ex.Message.Contains("occupied")) { }
+            Check(File.ReadAllText(target) == "occupied" && (await api.Fresh(inherited.Id)).Performer == "",
+                "destination conflict preserves both the file and the credit");
+            File.Delete(target);
+            await artistEditor.Save(store,new(){ ["originalTitle"] = "Guest singer" });
+            Check(!File.Exists(source) && Replacement.Digest(target) == hash && (await api.Fresh(inherited.Id)).Performer == "Guest singer",
+                "Edit moves the original audio file and saves its track artist");
+            var steps = store.LastChanges(scope);
+            Check(steps.Select(s => s.Change.Type).SequenceEqual(["Move","Metadata"]), "artist edit and move share one undo batch");
+            var metadataChange = steps[1].Change;
+            Check(metadataChange.MatchesTrack(inherited with { Parts = [inherited.Parts[0] with { File = steps[0].Change.To }] }),
+                "undo recognizes the track after Plex indexes its new path");
+            await TrackMetadata.Restore(api,scope,metadataChange);
+            Check((await api.Fresh(inherited.Id)).Performer == "", "undo restores the inherited artist");
+        }
         var metadata=await TrackMetadata.Open(api,scope,["2","3"]);
         Check(metadata.Count==2 && metadata.Fields.Single(f=>f.Key=="title").Value==null,"batch editor shows mixed titles");
         await metadata.Save(store,new(){["genre"]="Jazz\nPost-rock\nVocal, jazz",["parentIndex"]="5"});

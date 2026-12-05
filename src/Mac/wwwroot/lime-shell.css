@@ -1,0 +1,147 @@
+#limeShell[hidden]{display:none}
+:root.headOnly header {
+  display:flex;flex-direction:column;gap:0;padding:0;background:#000;border:0;
+  max-height:80vh;overflow-y:auto;overflow-x:hidden;
+}
+#limeShell {
+  position:relative;width:236px;height:404px;flex:none;color:#eaffbf;
+  background:url("lime-shell.png") -290px -30px / 820px 462px no-repeat;
+  clip-path:path("M 103 4 C 65 10 29 33 15 70 C 4 91 2 123 2 176 L 4 242 C 4 273 22 302 40 323 C 59 345 74 392 107 398 Q 118 402 132 395 C 162 379 174 350 196 322 C 219 297 232 274 232 242 L 233 151 Q 232 94 217 65 C 198 27 158 7 134 4 Z");
+  font:12px Geneva,Tahoma,sans-serif;
+}
+#limeShell>div {position:absolute;transform:translate(-290px,-30px)}
+#limeKeys {left:339px;top:64px;width:102px;height:25px}
+#limeKeys .transport {display:flex;align-items:center;height:100%;gap:1px;padding:0}
+#limeKeys .transport button,#limeKeys #play,#limeCast #cast {
+  width:24px;height:24px;padding:0;border:0;background:transparent;color:#190425;
+}
+#limeKeys .transport button::before,#limeCast svg {display:none}
+#limeKeys #play.playing::before {display:block;width:11px;height:11px;background:#260b31;box-shadow:0 0 0 2px #cf7bf4}
+#limeKeys button:hover,#limeCast button:hover {box-shadow:inset 0 0 0 2px #ffffa5}
+#limeCast {left:457px;top:64px}
+#limeScreen {left:308px;top:119px;width:200px;height:124px;overflow:hidden;border-radius:10% 10% 10% 10% / 15%}
+#limeScreen #bars {display:block;width:55%;height:100%;margin-inline:auto;image-rendering:pixelated}
+#limeScreen:has(#bars[hidden]),#limeShell:has(#play.playing) #limeScreen {background:#020402}
+#limeScreen #bars[hidden]{display:none}
+#limeSeek {left:330px;top:253px;width:163px;height:15px;background:#72b500}
+#limeShell input[type=range] {appearance:none;padding:0;margin:0;cursor:pointer}
+#limeSeek input {width:100%;height:8px;background:linear-gradient(#151913,#575953,#12170c);border:1px inset #a1ba71;border-radius:5px}
+#limeSeek input::-webkit-slider-thumb,#limeVolume input::-webkit-slider-thumb {appearance:none;width:13px;height:11px;border-radius:50%;border:1px outset #eac5ff;background:radial-gradient(at 35% 30%,white,#bc58da 62%,#3c194b)}
+#limeTone {left:311px;top:120px;width:193px;height:122px;background:linear-gradient(#254600,#3a7603 56%,#285600);box-shadow:inset 0 1px 4px #173400}
+#limeVolume {position:absolute;right:7px;top:6px}
+#limeVolume .volume {display:flex;flex-direction:column-reverse;gap:1px;padding:0;color:#e4ff7b}
+#limeVolume .volume::before {content:"Volume";font:10px Tahoma,sans-serif}
+#limeVolume svg {display:none}
+#limeVolume input {width:68px;height:12px}
+#limeTone #limePreset {position:absolute;top:5px;left:7px;width:69px;padding:1px;color:#e7ff98;border:1px outset #648e25;background:#356b02;font-size:11px;border-radius:1px}
+#limeBands {position:absolute;inset:35px 5px 2px;display:flex;justify-content:space-around}
+#limeBands label {display:flex;align-items:center;flex-direction:column;gap:4px;font:10px Tahoma,sans-serif;color:#dbff8b}
+#limeBands input {writing-mode:vertical-lr;direction:rtl;width:8px;height:62px;background:linear-gradient(90deg,#122600,#639136,#1a3404);border:1px inset #82aa4b;border-radius:3px}
+#limeBands input::-webkit-slider-thumb {appearance:none;width:13px;height:9px;background:radial-gradient(at 35% 25%,white,#92988c 55%,#383f34);border-radius:5px}
+#limeTracks {left:311px;top:120px;width:193px;height:122px;overflow-y:auto;overflow-x:hidden;padding:2px;background:#295b02;color:#f3ffd9;font:12px Geneva,Tahoma,sans-serif}
+#limeTracks button {display:flex;align-items:center;gap:4px;width:100%;height:17px;border:0;padding:0 3px;background:transparent;color:inherit;border-radius:0;font:inherit;text-align:left}
+#limeTracks button::before {content:"♪";font-size:10px;color:#bbfa73}
+#limeTracks button:is(:hover,:focus-visible,.current) {background:#639321;color:white}
+#limeTracks span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+#limeTracks small {font:inherit;font-variant-numeric:tabular-nums}
+#limeMeter {left:329px;top:98px;width:155px;height:17px;display:flex;align-items:center;justify-content:space-between}
+#limeMeter button {width:20px;height:17px;padding:0;border:0;background:transparent}
+#limeMeter span {flex:1;text-align:center;background:linear-gradient(#c2ef35,#7caf12);color:#142500;font:bold 10px Geneva,sans-serif}
+:root.headOnly header>.deck {display:block;width:100%;flex:none;padding:2px 12px;background:#122505;border:1px inset #3d5e24;border-radius:0}
+:root.headOnly .deck .recordLine {min-height:20px}
+:root.headOnly .recordLine .trackInfo {display:flex;align-items:baseline;gap:8px}
+:root.headOnly .deck time {font:13px monospace}
+:root.headOnly .body :is(button,input,select),:root.headOnly #head button {border-radius:1px}
+:root.headOnly .toolbar,:root.headOnly #head {background:linear-gradient(#385c15,#243d0a);border-block:1px outset #527628}
+:root.headOnly .row {border-bottom:0}
+:root.headOnly .row.selected {background:#406917}
+:root.headOnly #grid {box-shadow:inset 0 0 0 2px #122106}
+
+#limeShell:not([data-view="EQ"]) #limeTone,
+#limeShell:not([data-view="Tracks"]) #limeTracks,
+#limeShell:not([data-view="Visualizer"]) #limeScreen {display:none}
+#limeModes {left:316px;top:269px;width:186px;display:flex;justify-content:center;gap:2px}
+#limeModes button {border:1px outset #a1da48;border-radius:3px;background:linear-gradient(#b2e94c,#63a119);color:#152c00;font:bold 10px Geneva,Tahoma,sans-serif;height:18px;padding:0 5px}
+#limeModes button[aria-expanded="true"] {border-style:inset;background:#365f13;color:white}
+#limeTraditional[hidden] {display:none}
+:root.headOnly,:root.headOnly body,:root.headOnly header {background:transparent}
+:root.headOnly body {
+  --browse-width:0px;--library-width:0px;
+  display:grid;grid-template-columns:var(--browse-width) calc(236 * var(--skin-pixel)) var(--library-width);
+  align-items:center;justify-content:center;
+}
+:root.headOnly.limeNavOpen body {--browse-width:calc(var(--browse-pixels) * var(--skin-pixel))}
+:root.headOnly.limeShelfOpen body {--library-width:calc(var(--library-pixels) * var(--skin-pixel))}
+:root.headOnly header {position:relative;grid-column:2;grid-row:1;max-height:none;overflow:visible}
+:root.headOnly #limeShell {z-index:1}
+:root.headOnly :is(footer,header>.deck,#inspector) {display:none}
+:root.headOnly .body {display:contents}
+/* Stretch only the recessed display between the fixed speaker and head joints. */
+.wingArt,.wingGrip {display:none}
+:root.headOnly .wingArt {position:absolute;pointer-events:none;top:calc(89 * var(--skin-pixel));height:calc(172 * var(--skin-pixel))}
+:root.headOnly.limeNavOpen #browseArt {display:flex;left:calc(-1 * var(--browse-width));width:calc(var(--browse-width) + 16 * var(--skin-pixel))}
+:root.headOnly.limeShelfOpen #libraryArt {display:flex;left:calc(100% - 18 * var(--skin-pixel));width:calc(var(--library-width) + 18 * var(--skin-pixel))}
+.wingArt::before,.wingArt::after,.wingArt i {content:"";background:url("lime-shell.png") no-repeat;background-size:calc(820 * var(--skin-pixel)) calc(462 * var(--skin-pixel));background-position-y:calc(-119 * var(--skin-pixel))}
+.wingArt i {flex:1}
+#browseArt::before,#libraryArt::after {
+  background-image:linear-gradient(#96d826,#8ed512 12%,#87d300 35%,#83d000),url("lime-shell.png");
+  background-size:calc(14 * var(--skin-pixel)) calc(13 * var(--skin-pixel)),calc(820 * var(--skin-pixel)) calc(462 * var(--skin-pixel));
+}
+#browseArt::before {width:calc(86 * var(--skin-pixel));background-position:calc(71 * var(--skin-pixel)) calc(7 * var(--skin-pixel)),calc(-30 * var(--skin-pixel)) calc(-119 * var(--skin-pixel))}
+#browseArt i {background-size:500% calc(462 * var(--skin-pixel));background-position-x:calc(100% * 116 / 656)}
+#browseArt::after {width:calc(26 * var(--skin-pixel));background-position-x:calc(-280 * var(--skin-pixel))}
+#libraryArt::before {width:calc(23 * var(--skin-pixel));background-position-x:calc(-508 * var(--skin-pixel))}
+#libraryArt i {background-size:calc(100% * 820 / 172) calc(462 * var(--skin-pixel));background-position-x:calc(100% * 531 / 648)}
+#libraryArt::after {width:calc(87 * var(--skin-pixel));background-position:calc(2 * var(--skin-pixel)) calc(7 * var(--skin-pixel)),calc(-703 * var(--skin-pixel)) calc(-119 * var(--skin-pixel))}
+:root.headOnly .wingGrip {
+  position:absolute;z-index:2;top:calc(115 * var(--skin-pixel));width:calc(12 * var(--skin-pixel));height:calc(32 * var(--skin-pixel));
+  border:0;padding:0;cursor:ew-resize;touch-action:none;background:transparent;
+}
+.wingGrip::after {content:"";display:block;margin:auto;width:5px;height:60%;border-inline:1px solid #54731c;box-shadow:inset 1px 0 #d6f995,1px 0 #d6f995}
+:root.headOnly.limeNavOpen #resizeBrowse {display:block;left:calc(-1 * var(--browse-width) + 2 * var(--skin-pixel))}
+:root.headOnly.limeShelfOpen #resizeLibrary {display:block;right:calc(-1 * var(--library-width) + 2 * var(--skin-pixel))}
+.wingClose {display:none}
+:root.headOnly .wingClose {
+  position:absolute;z-index:2;top:calc(170 * var(--skin-pixel));width:calc(24 * var(--skin-pixel));height:calc(40 * var(--skin-pixel));
+  padding:0;border:0;background:transparent;
+}
+:root.headOnly.limeNavOpen #closeBrowseWing {display:block;left:calc(-1 * var(--browse-width) + 7 * var(--skin-pixel))}
+:root.headOnly.limeShelfOpen #closeLibraryWing {display:block;right:calc(-1 * var(--library-width) + 8 * var(--skin-pixel))}
+:root.headOnly aside,:root.headOnly main {
+  z-index:1;grid-row:1;display:none;min-width:0;max-width:none;resize:none;overflow:auto;
+  transform:translateY(calc(-32 * var(--skin-pixel)));height:calc(141 * var(--skin-pixel));
+  padding:2px;border:0;background:#285902;color:#f1ffd4;font:calc(12px * var(--text-scale)) Geneva,Tahoma,sans-serif;
+}
+:root.headOnly.limeNavOpen aside {display:block;grid-column:1;margin-left:calc(84 * var(--skin-pixel));width:calc(var(--browse-width) - 93 * var(--skin-pixel))}
+:root.headOnly.limeShelfOpen main {display:flex;grid-column:3;margin-left:calc(5 * var(--skin-pixel));width:calc(var(--library-width) - 91 * var(--skin-pixel))}
+:root.headOnly aside .brand {display:none}
+:root.headOnly aside :is(.nav,#lists button) {padding:2px 5px}
+:root.headOnly aside :is(.navHeading,summary) {margin:3px 4px}
+:root.headOnly .toolbar {flex:none;flex-wrap:nowrap;overflow-x:auto;gap:3px;padding:1px 2px}
+:root.headOnly .toolbar>* {flex:none}
+:root.headOnly .toolbar #heading {font-size:12px}
+:root.headOnly .toolbar #search {width:85px;padding:1px 3px}
+:root.headOnly .toolbar :is(button,select) {font-size:11px;padding:1px 3px}
+:root.headOnly #grid {background:#285902}
+:root.headOnly .row:nth-child(even) {background:#2d6206}
+:root.headOnly #head {height:var(--header-height);background:#224e03}
+:root.headOnly #radioPane {padding:0}
+#limeTracks,#limeTone {border-radius:8px;overflow:hidden}
+#limeTracks {overflow-y:auto}
+:root.headOnly dialog {max-width:96vw;max-height:95vh;overflow:auto}
+
+#limeWindowKeys {left:384px;top:35px;display:flex;border-radius:6px;overflow:hidden;background:#70a51e}
+#limeWindowKeys button {width:24px;height:23px;padding:0;border:1px outset #d6f78a;border-radius:5px;background:linear-gradient(#d7fc93,#76b52d);color:#203300;font:bold 17px/19px Geneva,sans-serif}
+#limeWindowKeys button:hover {background:#d9ff9f}
+#limeWindowKeys button:active {border-style:inset}
+#limeWindowKeys button:focus-visible {outline:2px solid #43185c;outline-offset:-3px}
+#limeTracks nav {position:sticky;bottom:0;display:flex;background:#244f06}
+#limeTracks nav button {justify-content:center}
+#limeTracks nav button::before {content:none}
+
+#limeCaption {position:absolute;z-index:1;bottom:0;left:5px;right:5px;display:flex;gap:6px;background:#030702;color:#d1f77c;font:11px Geneva,sans-serif}
+#limeCaption span {flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#limeCaption time {font-variant-numeric:tabular-nums}
+
+:root.limeModern header {background:linear-gradient(var(--side),var(--canvas));border-bottom:2px solid var(--accent)}
+#limeTraditional {color:var(--ink);background:var(--side);border-color:var(--line)}

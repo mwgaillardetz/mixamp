@@ -98,6 +98,7 @@ internal static class Program
                 window.Invoke(() => folder = window.ShowOpenFolder(title)?.FirstOrDefault());
                 return folder;
             };
+            library.ArtistIndexProgress = (done,total) => window.SendWebMessage($"artist-index:{done}/{total}");
             library.ImportProgress = text => window.SendWebMessage("import-progress:" + text);
             bool menuTestStarted=false,glassTestStarted=false;
             window.RegisterWebMessageReceivedHandler((_,message) =>
@@ -113,13 +114,23 @@ internal static class Program
                         if(MacTitleBar.CheckMenusAndSelectTheme()) Console.WriteLine("Native menus ready");
                     }
                 });return;}
+                if(message is "head-close" or "head-minimize"){window.Invoke(()=>MacTitleBar.HeadWindowAction(message=="head-close"));return;}
+                if(message.StartsWith("head-drawers:",StringComparison.Ordinal)){
+                    var widths=message[13..].Split(',');
+                    if(widths.Length==2 && int.TryParse(widths[0],out int left) && int.TryParse(widths[1],out int right)
+                        && left is (0 or >=190 and <=4096) && right is (0 or >=190 and <=4096))
+                        window.Invoke(()=>MacTitleBar.SetDrawers(left,right));
+                    return;
+                }
+                if(message=="head-drag"){window.Invoke(MacTitleBar.DragHead);return;}
+                bool headOnly=message.StartsWith("head:",StringComparison.Ordinal);
                 bool webReduced=message.StartsWith("muted:",StringComparison.Ordinal);
                 bool glass=webReduced || message.StartsWith("glass:",StringComparison.Ordinal);
-                if (!glass && !message.StartsWith("theme:",StringComparison.Ordinal)) return;
-                var theme = ThemeCatalog.All.FirstOrDefault(t => t.Name == message[6..]);
+                if (!headOnly && !glass && !message.StartsWith("theme:",StringComparison.Ordinal)) return;
+                var theme = ThemeCatalog.All.FirstOrDefault(t => t.Name == message[(message.IndexOf(':')+1)..]);
                 if (theme != null) window.Invoke(() =>
                 {
-                    bool applied=MacTitleBar.Apply(theme,glass,webReduced,checkWindow,out bool active);
+                    bool applied=MacTitleBar.Apply(theme,glass,webReduced,headOnly,checkWindow,out bool active);
                     window.SendWebMessage(MacTitleBar.HasPlaybackGlass?"glass-active:liquid":active?"glass-active:on":"glass-active:off");
                     if (applied && checkWindow)
                     {

@@ -17,6 +17,15 @@ public sealed class Replacement(Store store, Scope scope, string id)
 
     string Key => "write/" + id;
 
+    public void ClearVerifiedSource(string path, string digest)
+    {
+        var saved = store.Get(scope.Key, Key);
+        if (string.IsNullOrEmpty(saved)) return;
+        var entry = JsonSerializer.Deserialize<Entry>(saved)!;
+        if (entry.Path == path && (entry.Before == digest || entry.After == digest))
+            store.Set(scope.Key, Key, "");
+    }
+
     public static string Digest(string path)
     {
         using var f = File.OpenRead(path);
@@ -68,5 +77,31 @@ public sealed class Replacement(Store store, Scope scope, string id)
                 "Replacement acknowledgement uncertain. Backup at " + entry.Backup
             );
         return "Verified file tags and encoded frames. Backup at " + entry.Backup;
+    }
+
+    public string CommitTags(Track track, string path, string before, string temp, string change, string? batch,
+        ArtistRelocation? move = null, Func<string,IDisposable>? pin = null)
+    {
+        long journal = 0;
+        string backup = "", after = "";
+        var result = Commit(path, before, temp, change, recordBackup:(saved,digest) =>
+        {
+            backup = saved; after = digest;
+            if (batch != null)
+                journal = store.Remember(scope,batch,"Edit file tags",new(track,"Tags",track.FilePath,saved,before,digest,path));
+        });
+        if (move == null) return result;
+        try { move.Commit(store,scope,batch!,pin,after); }
+        catch
+        {
+            if (Digest(path) == after && Digest(backup) == before)
+            {
+                File.Replace(backup,path,null);
+                store.Forget(scope,journal);
+                store.Set(scope.Key,Key,"");
+            }
+            throw;
+        }
+        return "Saved file tags and moved the track to " + move.To;
     }
 }

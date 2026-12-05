@@ -84,6 +84,7 @@ public partial class MainWindow : Window
             "_Edit",
             "Undo",
             "Redo",
+            "Edit…",
             "Rename file",
             "Song Info",
             "New playlist",
@@ -188,6 +189,23 @@ public partial class MainWindow : Window
                 ApplyFont();
             };
         }
+        var sizeMenu = new MenuItem { Header = "Text size" };
+        appearance.Items.Add(sizeMenu);
+        var sizes = new[] { 85, 100, 115, 130 };
+        if (!int.TryParse(vm.Store.Get("installation","textSize"),out int percent) || !sizes.Contains(percent))
+            percent = 100;
+        void SetTextSize(int size) => Shell.LayoutTransform = new ScaleTransform(size/100.0,size/100.0);
+        SetTextSize(percent);
+        foreach (int size in sizes)
+        {
+            var item = new MenuItem { Header = $"{size}%", IsCheckable = true, IsChecked = size == percent };
+            sizeMenu.Items.Add(item);
+            item.Click += (_,_) => {
+                SetTextSize(size);
+                vm.Store.Set("installation","textSize",size.ToString());
+                foreach (MenuItem option in sizeMenu.Items) option.IsChecked = option == item;
+            };
+        }
         var bold = new MenuItem { Header="Bold text", IsCheckable=true, IsChecked=vm.Store.Get("installation","boldText")=="on" };
         appearance.Items.Add(bold);
         FontWeight=bold.IsChecked ? FontWeights.Bold : FontWeights.Normal;
@@ -204,7 +222,7 @@ public partial class MainWindow : Window
             option.Click += (_, _) => Apply(entry.Name);
         }
         ConfigureColumns();
-        vm.RestoreSort(Songs.Columns.Select(c => c.SortMemberPath));
+        vm.RestoreSort(Songs.Columns.Select(ColumnKey));
         var visualizer = new MenuItem { Header = "Visualizer", IsCheckable = true,
             IsChecked = vm.Store.Get("installation", "visualizer") == "on" };
         ((MenuItem)Menus.Items[0]).Items.Add(visualizer);
@@ -220,12 +238,19 @@ public partial class MainWindow : Window
         appearance.Items.Add(meterMenu);
         void DisplayMeter(string style)
         {
-            NowBars.MeterStyle = style;
-            NowBars.Visibility = style == VisualizerStyles.Off ? Visibility.Collapsed : Visibility.Visible;
+            NowBars.MeterStyle = LimeBars.MeterStyle = style;
+            LimeBars.Visibility = style == VisualizerStyles.Off ? Visibility.Collapsed : Visibility.Visible;
+            DisplayLimeView();
+            RefreshLimeControls();
+            NowBars.Visibility = style == VisualizerStyles.Off || LimeShell.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
             SpectrumColumn.Width = new GridLength(style == VisualizerStyles.Off ? 0 : 1, GridUnitType.Star);
             foreach (MenuItem item in meterMenu.Items) item.IsChecked = Equals(item.Header, style);
             NowBars.InvalidateVisual();
         }
+        LimeMeterMode.Click += (_,_) => {
+            int next=(VisualizerStyles.All.ToList().IndexOf(NowBars.MeterStyle)+1)%VisualizerStyles.All.Count;
+            ((MenuItem)meterMenu.Items[next]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        };
         foreach (var style in VisualizerStyles.All)
         {
             var option = new MenuItem { Header = style, IsCheckable = true };
@@ -288,6 +313,10 @@ public partial class MainWindow : Window
         PlaylistFolder.ContextMenu = new ContextMenu();
         PlaylistFolder.ContextMenu.Items.Add(Item("New playlist"));
         PlaylistFolder.Expanded += async (_, _) => await PlaylistAction(vm.ReloadPlaylists);
+        SizeChanged += (_, _) => { if(headPlayer==null)LimeShell.Height = Math.Clamp(ActualHeight*.48,160,444); };
+        vm.PropertyChanged += (_,e) => {
+            if(e.PropertyName is nameof(vm.Status) or nameof(vm.Playing) or nameof(vm.Current))RefreshLimeControls();
+        };
         SizeChanged += (_, _) => AlbumPanel.Height = Math.Clamp(ActualHeight * .32 + 42, 104, 322);
         vm.Queue.CollectionChanged += (_, _) => {
             if (AlbumPanel.IsVisible && QueueTab.IsChecked == true && !queueRefreshPending)
@@ -299,6 +328,8 @@ public partial class MainWindow : Window
         Closed += (_, _) => { albumRequest?.Cancel(); memberRequest?.Cancel(); };
         vm.PropertyChanged += (_, e) =>
         {
+            if(headPlayer!=null && limeNavOpen && e.PropertyName==nameof(vm.Section) && vm.Section!="Radio")
+            {limeShelfOpen=true;LayoutLimeDrawers();}
             if(e.PropertyName==nameof(vm.Selected))RefreshDetails();
             if(e.PropertyName==nameof(vm.Section))ImportMusicButton.Visibility=SearchField.Visibility=vm.Section=="Songs"?Visibility.Visible:Visibility.Collapsed;
             if (e.PropertyName == nameof(vm.Now)) RefreshAlbum();
@@ -331,6 +362,7 @@ public partial class MainWindow : Window
             var n in new[]
             {
                 "Play",
+                "Shuffle artist",
                 "Sonically similar radio",
                 "Edit…",
                 "Add to playlist",
@@ -346,6 +378,8 @@ public partial class MainWindow : Window
             }
         )
             Songs.ContextMenu.Items.Add(Item(n));
+        ContentRendered += (_,_) => { if(LimeShell.IsVisible && vm.Store.Get("installation","limeStyle")!="modern")OpenLimeHead(); };
+        Closed += (_,_) => { var head=headPlayer;headPlayer=null;head?.Close(); };
         Apply(vm.Store.Get("installation", "theme"));
         try
         {
@@ -389,6 +423,10 @@ public partial class MainWindow : Window
         };
     }
 
+    static string ColumnKey(DataGridColumn column) =>
+        column.SortMemberPath==nameof(Mixamp.Core.Track.AlbumArtistSortKey) ? nameof(Mixamp.Core.Track.Artist) :
+        column is DataGridBoundColumn { Binding: Binding binding } ? binding.Path.Path : column.SortMemberPath;
+
     void ConfigureColumns()
     {
         var menu = new ContextMenu();
@@ -396,7 +434,7 @@ public partial class MainWindow : Window
         var visible = settings?.Split('|').ToHashSet();
         foreach (var column in Songs.Columns)
         {
-            string key = column.SortMemberPath;
+            string key = ColumnKey(column);
             if (visible != null)
                 column.Visibility = visible.Contains(key) ? Visibility.Visible : Visibility.Collapsed;
             var toggle = new MenuItem { Header = column.Header, IsCheckable = true,
@@ -406,7 +444,7 @@ public partial class MainWindow : Window
             {
                 column.Visibility = toggle.IsChecked ? Visibility.Visible : Visibility.Collapsed;
                 var shown = Songs.Columns.Where(c => c.Visibility == Visibility.Visible);
-                vm.Store.Set("installation", "songColumns", string.Join("|", shown.Select(c => c.SortMemberPath)));
+                vm.Store.Set("installation", "songColumns", string.Join("|", shown.Select(ColumnKey)));
                 EnableToggles();
             };
         }
@@ -467,6 +505,187 @@ public partial class MainWindow : Window
         DwmSetWindowAttribute(handle, 36, ref title, sizeof(int));   // DWMWA_TEXT_COLOR
     }
 
+    Window? headPlayer;
+    int limeView, shellIndex;
+    bool limeNavOpen, limeShelfOpen;
+    int bodyIndex;
+    double previousBrowseWidth;
+    readonly ColumnDefinition foldedRail=new(){Width=new GridLength(0)};
+    void ToggleLimeStyle(object sender,RoutedEventArgs e)
+    {
+        vm.Store.Set("installation","limeStyle",headPlayer==null?"traditional":"modern");
+        Apply("LimeWireframe");
+    }
+    void ToggleLimeNav(object sender,RoutedEventArgs e){limeNavOpen=!limeNavOpen;LayoutLimeDrawers();}
+    void ToggleLimeShelf(object sender,RoutedEventArgs e){limeShelfOpen=!limeShelfOpen;LayoutLimeDrawers();}
+    double gripStartX,gripStartWidth,gripScale;
+    double WingWidth(Thumb grip)=>grip==BrowseGrip?BrowseWing.Width:LibraryWing.Width;
+    double WingScale=>headPlayer!.Width/(236+(limeNavOpen?BrowseWing.Width:0)+(limeShelfOpen?LibraryWing.Width:0));
+    void BeginWingResize(object sender,DragStartedEventArgs e){
+        var grip=(Thumb)sender;
+        gripStartX=grip.PointToScreen(Mouse.GetPosition(grip)).X;
+        gripStartWidth=WingWidth(grip);
+        gripScale=WingScale*VisualTreeHelper.GetDpi(grip).DpiScaleX;
+    }
+    void DragWingResize(object sender,DragDeltaEventArgs e){
+        var grip=(Thumb)sender;
+        double dx=grip.PointToScreen(Mouse.GetPosition(grip)).X-gripStartX;
+        ResizeWing(grip,gripStartWidth+(grip==BrowseGrip?-dx:dx)/gripScale);
+    }
+    void ResizeWing(Thumb grip,double width){
+        double other=grip==BrowseGrip?(limeShelfOpen?LibraryWing.Width:0):(limeNavOpen?BrowseWing.Width:0);
+        double max=Math.Clamp(Math.Floor(SystemParameters.WorkArea.Width/WingScale-236-other),190,4096);
+        (grip==BrowseGrip?BrowseWing:LibraryWing).Width=Math.Clamp(Math.Round(width),190,max);
+        LayoutLimeDrawers();
+    }
+    void PersistWing(Thumb grip)=>vm.Store.Set("installation",grip==BrowseGrip?"browseWidth":"libraryWidth",((int)WingWidth(grip)).ToString());
+    void SaveWingResize(object sender,DragCompletedEventArgs e)=>PersistWing((Thumb)sender);
+    void WingResizeKey(object sender,KeyEventArgs e){
+        if(e.Key is not (Key.Left or Key.Right))return;
+        var grip=(Thumb)sender;
+        ResizeWing(grip,WingWidth(grip)+((grip==BrowseGrip)==(e.Key==Key.Left)?16:-16));
+        PersistWing(grip);e.Handled=true;
+    }
+    void LayoutLimeDrawers()
+    {
+        if(headPlayer is not {} head)return;
+        var screen=SystemParameters.WorkArea;
+        BrowseScreen.Width=BrowseWing.Width-93;BrowseStretch.Width=BrowseWing.Width-96;
+        LibraryScreen.Width=LibraryWing.Width-91;LibraryStretch.Width=LibraryWing.Width-92;
+        double width=236+(limeNavOpen?BrowseWing.Width:0)+(limeShelfOpen?LibraryWing.Width:0);
+        double scale=Math.Min(283d/236,screen.Width/width);
+        double left=limeNavOpen?BrowseWing.Width*scale:0;
+        BrowseWing.Visibility=limeNavOpen?Visibility.Visible:Visibility.Collapsed;
+        LibraryWing.Visibility=limeShelfOpen?Visibility.Visible:Visibility.Collapsed;
+        if(limeNavOpen && RadioPane.Parent==LibraryRows){
+            LibraryRows.Children.Remove(RadioPane);NavigationStack.Children.Add(RadioPane);
+            RadioPane.MaxHeight=320;
+        }
+        if(!limeNavOpen && RadioPane.Parent==NavigationStack)RestoreRadioPane();
+        Rail.Visibility=limeNavOpen?Visibility.Visible:Visibility.Collapsed;
+        Body.Visibility=limeShelfOpen?Visibility.Visible:Visibility.Collapsed;
+        head.Width=width*scale;
+        head.Left=Math.Clamp(head.Left+previousBrowseWidth-left,screen.Left,Math.Max(screen.Left,screen.Right-head.Width));
+        previousBrowseWidth=left;
+    }
+    void RestoreRadioPane(){
+        NavigationStack.Children.Remove(RadioPane);
+        LibraryRows.Children.Insert(0,RadioPane);
+        RadioPane.ClearValue(MaxHeightProperty);
+    }
+    void DisplayLimeView()
+    {
+        LimeVisor.Visibility = limeView==0 ? Visibility.Visible : Visibility.Collapsed;
+        LimeTracks.Visibility = limeView==1 ? Visibility.Visible : Visibility.Collapsed;
+        LimeTone.Visibility = limeView==2 ? Visibility.Visible : Visibility.Collapsed;
+        LimeMeterLabel.Text = limeView switch { 1=>"Queue", 2=>"EQ", _=>LimeBars.MeterStyle };
+    }
+    void NextLimeView(object sender,RoutedEventArgs e){limeView=(limeView+1)%3;DisplayLimeView();}
+    void PreviousLimeView(object sender,RoutedEventArgs e){limeView=(limeView+2)%3;DisplayLimeView();}
+    void MinimizeLime(object sender,RoutedEventArgs e)=>(headPlayer??this).WindowState=WindowState.Minimized;
+    void CloseLime(object sender,RoutedEventArgs e)=>Close();
+    void DragLimeHead(object sender,MouseButtonEventArgs e)
+    {
+        if(e.OriginalSource is Image && headPlayer!=null)headPlayer.DragMove();
+        else if(e.OriginalSource is Canvas && headPlayer!=null)headPlayer.DragMove();
+    }
+    void OpenLimeHead()
+    {
+        if(headPlayer!=null || !IsVisible)return;
+        limeNavOpen=limeShelfOpen=false;
+        shellIndex=Shell.Children.IndexOf(LimeShell);
+        Shell.Children.Remove(LimeShell);
+        LimeShell.Height=double.NaN;
+        bodyIndex=Shell.Children.IndexOf(Body);
+        Shell.Children.Remove(Body);
+        Body.Children.Remove(Rail);
+        Body.ColumnDefinitions.Remove(RailWidth);
+        Body.ColumnDefinitions.Insert(0,foldedRail);
+        if(int.TryParse(vm.Store.Get("installation","browseWidth"),out int left) && left is >=190 and <=4096)BrowseWing.Width=left;
+        if(int.TryParse(vm.Store.Get("installation","libraryWidth"),out int right) && right is >=190 and <=4096)LibraryWing.Width=right;
+        previousBrowseWidth=0;
+        BrowseScreen.Child=Rail;
+        LibraryScreen.Child=Body;
+        Rail.Padding=new Thickness(2);
+        Rail.Background=BrowseScreen.Background;
+        Body.Background=LibraryScreen.Background;
+        Body.ColumnDefinitions[1].MinWidth=0;
+        LibraryToolsScroll.HorizontalScrollBarVisibility=ScrollBarVisibility.Auto;
+        LibraryTools.Margin=new Thickness(2);
+        var head = new Window {
+            Title="Mixamp", Width=283,Height=485, WindowStyle=WindowStyle.None,
+            AllowsTransparency=true,Background=Brushes.Transparent,ResizeMode=ResizeMode.NoResize,
+            WindowStartupLocation=WindowStartupLocation.Manual,
+            Left=Left+(ActualWidth-283)/2,Top=Top,DataContext=vm,Content=LimeShell
+        };
+        foreach(var palette in Resources.MergedDictionaries)head.Resources.MergedDictionaries.Add(palette);
+        head.SetResourceReference(ForegroundProperty,"Ink");
+        headPlayer=head;
+        LayoutLimeDrawers();
+        head.Closed+=(_,_)=>{if(headPlayer==head){headPlayer=null;Close();}};
+        head.Show();
+        Hide();
+        head.Activate();
+    }
+    void RestoreLimeLibrary()
+    {
+        if(headPlayer is not {} head)return;
+
+        headPlayer=null;
+        head.Content=null;
+        BrowseScreen.Child=LibraryScreen.Child=null;
+        BrowseWing.Visibility=LibraryWing.Visibility=Visibility.Collapsed;
+        Body.ColumnDefinitions[1].MinWidth=220;
+        Rail.Padding=new Thickness(10,15,10,15);
+        Rail.SetResourceReference(Border.BackgroundProperty,"Side");
+        LibraryToolsScroll.HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled;
+        LibraryTools.Margin=new Thickness(14,13,14,13);
+        Body.ColumnDefinitions.Remove(foldedRail);
+        Body.ColumnDefinitions.Insert(0,RailWidth);
+        Body.Children.Insert(0,Rail);
+        if(RadioPane.Parent==NavigationStack)RestoreRadioPane();
+        Rail.Visibility=Body.Visibility=Visibility.Visible;
+        Body.ClearValue(Panel.BackgroundProperty);
+        Shell.Children.Insert(bodyIndex,Body);
+        Shell.Children.Insert(shellIndex,LimeShell);
+        LimeShell.Height=Math.Clamp(ActualHeight*.48,160,444);
+
+        Show();
+        head.Close();
+        Activate();
+    }
+
+    bool updatingLime;
+    void RefreshLimeControls()
+    {
+        if (LimeShell.Visibility != Visibility.Visible) return;
+        updatingLime = true;
+        var tone = ToneProfile.Choose(vm.EqMode, vm.Current?.Genre ?? "");
+        LimeBass.Value = tone.Low;
+        LimeMid.Value = tone.Mid;
+        LimeTreble.Value = tone.High;
+        LimeVisor.Background = vm.Playing || LimeBars.MeterStyle == VisualizerStyles.Off ? Brushes.Black : Brushes.Transparent;
+        updatingLime = false;
+    }
+
+    void LimeGainChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (updatingLime || !IsLoaded || !LimeShell.IsVisible) return;
+        vm.EqMode = ToneProfile.Custom(LimeBass.Value,LimeMid.Value,LimeTreble.Value);
+    }
+
+    async void PlayLimeQueue(object sender, MouseButtonEventArgs e)
+    {
+        if (ItemsControl.ContainerFromElement(LimeQueue,e.OriginalSource as DependencyObject) is not ListBoxItem row) return;
+        try { await vm.PlayExpanded(LimeQueue.ItemContainerGenerator.IndexFromContainer(row),row.DataContext); }
+        catch(Exception ex){vm.Status=Session.Message(ex);}
+    }
+
+    async void LimeStop(object sender, RoutedEventArgs e)
+    {
+        try { await vm.Run("Stop"); } catch(Exception ex){vm.Status=Session.Message(ex);}
+    }
+
     void Apply(string? name)
     {
         var selected = ThemeCatalog.Resolve(name);
@@ -496,6 +715,26 @@ public partial class MainWindow : Window
         Resources.MergedDictionaries.Clear();
         Resources.MergedDictionaries.Add(dict);
         bool amp = theme == "Bitstream 98" && !SystemParameters.HighContrast;
+        bool modern=theme=="LimeWireframe" && vm.Store.Get("installation","limeStyle")=="modern";
+        bool lime = theme == "LimeWireframe" && !modern && !SystemParameters.HighContrast;
+        DetailsButton.Visibility=theme=="LimeWireframe"?Visibility.Collapsed:Visibility.Visible;
+        if(theme=="LimeWireframe" && Inspector.Visibility==Visibility.Visible)
+        {
+            Inspector.Visibility=Visibility.Collapsed;
+            RefreshDetails();
+        }
+        if(modern && !SystemParameters.HighContrast)
+            dict["Deck"]=new LinearGradientBrush(Paint(p.Side).Color,Paint(p.Canvas).Color,90);
+        TraditionalButton.Visibility=modern?Visibility.Visible:Visibility.Collapsed;
+        if (!lime && headPlayer!=null)RestoreLimeLibrary();
+        LimeShell.Visibility = lime ? Visibility.Visible : Visibility.Collapsed;
+        TransportKeys.Visibility = VolumePanel.Visibility = SeekBar.Visibility = lime ? Visibility.Collapsed : Visibility.Visible;
+        NowBars.Visibility = lime || NowBars.MeterStyle == VisualizerStyles.Off ? Visibility.Collapsed : Visibility.Visible;
+        if (lime)
+        {
+            RefreshLimeControls();
+            if(IsLoaded)OpenLimeHead();
+        }
         ClassicTitle.Visibility = amp ? Visibility.Visible : Visibility.Collapsed;
         SidebarBrand.Visibility = amp ? Visibility.Collapsed : Visibility.Visible;
         ApplyFont();
@@ -523,10 +762,10 @@ public partial class MainWindow : Window
             Grid.SetColumnSpan(SeekBar,2);
             SeekBar.Margin = new Thickness(0);
         }
-        PlayerScreen.CornerRadius = new CornerRadius(amp ? 0 : 12);
-        PlayerScreen.BorderThickness = new Thickness(amp ? 2 : 1);
+        PlayerScreen.CornerRadius = new CornerRadius(amp ? 0 : lime ? 18 : 12);
+        PlayerScreen.BorderThickness = new Thickness(amp || lime ? 2 : 1);
         PlayerScreen.SetResourceReference(Border.BorderBrushProperty, amp ? "Canvas" : "Line");
-        PlayerDeck.Padding = amp ? new Thickness(8,4,8,6) : new Thickness(12,9,12,9);
+        PlayerDeck.Padding = lime ? new Thickness(12,0,12,0) : amp ? new Thickness(8,4,8,6) : new Thickness(12,9,12,9);
         TrackDisplay.SetResourceReference(TextBlock.ForegroundProperty, amp ? "Accent" : "Ink");
         TimeDisplay.FontSize = amp ? 32 : 18;
         DockPanel.SetDock(TimeDisplay, amp ? Dock.Left : Dock.Right);
@@ -574,7 +813,7 @@ public partial class MainWindow : Window
     {
         if (vm.Section is not ("Songs" or "Playlists")) return;
         foreach (var column in Songs.Columns)
-            column.SortDirection = column.SortMemberPath == vm.SortColumn
+            column.SortDirection = ColumnKey(column) == vm.SortColumn
                 ? vm.Descending ? System.ComponentModel.ListSortDirection.Descending : System.ComponentModel.ListSortDirection.Ascending
                 : null;
     }
@@ -586,7 +825,7 @@ public partial class MainWindow : Window
         e.Handled = true;
         try
         {
-            await vm.Sort(e.Column.SortMemberPath);
+            await vm.Sort(ColumnKey(e.Column));
         }
         catch (Exception ex)
         {
@@ -642,11 +881,11 @@ public partial class MainWindow : Window
         }
     }
 
-    void SeekRelease(object s, MouseButtonEventArgs e) => vm.Seek((long)SeekBar.Value);
+    void SeekRelease(object s, MouseButtonEventArgs e) => vm.Seek((long)((Slider)s).Value);
 
     void SeekKeys(object s, KeyEventArgs e)
     {
         if (e.Key is Key.Left or Key.Right or Key.Home or Key.End)
-            vm.Seek((long)SeekBar.Value);
+            vm.Seek((long)((Slider)s).Value);
     }
 }

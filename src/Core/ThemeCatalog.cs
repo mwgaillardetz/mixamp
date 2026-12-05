@@ -18,6 +18,9 @@ public static class ThemeCatalog
         new("Bitstream 98", "Classic Winamp · graphite metal and a green LED display", new(
             "#292A3A", "#343546", "#080909", "#080909", "#E2E2EA", "#C7C6CE",
             "#20FF36", "#242965", "#595A70", "#525367", "#282939")),
+        new("LimeWireframe", "Lime enamel, violet transport keys and a green LCD playlist", new(
+            "#17250D", "#21360E", "#091006", "#101C09", "#EDFBCF", "#B5D399",
+            "#AEFF38", "#354F18", "#4E702C", "#BFFF54", "#559600")),
         new("Velvet Mocha", "Catppuccin Mocha · mauve on layered midnight blue", new(
             "#1E1E2E", "#181825", "#1E1E2E", "#242438", "#CDD6F4", "#BAC2DE",
             "#CBA6F7", "#45405E", "#45475A", "#313244", "#181825")),

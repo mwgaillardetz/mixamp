@@ -83,7 +83,7 @@ public sealed class PlaylistBrowser(Library library,string id)
     static List<Track> Sort(List<Track> tracks,string column,bool descending)
     {
         Func<Track,IComparable> key=column.ToLowerInvariant() switch {
-            "title"=>t=>t.Title,"artistdisplay"=>t=>t.ArtistDisplay,"artist"=>t=>t.Artist,"album"=>t=>t.Album,
+            "title"=>t=>t.Title,"artistdisplay"=>t=>t.TrackArtistSortKey,"artist"=>t=>t.AlbumArtistSortKey,"album"=>t=>t.Album,
             "disc"=>t=>t.Disc,"number"=>t=>t.Number,"year"=>t=>t.Year,"length"=>t=>t.Duration,
             "genre"=>t=>t.Genre,"filepath"=>t=>t.FilePath,"format"=>t=>t.Format,"bitrate"=>t=>t.Bitrate,
             _=>throw new ArgumentException("Unknown playlist sort.")

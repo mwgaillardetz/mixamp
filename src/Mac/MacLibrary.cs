@@ -14,6 +14,7 @@ sealed class MacLibrary : IDisposable
     int importing;
     public Func<string[], string[]>? PickMusicFiles { get; set; }
     public Func<string, string?>? PickMusicFolder { get; set; }
+    public Action<int,int?>? ArtistIndexProgress { get; set; }
     public Action<string>? ImportProgress { get; set; }
     TrackMetadata? editor;
     string editorId = "";
@@ -99,7 +100,9 @@ sealed class MacLibrary : IDisposable
         api?.Dispose(); api = candidate; candidate = null;
         owner = candidateOwner; scope = new(user,machine,id); libraryInstance=Guid.NewGuid().ToString("N");
         playlistViews.Clear();
-        browse = new(api!, scope, libraryInstance, importRoots);
+        var session = new BrowseSession(api!,scope,libraryInstance,importRoots);
+        session.Library.ArtistIndexProgress += (done,total) => { if(browse==session)ArtistIndexProgress?.Invoke(done,total); };
+        browse=session;
         editor = null; pending = null; remote?.Relay.Dispose(); remote = null; cover = null; albumCover = null; detailCover = null;
         radioStations.Clear(); radioChoices.Clear(); selectedRadio = null;
         store.Set("installation","lastScope",JsonSerializer.Serialize(scope));
@@ -141,6 +144,7 @@ sealed class MacLibrary : IDisposable
             store.Set(session.Scope.Key, "import-folder:" + r.Id, folder);
             var result = await MusicImport.Run(session.Server, session.Scope, r.Id, folder, files,
                 (i, name) => ImportProgress?.Invoke($"Importing {i} of {files.Length} · {name}"), ct);
+            if(result.Copied>0)session.Library.InvalidateArtistIndex();
             return result;
         }
         finally { Volatile.Write(ref importing, 0); }
@@ -151,8 +155,12 @@ sealed class MacLibrary : IDisposable
         // Preferences can be saved while a Plex request is in flight.
         if (r.Action=="setting")
         {
-            if (r.Id is not ("eq" or "columns" or "theme" or "font" or "boldText" or "glass" or "songSort" or "nowPlayingVisualizer")) throw new ArgumentException();
+            if (r.Id is not ("eq" or "columns" or "theme" or "limeStyle" or "browseWidth" or "libraryWidth" or "font" or "boldText" or "textSize" or "glass" or "songSort" or "nowPlayingVisualizer")) throw new ArgumentException();
             if (r.Id=="nowPlayingVisualizer" && !VisualizerStyles.All.Contains(r.Value)) throw new ArgumentException("Unknown visualizer.");
+            if (r.Id=="textSize" && r.Value is not ("85" or "100" or "115" or "130")) throw new ArgumentException("Unknown text size.");
+            if(r.Id is "browseWidth" or "libraryWidth" && (!int.TryParse(r.Value,out int width) || width is <190 or >4096))
+                throw new ArgumentException("Invalid wing width.");
+            if (r.Id=="limeStyle" && r.Value is not ("traditional" or "modern")) throw new ArgumentException("Unknown player layout.");
             if (r.Id=="font" && r.Value is not ("ubuntu" or "barlow" or "atkinson" or "theme")) throw new ArgumentException("Unknown font.");
             if (r.Id=="theme" && ThemeCatalog.All.All(t=>t.Name!=r.Value)) throw new ArgumentException("Unknown theme.");
             store.Set("installation",r.Id,r.Value); return true;
@@ -176,6 +184,7 @@ sealed class MacLibrary : IDisposable
             using var settings=System.Diagnostics.Process.Start("/usr/bin/open","x-apple.systempreferences:com.apple.Sound-Settings.extension");
             return true;
         }
+        if (r.Action == "refreshSongs"){browse?.Library.InvalidateArtistIndex();return true;}
         if (r.Action == "eq") return ToneProfile.Choose(r.Value,r.Extra);
         if (r.Action is "songs" or "playlists" or "playlist" or "openPlaylist" or "closePlaylist" or "albumCover" or "albumSongs" or "albumQueue")
         {
@@ -241,6 +250,16 @@ sealed class MacLibrary : IDisposable
                     await SelectServer(r.Id,ct); return sections.Select(s => new { id=s.Str("key"), name=s.Str("title") });
                 case "library": SelectLibrary(r.Id); return new { warning=keychain.SaveWarning ?? profileKeychain.SaveWarning, canDelete=owner, libraryTitle };
                 case "demo": await Demo(ct); return new { canDelete=owner, libraryTitle };
+                case "shuffleCollection":
+                    return await Library.ShuffleCollection(store,r.Value,r.Id,ct);
+                case "shuffleQueue":
+                    return Library.ShuffleOrder(store,"queue:"+r.Value,r.Ids ?? []);
+                case "shuffleRadio":
+                    var randomRadio=await Library.ShuffleRadio(store,r.Id=="" ? radioStations : [radioStations[int.Parse(r.Id)]]);
+                    var entries=randomRadio.Queue.Items("Metadata").Select(Track.Read).ToList();
+                    return new { name=randomRadio.Station.Name,id=randomRadio.Queue.Str("playQueueID"),
+                        cursor=entries.LastOrDefault()?.QueueItem,tracks=entries,
+                        order=Library.ShuffleOrder(store,"radio:"+randomRadio.Station.Name,entries.Select(t=>t.Id).ToArray()) };
                 case "stations":
                     radioStations = await Library.RadioStations();
                     return radioStations;
@@ -300,24 +319,12 @@ sealed class MacLibrary : IDisposable
                 case "readCue": return await Library.PlaybackCue(store,await Fresh(r.Id));
                 case "editFile":
                     var edited=await Fresh(r.Id);
-                    await WriteFileTags(edited,new(){{r.Value,r.Extra}},Guid.NewGuid().ToString());
+                    await SaveFileTags([edited],new(){{r.Value,r.Extra}});
                     return true;
                 case "saveFileMetadata":
                     if(editor==null || editorId!=r.Id)throw new IOException("Reopen the editor.");
                     var tags=JsonSerializer.Deserialize<Dictionary<string,string>>(r.Value) ?? throw new IOException("Missing file tags.");
-                    if(tags.Count==0)return true;
-                    var tagBatch=Guid.NewGuid().ToString();
-                    int written=0;
-                    try
-                    {
-                        foreach(var original in editor.Tracks)
-                        {
-                            var fresh=await Fresh(original.Id);
-                            if(fresh.Identity!=original.Identity)throw new IOException("Recording changed. Reopen Edit.");
-                            await WriteFileTags(fresh,tags,tagBatch);written++;
-                        }
-                    }
-                    catch(Exception ex){throw new IOException($"{written} files updated. {ex.Message}",ex);}
+                    await SaveFileTags(editor.Tracks,tags);
                     return true;
                 case "title":
                     var song=await Fresh(r.Id); var title=Required(r.Value);
@@ -343,7 +350,8 @@ sealed class MacLibrary : IDisposable
                 case "config": return new { eq=store.Get("installation","eq") ?? "Auto", columns=store.Get("installation","columns"),
                     visualizerStyles=VisualizerStyles.All, nowPlayingVisualizer=VisualizerStyles.Read(store,"bars"),
                     songSort=store.Get("installation","songSort"), themes=ThemeCatalog.All, theme=ThemeCatalog.Resolve(store.Get("installation","theme")).Name,
-                    glass=store.Get("installation","glass")=="on", font=store.Get("installation","font") ?? "ubuntu", boldText=store.Get("installation","boldText")=="on" };
+                    browseWidth=store.Get("installation","browseWidth"), libraryWidth=store.Get("installation","libraryWidth"),
+                    limeStyle=store.Get("installation","limeStyle"), glass=store.Get("installation","glass")=="on", font=store.Get("installation","font") ?? "ubuntu", textSize=store.Get("installation","textSize") ?? "100", boldText=store.Get("installation","boldText")=="on" };
                 case "review": return await Review(r);
                 case "history": return new { undo=store.HistoryName(scope,false), redo=store.HistoryName(scope,true) };
                 case "apply":
@@ -356,7 +364,30 @@ sealed class MacLibrary : IDisposable
         }
         finally { gate.Release(); }
     }
-    async Task WriteFileTags(Track edited,Dictionary<string,string> changes,string batch)
+    async Task SaveFileTags(IEnumerable<Track> tracks, Dictionary<string,string> tags)
+    {
+        if (tags.Count == 0) return;
+        var moves = ArtistRelocation.Plan(store,scope,tracks,tags.GetValueOrDefault("ARTIST"));
+        var batch = Guid.NewGuid().ToString();
+        int written = 0;
+        bool moved = false;
+        try
+        {
+            foreach (var original in tracks)
+            {
+                var fresh = await Fresh(original.Id);
+                if (fresh.Identity != original.Identity || tags.ContainsKey("ARTIST") && fresh.ArtistDisplay != original.ArtistDisplay)
+                    throw new IOException("Recording changed. Reopen Edit.");
+                var move = moves.GetValueOrDefault(fresh.Id);
+                await WriteFileTags(fresh,tags,batch,move);
+                moved |= move != null;
+                written++;
+            }
+        }
+        catch (Exception ex) { throw new IOException($"{written} files updated. {ex.Message}",ex); }
+        finally { if (moved) await Rescan(); }
+    }
+    async Task WriteFileTags(Track edited,Dictionary<string,string> changes,string batch,ArtistRelocation? move)
     {
         if(edited.Parts.Length!=1 || changes.Keys.Any(k=>k is not ("TITLE" or "ARTIST" or "ALBUM" or "ALBUMARTIST" or "GENRE" or "DATE" or "DISCNUMBER" or "TRACKNUMBER")))
             throw new IOException("Choose mapped single-part tracks and supported tags.");
@@ -372,12 +403,10 @@ sealed class MacLibrary : IDisposable
             if(Replacement.Digest(staged)!=identity)throw new IOException("Mapped file differs from the server original.");
             TagEditor.EditCopy(staged,changes);
             if(Local(edited.FilePath)!=filePath)throw new IOException("The share mapping changed.");
-            new Replacement(store,scope,edited.Id).Commit(filePath,identity,staged,JsonSerializer.Serialize(changes),
-                recordBackup:(backup,after)=>store.Remember(scope,batch,"Edit file tags",
-                    new(edited,"Tags",edited.FilePath,backup,identity,after,filePath)));
+            new Replacement(store,scope,edited.Id).CommitTags(edited,filePath,identity,staged,JsonSerializer.Serialize(changes),batch,move);
         }
         finally {if(File.Exists(staged))File.Delete(staged);}
-        await api!.Call("/library/metadata/"+Plex.E(edited.Id)+"/refresh",HttpMethod.Put);
+        if (move == null) await api!.Call("/library/metadata/"+Plex.E(edited.Id)+"/refresh",HttpMethod.Put);
     }
     static string Required(string s) => !string.IsNullOrWhiteSpace(s) ? s.Trim() : throw new IOException("Enter a value.");
     public async Task<IResult> Artwork(string id,CancellationToken ct)
@@ -423,21 +452,7 @@ sealed class MacLibrary : IDisposable
     }
     string Local(string server)
     {
-        var m=Mount; string prefix=m.ServerRoot.TrimEnd('/')+"/";
-        if (!server.StartsWith(prefix,StringComparison.Ordinal)) throw new IOException("File is outside the configured share.");
-        var parts=server[prefix.Length..].Split('/');
-        if(parts.Any(s=>s is "" or "." or ".." || s.Any(char.IsControl))) throw new IOException("Invalid file path.");
-        var root=Path.GetFullPath(m.Share);
-        if(!Directory.Exists(root)) throw new IOException("Mount the music share first.");
-        string path=root;
-        for (var p=new DirectoryInfo(root);p!=null;p=p.Parent)
-            if(p.LinkTarget!=null) throw new IOException("Choose a direct mounted path.");
-        foreach(var piece in parts)
-        {
-            path=Path.Combine(path,piece);
-            if(new FileInfo(path).LinkTarget != null) throw new IOException("Symbolic links cannot be moved.");
-        }
-        return path;
+        return MappedFiles.ResolveMount(server, Mount);
     }
     async Task<object> Review(Request r)
     {

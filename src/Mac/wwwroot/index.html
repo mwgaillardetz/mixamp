@@ -1,6 +1,21 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mixamp</title><link rel="stylesheet" href="app.css"><script defer src="app.js"></script></head><body>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mixamp</title><link rel="stylesheet" href="app.css"><link rel="stylesheet" href="lime-shell.css"><script defer src="playback-range.js"></script><script defer src="app.js"></script></head><body>
 <div id="classicTitle"><span>M I X A M P</span></div>
 <header>
+ <div class="wingArt" id="browseArt" aria-hidden="true"><i></i></div><div class="wingArt" id="libraryArt" aria-hidden="true"><i></i></div>
+ <button class="wingGrip" id="resizeBrowse" aria-label="Resize Browse" title="Drag to resize Browse"></button>
+ <button class="wingGrip" id="resizeLibrary" aria-label="Resize Library" title="Drag to resize Library"></button>
+ <button class="wingClose" id="closeBrowseWing" aria-label="Close Browse" title="Close Browse"></button>
+ <button class="wingClose" id="closeLibraryWing" aria-label="Close Library" title="Close Library"></button>
+ <div id="limeShell" hidden>
+  <div id="limeWindowKeys"><button title="Minimize" aria-label="Minimize">−</button><button title="Close player" aria-label="Close player">×</button></div>
+  <div id="limeKeys"></div><div id="limeCast"></div>
+  <div id="limeMeter"><button aria-label="Previous forehead view"></button><span></span><button aria-label="Next forehead view"></button></div>
+  <div id="limeModes"><button id="limeNav" aria-expanded="false" aria-controls="sourcesRail" title="Playlists and radio">‹ Browse</button><button id="limeLibrary" title="Switch to modern layout">Modern</button><button id="limeShelf" aria-expanded="false" aria-controls="trackLibrary">Library ›</button></div>
+  <div id="limeScreen"><div id="limeCaption"><span></span><time></time></div></div><div id="limeSeek"></div>
+  <div id="limeTone"><div id="limeVolume"></div><button id="limePreset" title="Choose equalizer preset">EQ</button>
+   <div id="limeBands"></div></div>
+  <div id="limeTracks" aria-label="Tracks in current view"></div>
+ </div>
  <div class="transport">
   <button id="prev" aria-label="Previous track" title="Previous track"></button>
   <button id="play" aria-label="Play" title="Play (Space)"></button>
@@ -36,13 +51,15 @@
    <path d="M3 7V4h18v14h-8M3 10a9 9 0 0 1 9 9M3 14a5 5 0 0 1 5 5"/><circle cx="3.5" cy="18.5" r="1.5" fill="currentColor" stroke="none"/>
   </svg>
  </button>
+<button id="limeTraditional" hidden>Traditional</button>
 </header>
 
-<div class="body"><aside><div class="brand"><img src="mixtape.png" alt="">Mixamp</div><h2 class="navHeading">Library</h2><button id="songs" class="nav active">♫　Songs</button><button id="radio" class="nav">◉　Radio</button><button id="queue" class="nav">☰　Up Next</button><h2 class="navHeading">Sources</h2><span id="sourceName" hidden></span><button id="reconnect" class="nav" hidden>Reconnect to Plex</button><button id="addLibrary" class="nav">Add Plex Library</button><details id="folders"><summary>Playlists</summary><div id="lists"></div></details></aside>
-<main><div class="toolbar"><button id="queueBack" hidden>‹ All stations</button><div class="libraryTitle"><h1 id="heading">Songs</h1><small id="viewCount"></small></div><input id="search" type="search" placeholder="Search tracks" aria-label="Search tracks"><select id="filter" aria-label="Search field" title="Filter search by field"><option value="">All fields</option><option value="title">Title</option><option value="artist">Artist</option><option value="album">Album</option></select><button id="inspect" aria-expanded="false" aria-controls="inspector">Details</button><button id="importMusic" disabled>Import…</button><button id="library">Library ▾</button><button id="edit">Edit ▾</button><button id="eq">EQ ▾</button></div>
+<div class="body"><aside id="sourcesRail"><div class="brand"><img src="mixtape.png" alt="">Mixamp</div><h2 class="navHeading">Library</h2><button id="songs" class="nav active">♫　Songs</button><button id="radio" class="nav">◉　Radio</button><button id="queue" class="nav">☰　Up Next</button><h2 class="navHeading">Sources</h2><span id="sourceName" hidden></span><button id="reconnect" class="nav" hidden>Reconnect to Plex</button><button id="addLibrary" class="nav">Add Plex Library</button><details id="folders"><summary>Playlists</summary><div id="lists"></div></details></aside>
+<main id="trackLibrary"><div class="toolbar"><button id="queueBack" hidden>‹ All stations</button><div class="libraryTitle"><h1 id="heading">Songs</h1></div><input id="search" type="search" placeholder="Search tracks" aria-label="Search tracks"><select id="filter" aria-label="Search field" title="Filter search by field"><option value="">All fields</option><option value="title">Title</option><option value="artist">Artist</option><option value="album">Album</option></select><button id="shuffle" class="toolbarIcon" title="Shuffle library (off)" aria-label="Shuffle library" aria-pressed="false" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h3c5 0 7 12 12 12h3 M17 14l4 4-4 4 M3 18h3c2 0 3-2 5-5 M13 8c2-2 3-2 5-2h3 M17 2l4 4-4 4"/></svg></button><button id="inspect" class="toolbarIcon" title="Toggle track details" aria-label="Toggle track details" aria-expanded="false" aria-controls="inspector"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3z M14 4v16 M17 8h1 M17 12h1"/></svg></button><button id="importMusic" class="toolbarIcon" title="Import music" aria-label="Import music" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12 M7 10l5 5 5-5 M4 15v5h16v-5"/></svg></button><button id="library">Library ▾</button><button id="edit">Edit ▾</button><button id="eq">EQ ▾</button></div>
+<div class="viewNotice"><span id="status" role="status"></span><span id="songSearchNotice" role="status"></span><span id="browseError" role="alert"></span><button id="retrySongs" hidden>Retry</button></div>
 <section id="radioPane" hidden aria-label="Radio stations"></section><div id="grid" tabindex="0" aria-label="Tracks"><div id="head"></div><div id="spacer"><div id="rows"></div></div></div></main><section id="inspector" hidden aria-label="Track details">
 <h2>Track details</h2><p id="detailPrompt">Select one track.</p>
 <div id="detailContent" hidden><img id="detailArt" alt="" hidden><h3 id="detailTitle"></h3><p id="detailArtist"></p><dl id="detailFacts"></dl>
 </div></section></div>
-<footer><strong id="sourceState">Plex · Disconnected</strong><span id="collectionCount"></span><span id="status"></span><div id="browseActivity"><span id="browseMessage" role="status"></span><button id="retrySongs" hidden>Retry</button></div></footer><div id="menu" hidden></div>
+<footer><span id="browseMessage" role="status"></span><span id="viewCount"></span></footer><div id="menu" hidden></div>
 <dialog id="review"><h2></h2><div id="reviewBody"></div><div class="actions"><button id="cancel">Cancel</button><button id="confirm">Continue</button></div></dialog><audio id="audio" preload="metadata"></audio></body></html>

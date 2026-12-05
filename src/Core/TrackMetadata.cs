@@ -8,7 +8,10 @@ public record MetadataField(string Key, string Label, string? Value, bool Tags);
 
 public sealed class TrackMetadata
 {
-    record Snapshot(Track Track, Dictionary<string, string> Values, HashSet<string> Locked);
+    record Snapshot(Track Track, Dictionary<string, string> Values, HashSet<string> Locked)
+    {
+        public string DisplayValue(string key) => key == "originalTitle" ? Track.ArtistDisplay : Values[key];
+    }
     readonly Plex api;
     readonly Scope scope;
     readonly List<Snapshot> snapshots;
@@ -57,8 +60,8 @@ public sealed class TrackMetadata
         this.api = api; this.scope = scope; this.snapshots = snapshots;
         Fields = snapshots[0].Values.Keys.Where(k => snapshots.All(s => s.Values.ContainsKey(k))).Select(k =>
         {
-            var first = snapshots[0].Values[k];
-            return new MetadataField(k, Labels.GetValueOrDefault(k, k), snapshots.All(s => s.Values[k] == first) ? first : null, Tags.ContainsKey(k));
+            var first = snapshots[0].DisplayValue(k);
+            return new MetadataField(k, Labels.GetValueOrDefault(k, k), snapshots.All(s => s.DisplayValue(k) == first) ? first : null, Tags.ContainsKey(k));
         }).ToList();
     }
     public static async Task<TrackMetadata> Open(Plex api, Scope scope, IEnumerable<string> ids)
@@ -99,7 +102,8 @@ public sealed class TrackMetadata
         if (changes.Any(kv => !Same(kv.Key, after.Values.GetValueOrDefault(kv.Key, ""), kv.Value)))
             throw new IOException("Plex did not retain all changes to " + now.Track.Title + ". Reopen Edit to review its metadata.");
     }
-    public async Task Save(Store store, Dictionary<string, string> patch)
+    public async Task Save(Store store, Dictionary<string, string> patch, Func<string,IDisposable>? pin = null,
+        Func<Track,string,ArtistRelocation?,Task>? writeTags = null)
     {
         if (patch.Count == 0) return;
         foreach (var (key, value) in patch)
@@ -108,6 +112,8 @@ public sealed class TrackMetadata
             Validate(key, value);
         }
         var batch = Guid.NewGuid().ToString();
+        var moves = await Task.Run(() => ArtistRelocation.Plan(store, scope, Tracks, patch.GetValueOrDefault("originalTitle")));
+        bool moved = false;
         int done = 0;
         try
         {
@@ -115,16 +121,25 @@ public sealed class TrackMetadata
             {
                 var now = await Read(api, scope, item.Track.Id);
                 if (now.Track.Identity != item.Track.Identity) throw new IOException("Recording changed. Reopen Edit.");
+                if (moves.ContainsKey(item.Track.Id) && now.Track.ArtistDisplay != item.Track.ArtistDisplay)
+                    throw new IOException("The track artist changed. Reopen Edit.");
                 var next = new Dictionary<string, string>(); var before = new Dictionary<string, string>();
                 foreach (var (key, raw) in patch)
                 {
                     var value = Tags.ContainsKey(key) ? CanonicalTags(raw.Split('\n')) : raw.Trim();
                     if (Same(key, now.Values[key], value)) continue;
-                    if (now.Values[key] != item.Values[key]) throw new IOException("Metadata changed since opening Edit. Reopen it.");
+                    if (now.Values[key] != item.Values[key] || now.DisplayValue(key) != item.DisplayValue(key))
+                        throw new IOException("Metadata changed since opening Edit. Reopen it.");
                     next[key] = value; before[key] = now.Values[key];
                 }
-                if (next.Count == 0) continue;
-                var journalId=store.Remember(scope, batch, "Edit track metadata", new(now.Track, "Metadata", "", "", JsonSerializer.Serialize(before), JsonSerializer.Serialize(next)));
+                moves.TryGetValue(item.Track.Id, out var move);
+                if (next.Count == 0)
+                {
+                    if (writeTags != null) { await writeTags(now.Track,batch,move); moved |= move != null; }
+                    continue;
+                }
+                var change = new Change(now.Track, "Metadata", writeTags == null ? "" : "Tags", move?.To ?? "", JsonSerializer.Serialize(before), JsonSerializer.Serialize(next));
+                var journalId=store.Remember(scope, batch, "Edit track metadata", change);
                 try { await Write(api, scope, now, next); }
                 catch
                 {
@@ -132,21 +147,40 @@ public sealed class TrackMetadata
                     Snapshot? observed=null;
                     try { observed=await Read(api,scope,now.Track.Id); }
                     catch (Exception error) when (error is HttpRequestException or IOException or OperationCanceledException) { }
-                    if(observed!=null && before.All(kv=>observed.Values.TryGetValue(kv.Key,out var v) && Same(kv.Key,v,kv.Value)))
+                    if(observed == null || move == null || !next.All(kv => Same(kv.Key, observed.Values[kv.Key], kv.Value)))
+                    {
+                        if(observed!=null && before.All(kv=>observed.Values.TryGetValue(kv.Key,out var v) && Same(kv.Key,v,kv.Value)))
+                            store.Forget(scope,journalId);
+                        throw;
+                    }
+                }
+                if (move != null || writeTags != null)
+                {
+                    try
+                    {
+                        if (writeTags != null) await writeTags(now.Track,batch,move);
+                        else await Task.Run(() => move!.Commit(store,scope,batch,pin));
+                        moved |= move != null;
+                    }
+                    catch
+                    {
+                        await Restore(api,scope,change);
                         store.Forget(scope,journalId);
-                    throw;
+                        throw;
+                    }
                 }
                 done++;
             }
         }
         catch (Exception ex) { throw new IOException($"{done} tracks updated. {ex.Message}", ex); }
+        finally { if (moved) await api.Call("/library/sections/" + Plex.E(scope.Library) + "/refresh"); }
     }
     public static async Task Restore(Plex api, Scope scope, Change change)
     {
         var now = await Read(api, scope, change.Track.Id);
         var before = JsonSerializer.Deserialize<Dictionary<string, string>>(change.Before)!;
         var after = JsonSerializer.Deserialize<Dictionary<string, string>>(change.After)!;
-        if (now.Track.Identity != change.Track.Identity || before.Any(k => !now.Values.TryGetValue(k.Key, out var v) ||
+        if (!change.MatchesTrack(now.Track) || before.Any(k => !now.Values.TryGetValue(k.Key, out var v) ||
             (!Same(k.Key, v, k.Value) && !Same(k.Key, v, after[k.Key])))) throw new IOException("The track changed since this edit.");
         var remaining=before.Where(kv=>!Same(kv.Key,now.Values[kv.Key],kv.Value)).ToDictionary();
         if(remaining.Count>0)await Write(api, scope, now, remaining);

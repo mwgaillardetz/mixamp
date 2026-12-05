@@ -76,6 +76,8 @@ public sealed class Store
             new SqliteConnectionStringBuilder { DataSource = path }.ToString()
         );
         db.Open();
+        db.CreateFunction("artist_credit",(string preferred,string fallback)=>Track.ArtistCredit(preferred,fallback),isDeterministic:true);
+        db.CreateFunction("artist_sort_key", (string name) => Track.ArtistSortKey(name), isDeterministic: true);
         return db;
     }
 
@@ -209,6 +211,7 @@ public sealed class Store
     public List<string> Facets(Scope scope, int level, string genre, string artist)
     {
         string genreColumn = "json_extract(data,'$.Genre')";
+        string order = level == 1 ? "artist_sort_key(artist) COLLATE NOCASE,1" : "1";
         string col = level switch
         {
             0 => genreColumn,
@@ -219,7 +222,7 @@ public sealed class Store
         using var db = Open(catalog);
         using var cmd = Sql(
             db,
-            $"SELECT DISTINCT {col} FROM tracks WHERE scope=$s AND {col}<>'' AND ($g='' OR {genreColumn}=$g) AND ($a='' OR artist=$a) ORDER BY 1 LIMIT 256",
+            $"SELECT DISTINCT {col} FROM tracks WHERE scope=$s AND {col}<>'' AND ($g='' OR {genreColumn}=$g) AND ($a='' OR artist=$a) ORDER BY {order} LIMIT 256",
             ("$s", scope.Key),
             ("$g", genre),
             ("$a", artist)
@@ -234,11 +237,12 @@ public sealed class Store
     public List<(string Id, string Label)> Groups(Scope scope, bool albums, int page)
     {
         string id = albums ? "json_extract(data,'$.AlbumId')" : "json_extract(data,'$.ArtistId')";
+        string order = albums ? "2 COLLATE NOCASE" : "artist_sort_key(albumArtist) COLLATE NOCASE";
         string label = albums ? "album || '   ·   ' || albumArtist" : "albumArtist";
         using var db = Open(catalog);
         using var cmd = Sql(
             db,
-            $"SELECT {id}, {label} FROM tracks WHERE scope=$s AND {id}<>'' GROUP BY {id} ORDER BY 2 COLLATE NOCASE,1 LIMIT 129 OFFSET $offset",
+            $"SELECT {id}, {label} FROM tracks WHERE scope=$s AND {id}<>'' GROUP BY {id} ORDER BY {order},1 LIMIT 129 OFFSET $offset",
             ("$s", scope.Key),
             ("$offset", page * 128)
         );
@@ -284,6 +288,8 @@ public sealed class Store
         if (artistId != "")
             match += " AND json_extract(data,'$.ArtistId')=$artistId";
         string column = Columns.GetValueOrDefault(sort, "title");
+        if (column=="albumArtist") column="artist_sort_key(artist_credit(albumArtist,artist)) COLLATE NOCASE";
+        else if (column=="artist") column="artist_sort_key(artist) COLLATE NOCASE";
         using var cmd = Sql(
             db,
             $"SELECT {(snapshot == null ? "data" : "id")} FROM tracks WHERE scope=$s {match} ORDER BY {column} {(descending ? "DESC" : "ASC")},id LIMIT $l OFFSET $o",
@@ -342,9 +348,10 @@ public sealed class Store
     public List<RadioChoice> MixSeeds(Scope scope, string kind)
     {
         var column = SeedColumn(kind);
+        var order = kind == "artist" ? "artist_sort_key(albumArtist) COLLATE NOCASE" : "2 COLLATE NOCASE";
         var label = kind == "artist" ? "albumArtist" : "album || ' — ' || albumArtist";
         using var db = Open(catalog);
-        using var cmd = Sql(db, $"SELECT {column}, {label} FROM tracks WHERE scope=$s AND {column}<>'' GROUP BY {column} ORDER BY 2 COLLATE NOCASE", ("$s",scope.Key));
+        using var cmd = Sql(db, $"SELECT {column}, {label} FROM tracks WHERE scope=$s AND {column}<>'' GROUP BY {column} ORDER BY {order}", ("$s",scope.Key));
         using var reader = cmd.ExecuteReader();
         List<RadioChoice> choices = [];
         while (reader.Read()) choices.Add(new(reader.GetString(0), reader.GetString(1)));

@@ -107,10 +107,14 @@ internal static partial class MacTitleBar
         var item = ObjectArg(view, sel_registerName("indexOfItemWithTitle:"), NativeString("Glass appearance"));
         if(item>=0)SetObject(view,sel_registerName("performActionForItemAtIndex:"),item);
     }
+    sealed record MenuState(string[] Checked,string? Hidden);
     public static void MenuChecks(string json)
     {
-        var checkedIds = JsonSerializer.Deserialize<string[]>(json) ?? [];
+        var state = JsonSerializer.Deserialize<MenuState>(json, JsonSerializerOptions.Web)!;
         foreach (var (id, item) in commandItems)
-            SetObject(item, sel_registerName("setState:"), checkedIds.Contains(id) ? 1 : 0);
+        {
+            SetObject(item, sel_registerName("setState:"), state.Checked.Contains(id) ? 1 : 0);
+            SetBool(item, sel_registerName("setHidden:"), id==state.Hidden ? (byte)1 : (byte)0);
+        }
     }
 }

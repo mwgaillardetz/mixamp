@@ -41,7 +41,19 @@ public record Track(
     string LibraryId = ""
 )
 {
-    public string ArtistDisplay => Performer.Length == 0 ? Artist : Performer;
+    internal static string ArtistCredit(string preferred,string fallback) =>
+        string.IsNullOrWhiteSpace(preferred) ? fallback : preferred;
+
+    public string AlbumArtistDisplay => ArtistCredit(Artist,Performer);
+
+    internal static string ArtistSortKey(string name) =>
+        name.StartsWith("The ", StringComparison.OrdinalIgnoreCase) ? name[4..] : name;
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string AlbumArtistSortKey => ArtistSortKey(AlbumArtistDisplay);
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string TrackArtistSortKey => ArtistSortKey(ArtistDisplay);
+    public string ArtistDisplay => ArtistCredit(Performer,Artist);
     [System.Text.Json.Serialization.JsonIgnore]
     public string FilePath => Parts.FirstOrDefault()?.File ?? "";
     public string Length => Cue.Format(Duration);

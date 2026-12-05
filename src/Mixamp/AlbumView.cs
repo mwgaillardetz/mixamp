@@ -42,7 +42,7 @@ public partial class MainWindow
     {
         if(vm==null || SearchField.SelectedItem is not ComboBoxItem choice)return;
         vm.SearchField=(string)choice.Tag;
-        if(vm.Section=="Songs")await vm.Refresh();
+        if(vm.Section=="Songs" && !string.IsNullOrWhiteSpace(vm.SearchText))await vm.Refresh();
     }
     bool albumExpanded;
     (Plex? Api, string Id) shownAlbum;

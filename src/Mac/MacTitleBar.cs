@@ -17,7 +17,7 @@ internal static partial class MacTitleBar
     [DllImport(ObjC, EntryPoint="objc_msgSend")] static extern void SetBool(nint obj, nint selector, byte arg);
     [DllImport(ObjC, EntryPoint="objc_msgSend")] static extern nint Color(nint obj, nint selector, double r, double g, double b, double a);
 
-    public static bool Apply(PlayerTheme theme,bool glass,bool webReduced,bool checkWindow,out bool active)
+    public static bool Apply(PlayerTheme theme,bool glass,bool webReduced,bool headOnly,bool checkWindow,out bool active)
     {
         active=false;
         var app = Get(objc_getClass("NSApplication"), sel_registerName("sharedApplication"));
@@ -30,6 +30,7 @@ internal static partial class MacTitleBar
             if (Marshal.PtrToStringUTF8(Get(title, sel_registerName("UTF8String"))) != "Mixamp") continue;
             var web=WebView(Get(window,sel_registerName("contentView")),objc_getClass("WKWebView"));
             if(web==0)continue;
+            if(!headOnly && headWindow!=0)SetHeadWindow(window,web,false);
             var rgb = Convert.FromHexString(theme.Palette.DeckTop[1..]);
             var color = Color(objc_getClass("NSColor"), sel_registerName("colorWithSRGBRed:green:blue:alpha:"),
                 rgb[0]/255d, rgb[1]/255d, rgb[2]/255d, 1);
@@ -66,9 +67,90 @@ internal static partial class MacTitleBar
             SetObject(window, sel_registerName("setBackgroundColor:"), color);
             SetBool(window, sel_registerName("setTitlebarAppearsTransparent:"), 1);
             SetObject(window, sel_registerName("setTitlebarSeparatorStyle:"), 1); // NSTitlebarSeparatorStyleNone
+            if(headOnly)SetHeadWindow(window,web,true);
             return true;
         }
         if(checkWindow) Console.WriteLine("Mixamp window with its WKWebView was unavailable");
         return false;
+    }
+
+    static nint headWindow, savedFrame, savedMask;
+    static Point savedMinimum;
+    [DllImport(ObjC,EntryPoint="objc_msgSend")] static extern Point GetSize(nint obj,nint selector);
+    [DllImport(ObjC,EntryPoint="objc_msgSend")] static extern void SetSize(nint obj,nint selector,Point size);
+
+    static void SetHeadWindow(nint window,nint web,bool enable)
+    {
+        if(enable && headWindow==0)
+        {
+            headWindow=window;
+            savedFrame=Get(Get(window,sel_registerName("stringWithSavedFrame")),sel_registerName("retain"));
+            savedMask=Get(window,sel_registerName("styleMask"));
+            savedMinimum=GetSize(window,sel_registerName("minSize"));
+            SetSize(window,sel_registerName("setMinSize:"),new(236,404));
+            SetObject(window,sel_registerName("setStyleMask:"),(savedMask & ~(nint)9) | 6);
+            SetSize(window,sel_registerName("setContentSize:"),new(283,485));
+        }
+        else if(!enable)
+        {
+            SetObject(window,sel_registerName("setStyleMask:"),savedMask);
+            SetSize(window,sel_registerName("setMinSize:"),savedMinimum);
+            SetObject(window,sel_registerName("setFrameFromString:"),savedFrame);
+            SendVoid(savedFrame,sel_registerName("release"));
+            headWindow=savedFrame=0;drawerLeft=0;
+        }
+        var clear=Get(objc_getClass("NSColor"),sel_registerName("clearColor"));
+        var draws=ObjectArg(objc_getClass("NSNumber"),sel_registerName("numberWithInt:"),enable?0:1);
+        SetKey(web,sel_registerName("setValue:forKey:"),draws,NativeString("drawsBackground"));
+        SetObject(web,sel_registerName("setUnderPageBackgroundColor:"),enable?clear:0);
+        SetBool(window,sel_registerName("setOpaque:"),enable?(byte)0:(byte)1);
+        if(enable)SetObject(window,sel_registerName("setBackgroundColor:"),clear);
+        SendVoid(window,sel_registerName("invalidateShadow"));
+    }
+
+    static double drawerLeft;
+    [DllImport(ObjC,EntryPoint="objc_msgSend")] static extern Rect ReadRect(nint obj,nint selector);
+    [DllImport(ObjC,EntryPoint="objc_msgSend_stret")] static extern void ReadRectIntel(out Rect result,nint obj,nint selector);
+    [DllImport(ObjC,EntryPoint="objc_msgSend")] static extern void SetWindowFrame(nint window,nint selector,Rect rect,byte display);
+    static Rect WindowRect(nint obj,string property)
+    {
+        var selector=sel_registerName(property);
+        if(RuntimeInformation.ProcessArchitecture!=Architecture.X64)return ReadRect(obj,selector);
+        ReadRectIntel(out var rect,obj,selector);
+        return rect;
+    }
+
+    public static void SetDrawers(int browseWidth,int libraryWidth)
+    {
+        if(headWindow==0)return;
+        var screen=Get(headWindow,sel_registerName("screen"));
+        if(screen==0)return;
+        var area=WindowRect(screen,"visibleFrame");
+        var frame=WindowRect(headWindow,"frame");
+        double scale=Math.Min(283d/236,area.Width/(236+browseWidth+libraryWidth));
+        double left=browseWidth*scale,width=(236+browseWidth+libraryWidth)*scale;
+        double origin=Math.Clamp(frame.X+drawerLeft-left,area.X,area.X+area.Width-width);
+        SetWindowFrame(headWindow,sel_registerName("setFrame:display:"),new(origin,frame.Y,width,frame.Height),1);
+        drawerLeft=left;
+        SendVoid(headWindow,sel_registerName("invalidateShadow"));
+    }
+
+    public static void HeadWindowAction(bool close)
+    {
+        if(headWindow==0)return;
+        if(close){
+            var app=Get(objc_getClass("NSApplication"),sel_registerName("sharedApplication"));
+            SetObject(app,sel_registerName("terminate:"),headWindow);
+        }
+        else SetObject(headWindow,sel_registerName("miniaturize:"),0);
+    }
+
+    public static void DragHead()
+    {
+        if(headWindow==0)return;
+        var app=Get(objc_getClass("NSApplication"),sel_registerName("sharedApplication"));
+        var evt=Get(app,sel_registerName("currentEvent"));
+        if(evt!=0 && Get(evt,sel_registerName("type"))==1)
+            SetObject(headWindow,sel_registerName("performWindowDragWithEvent:"),evt);
     }
 }

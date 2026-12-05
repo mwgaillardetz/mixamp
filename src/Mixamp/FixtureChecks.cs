@@ -274,7 +274,7 @@ public partial class MainWindow
             if (Songs.Items.Count == 0)
                 throw new IOException("No demo rows realized.");
             if(vm.SortColumn!=nameof(Track.Artist) || vm.Descending ||
-                Songs.Columns.Single(c=>c.SortMemberPath==nameof(Track.ArtistDisplay)).Visibility!=Visibility.Collapsed)
+                Songs.Columns.Single(c=>ColumnKey(c)==nameof(Track.ArtistDisplay)).Visibility!=Visibility.Collapsed)
                 throw new IOException("Songs should open with album artist sorted A–Z.");
             foreach(var name in new[]{"Ubuntu","Barlow","Atkinson Hyperlegible Next"})
             {

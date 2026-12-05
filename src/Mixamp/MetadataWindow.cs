@@ -17,6 +17,8 @@ static class MetadataWindow
         DockPanel.SetDock(files, Dock.Top); panel.Children.Add(files);
         panel.Children.Add(new ScrollViewer { Content = form, MaxHeight = SystemParameters.WorkArea.Height * .65, VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         form.Children.Add(new TextBlock { Text = "Enter one tag per line.", TextWrapping = TextWrapping.Wrap });
+        var moveNote = new TextBlock { Text = "Saving a track artist change moves the audio file into the new artist’s folder and keeps its album subfolder.", TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+        form.Children.Add(moveNote);
         var controls = new List<(string Key, string Initial, TextBox Value)>();
         foreach (var field in metadata.Fields)
         {
@@ -30,6 +32,7 @@ static class MetadataWindow
             form.Children.Add(new Label { Content = field.Value == null ? field.Label + " (mixed values)" : field.Label, Target = input });
             form.Children.Add(input);
             controls.Add((field.Key, input.Text, input));
+            if (field.Key == "originalTitle") input.TextChanged += (_, _) => moveNote.Visibility = input.Text == (field.Value ?? "") ? Visibility.Collapsed : Visibility.Visible;
             input.TextChanged += (_, _) => apply.IsEnabled = vm.CanWrite && controls.Any(c => c.Value.Text != c.Initial);
         }
         var window = Dialogs.Window($"Edit metadata · {metadata.Count} track(s)", panel, 550);

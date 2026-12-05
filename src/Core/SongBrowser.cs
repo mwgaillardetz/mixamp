@@ -55,50 +55,115 @@ public sealed partial class Library
     }
 
     readonly SemaphoreSlim artistGate=new(1);
-    (string Path,bool Performer,bool Descending) artistSort;
-    string[] artistIds=[];
+    sealed record ArtistRow(string Id,string AlbumArtist,string Performer,string Title);
+    sealed class ArtistIndex(string path,int version,List<ArtistRow> rows)
+    {
+        public readonly string Path=path;
+        public readonly int Version=version;
+        public readonly DateTime Built=DateTime.UtcNow;
+        public readonly List<ArtistRow> Rows=rows;
+        public readonly Dictionary<(bool Performer,bool Descending),string[]> Orders=[];
+    }
+    ArtistIndex? libraryArtists, filteredArtists;
+    int artistVersion;
+    public event Action<int,int?>? ArtistIndexProgress;
+    public void InvalidateArtistIndex() => Interlocked.Increment(ref artistVersion);
+
+    async Task<List<ArtistRow>> ReadArtistIndex(string path,CancellationToken ct)
+    {
+        const int batch=1024;
+        async Task<(List<ArtistRow> Rows,int? Total)> Read(int offset,int size)
+        {
+            var page=await api.Call($"{path}&includeFields=ratingKey,grandparentTitle,originalTitle,title&excludeElements=Media&X-Plex-Container-Start={offset}&X-Plex-Container-Size={size}",
+                ct:ct,window:(offset,size)).ConfigureAwait(false);
+            if(page["offset"]!=null && page.Num("offset")!=offset)
+                throw new IOException("The artist index changed. Refresh Songs.");
+            List<ArtistRow> entries=[];
+            foreach(var n in page.Objects("Metadata"))
+            {
+                var albumArtist=n.Str("grandparentTitle");
+                var performer=n.Str("originalTitle");
+                entries.Add(new(n.Str("ratingKey"),Track.ArtistSortKey(Track.ArtistCredit(albumArtist,performer)),
+                    Track.ArtistSortKey(Track.ArtistCredit(performer,albumArtist)),n.Str("title")));
+            }
+            if(entries.Count>size)throw new IOException("Plex returned a different artist index range.");
+            return (entries,page["totalSize"]==null?null:checked((int)page.Num("totalSize")));
+        }
+
+        var (rows,total)=await Read(0,batch).ConfigureAwait(false);
+        var seen=new HashSet<string>(StringComparer.Ordinal);
+        void Validate(List<ArtistRow> entries)
+        {
+            if(entries.Any(t=>t.Id.Length==0 || !seen.Add(t.Id)))
+                throw new IOException("Track IDs changed. Refresh Songs.");
+        }
+        Validate(rows);
+        ArtistIndexProgress?.Invoke(rows.Count,total);
+        if(total<rows.Count || rows.Count==0 && total>0)
+            throw new IOException("Plex returned an incomplete artist index.");
+        // Respect smaller server page limits. When the total is known, independent
+        // ranges can overlap in flight without retaining multiple full-library responses.
+        int stride=Math.Min(batch,rows.Count);
+        while(total.HasValue ? rows.Count<total : stride==batch)
+        {
+            ct.ThrowIfCancellationRequested();
+            int start=rows.Count;
+            int requests=total is int end ? Math.Min(3,1+(end-start-1)/stride) : 1;
+            var pages=await Task.WhenAll(Enumerable.Range(0,requests).Select(i=>{
+                int offset=start+i*stride;
+                return Read(offset,total is int limit ? Math.Min(stride,limit-offset) : stride);
+            })).ConfigureAwait(false);
+            foreach(var (entries,count) in pages)
+            {
+                if(count!=null && total!=null && count!=total)
+                    throw new IOException("The library changed. Refresh Songs.");
+                total??=count;
+                Validate(entries);
+                rows.AddRange(entries);
+                if(total<rows.Count || entries.Count==0 && total>rows.Count)
+                    throw new IOException("Plex returned an incomplete artist index.");
+                if(entries.Count<stride)
+                {
+                    if(total==null)return rows;
+                    // A server may lower its cap mid-scan. Resume at the first unread row.
+                    if(entries.Count>0)stride=entries.Count;
+                    break;
+                }
+            }
+            ArtistIndexProgress?.Invoke(rows.Count,total);
+        }
+        return rows;
+    }
 
     async Task<SongPage> ArtistPage(string path,int offset,bool performer,bool descending,CancellationToken ct)
     {
-        // Plex's artist sort title and optional originalTitle can differ from the displayed credit.
-        // Order lightweight entries globally, then fetch media details only for the visible page.
         string[] ids;
         await artistGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if(offset==0 || artistSort!=(path,performer,descending))
+            bool unfiltered=path.EndsWith("&sort=id",StringComparison.Ordinal);
+            var index=unfiltered?libraryArtists:filteredArtists;
+            int version=Volatile.Read(ref artistVersion);
+            if(index==null || index.Path!=path || index.Version!=version ||
+                offset==0 && DateTime.UtcNow-index.Built>TimeSpan.FromMinutes(5))
             {
-                List<(string Id,string Artist,string Title)> rows=[];
-                const int batch=1024;
-                int? total=null;
-                while(true)
-                {
-                    var page=await api.Call($"{path}&includeFields=ratingKey,grandparentTitle,originalTitle,title&excludeElements=Media&X-Plex-Container-Start={rows.Count}&X-Plex-Container-Size={batch}",ct:ct).ConfigureAwait(false);
-                    if(page["offset"]!=null && page.Num("offset")!=rows.Count)
-                        throw new IOException("The artist index changed. Refresh Songs.");
-                    if(page["totalSize"]!=null)
-                    {
-                        int count=checked((int)page.Num("totalSize"));
-                        if(total!=null && total!=count)throw new IOException("The library changed. Refresh Songs.");
-                        total=count;
-                    }
-                    var before=rows.Count;
-                    foreach(var n in page.Items("Metadata"))
-                    {
-                        string artist=n.Str("originalTitle");
-                        if(!performer || artist.Length==0)artist=n.Str("grandparentTitle");
-                        rows.Add((n.Str("ratingKey"),artist,n.Str("title")));
-                    }
-                    if(rows.Count==total || total==null && rows.Count-before<batch)break;
-                    if(rows.Count==before || rows.Count>total)throw new IOException("Plex returned an incomplete artist index.");
-                }
-                var comparer=StringComparer.CurrentCultureIgnoreCase;
-                var ordered=descending?rows.OrderByDescending(t=>t.Artist,comparer):rows.OrderBy(t=>t.Artist,comparer);
-                ids=ordered.ThenBy(t=>t.Title,comparer).ThenBy(t=>t.Id,StringComparer.Ordinal).Select(t=>t.Id).ToArray();
-                if(ids.Any(string.IsNullOrEmpty) || ids.Distinct().Count()!=ids.Length)throw new IOException("Track IDs changed. Refresh Songs.");
-                artistIds=ids;artistSort=(path,performer,descending);
+                var rows=await ReadArtistIndex(path,ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                index=new(path,version,rows);
+                if(unfiltered)libraryArtists=index;else filteredArtists=index;
             }
-            ids=artistIds;
+            if(!index.Orders.TryGetValue((performer,descending),out var cached))
+            {
+                cached=await Task.Run(()=>{
+                    var comparer=StringComparer.CurrentCultureIgnoreCase;
+                    string Key(ArtistRow row)=>performer?row.Performer:row.AlbumArtist;
+                    var ordered=descending?index.Rows.OrderByDescending(Key,comparer):index.Rows.OrderBy(Key,comparer);
+                    return ordered.ThenBy(t=>t.Title,comparer).ThenBy(t=>t.Id,StringComparer.Ordinal).Select(t=>t.Id).ToArray();
+                },ct).ConfigureAwait(false);
+                ct.ThrowIfCancellationRequested();
+                index.Orders[(performer,descending)]=cached;
+            }
+            ids=cached;
         }
         finally{artistGate.Release();}
         List<Track> tracks=[];
@@ -109,7 +174,10 @@ public sealed partial class Library
             foreach(var id in chunk)
             {
                 if(!byId.TryGetValue(id,out var track) || track.LibraryId.Length>0 && track.LibraryId!=scope.Library)
+                {
+                    InvalidateArtistIndex();
                     throw new IOException("The library changed. Refresh Songs.");
+                }
                 tracks.Add(track);
             }
         }
