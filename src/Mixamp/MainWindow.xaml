@@ -125,7 +125,7 @@
     <StackPanel Canvas.Left="327" Canvas.Top="242" Orientation="Horizontal">
      <StackPanel.Resources><Style TargetType="Button"><Setter Property="Background" Value="#9DD238"/><Setter Property="Foreground" Value="#142C00"/><Setter Property="FontSize" Value="11"/><Setter Property="Padding" Value="4,0"/><Setter Property="Height" Value="19"/></Style></StackPanel.Resources>
      <Button Content="‹ Browse" ToolTip="Playlists and radio" Click="ToggleLimeNav"/>
-     <Button Content="Modern" ToolTip="Switch to modern layout" Click="ToggleLimeStyle"/>
+     <Button x:Name="ModernButton" Content="Modern" ToolTip="Switch to modern layout" Click="ToggleLimeStyle"/>
      <Button Content="Library ›" ToolTip="Toggle library" Click="ToggleLimeShelf"/>
     </StackPanel>
     <Button x:Name="LimeMeterMode" Canvas.Left="351" Canvas.Top="70" Width="111" Height="19" Style="{StaticResource SkinButton}" ToolTip="Change visualizer"><TextBlock x:Name="LimeMeterLabel" Background="#AADD25" Foreground="Black" FontSize="10" TextAlignment="Center" Width="110"/></Button>

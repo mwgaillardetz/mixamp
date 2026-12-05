@@ -339,6 +339,16 @@ public partial class MainWindow
                     () => { },
                     System.Windows.Threading.DispatcherPriority.ApplicationIdle
                 );
+                if (name == "LimeWireframe" && !SystemParameters.HighContrast)
+                {
+                    if (headPlayer?.IsVisible != true || !ModernButton.IsVisible || Window.GetWindow(ModernButton) != headPlayer)
+                        throw new IOException("LimeWireframe did not open its floating player.");
+                    ModernButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    UpdateLayout();
+                    await Dispatcher.InvokeAsync(() => {}, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    if (!IsVisible || headPlayer != null || !TraditionalButton.IsVisible)
+                        throw new IOException("Modern did not restore the LimeWireframe library window.");
+                }
                 if (!ReferenceEquals(selected, Songs.SelectedItem))
                     throw new IOException("Theme lost the selected track.");
                 if(Math.Abs(SpectrumColumn.ActualWidth-PlayerContent.ActualWidth/2)>1 ||
