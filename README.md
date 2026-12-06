@@ -1,27 +1,56 @@
 # Mixamp
 
-I wanted my 50K+ track Plex library in one list, like old iTunes. Mixamp loads the whole library, remembers it, and checks for changes the next time I open it.
+I wanted my 50K+ track Plex library in one list, like old iTunes. Mixamp opens to Songs and loads more tracks from Plex as I scroll.
 
 [Download Mixamp for Windows or Mac](https://github.com/mwgaillardetz/mixamp/releases/latest)
 
-Unzip the download and open `Mixamp.exe` on Windows 11 or `Mixamp.app` on macOS 14 or newer. On Mac, pick `mac-silicon` for an M-series Mac or `mac-intel` for an Intel Mac. Click **Add Plex Library** in the sidebar (Windows: **Library → Connect**), sign in through your browser, then choose your server and music library.
+Unzip the download and open `Mixamp.exe` on Windows 11 or `Mixamp.app` on macOS 14 or newer. Pick `mac-silicon` for an M-series Mac or `mac-intel` for an Intel Mac.
 
-## Using it
+## Connect your library
 
-- Right-click a track to start **Sonically similar radio** using Plex sonic analysis. The station includes the seed and up to 29 unique matches. Right-click one or more tracks to **Edit…** metadata or **Add to playlist**. When you select several tracks, Mixamp confirms the track count before opening the editor. Save applies only the fields you changed to those tracks.
-- In the **Edit…** dialog, changing **Track artist** also moves the audio file into the new artist’s folder. Album and disc subfolders keep their existing names. Loose tracks go directly in the artist folder. Set up **Library → Share mapping** first. **Edit → Undo** restores the previous credit and location.
-- Turn on **View → Glass appearance** for a translucent player and sidebar. The Now Playing spectrum uses up to 55% of the bar.
-- Songs and playlists scroll continuously on Mac and Windows. Search words can appear in any order, including across the title, artist, and album. Mixamp fetches nearby tracks from Plex as you browse, search, or sort. A single SQLite entry stores up to 128 tracks and the last known total so your saved sort can appear during reconnect. Searching, sorting, and scrolling through the full library use the connected server.
-- On Mac, **Library**, **Edit**, **View**, and **EQ** are in the macOS menu bar. Double-click a track to play it.
+On Mac, click **Add Plex Library** in the sidebar. On Windows, choose **Library → Connect**. Sign in through your browser, then pick your Plex server and music library. If you share a Plex Home, choose your profile after signing in.
 
-- Right-click a column header to show genre, album artist, file path, or the other fields you care about. Click a header to sort.
-- Open **Radio** for Plex stations or build a mix around a few artists or albums. **All stations** takes you back while the queue keeps playing.
-- Choose **Cast → Google Cast** to play the current track and the rest of Up Next on a nearby Cast speaker. Keep Mixamp open while casting. On macOS, **Cast → AirPlay via Mac Sound output** opens Sound settings, where choosing an AirPlay output routes your Mac’s audio to that speaker.
-- Press **Space** to play or pause. Use the arrow keys to browse and **Enter** to play a track.
-- Click **Import…** in the Mac library toolbar or **Import…** in the Windows library toolbar and choose one or more audio files. On first use, choose the writable folder on this computer that corresponds to the Plex music folder shown. A mounted network share works too. Mixamp remembers that folder for this library, copies the files, and asks Plex to scan it. Artist and album tags determine the destination folders. Existing filenames are skipped. To change the destination, use **Library → Choose import folder…**.
-- Use **Library → Share mapping** to rename files or organize a batch by artist. **Edit → Undo** and **Redo** work for file moves and renames. Anyone connected to the library with a writable import folder can add music. In a shared Plex Home, choose your profile after sign-in. Permanent deletion requires the PIN-protected Home admin profile that owns the server, and Plex must have media deletion enabled. To change profiles, use Library → Connect on Windows or Library → Add Plex Library on Mac.
-- **View → Themes** includes two Winamp-inspired skins. Bitstream 98 pairs graphite metal with a green LED display. LimeWireframe opens as a floating green head. Use the forehead arrows for the visualizer, tracks, or EQ. Browse opens playlists and radio in the left speaker wing. Library opens the track browser in the right speaker wing. Drag the grip at the outer edge of either wing to resize it independently. Mixamp remembers each width. Modern switches to the full player with the lime palette, and Traditional brings back the head. Mixamp remembers that choice. Other choices include Dracula, Nord, Tokyo Night, Everforest, and Rosé Pine Dawn. Choose **View → Now Playing visualizer** to switch the meter beside the clock between Pixel spectrum, Mirrored peaks, Dot matrix, and Oscilloscope, or turn it off. Click the cover or album title in Now Playing to expand the player around the current track, clock, and visualizer. The larger cover follows playback, with a scrollable Queue or Album list alongside it. The cover loads when you expand the player, and album tracks load when you select Album. Double-click a track in either list to play it. Use **View → Font** to change the typeface and **View → Bold text** to toggle its weight.
+Away from home, choose **Library → Connect remotely…** and select your Plex server. Mixamp remembers that choice for the server. Use the regular connection option to go back to automatic routing. The server needs to be reachable through Plex Remote Access or Relay. [Plex remote connection guide](https://support.plex.tv/articles/216766168-accessing-a-server-through-relay/)
+
+## Offline playback
+
+Right-click a playlist and choose **Download playlist**, or select tracks and right-click **Download selected tracks**. Open **Downloads** in the sidebar to play them without a connection. A small download icon beside a title means the track is saved on this device. Saved playlists keep their order and repeated tracks. Download the playlist again to pick up changes.
+
+Downloads use your Plex connection and save audio on this computer. A shared library needs download permission. Use a direct connection for downloads. **Remove downloads** frees space on this device and keeps the originals on Plex.
+
+## Songs and playlists
+
+- Search by title, artist, or album. You can type words from more than one field in any order. Click a column header to sort. Sorting by **Artist** or **Track artist** groups each artist’s albums alphabetically and keeps the tracks in disc and track order. Right-click a header to choose columns, including **Track artist**, **Genre**, and **File path**.
+- Double-click a track to play it. Use the arrow keys to browse, **Enter** to play, and **Space** to pause or resume.
+- Select tracks and right-click **Add to playlist**. Open a playlist from the sidebar.
+- Right-click a track and choose **Sonically similar radio** to hear matches from Plex sonic analysis. Open **Radio** to pick a station or start a mix from several artists or albums.
+
+## Edit tracks and files
+
+Right-click one or more tracks and choose **Edit…**. Only the fields you change are saved to the selected tracks.
+
+Choose **Plex library** to change the title, **Track artist** (the performer credit), track number, or genres. These edits go straight to your existing Plex server with your Plex login. The audio file stays where it is.
+
+**Artist** is the name Plex groups the album under. To change it for just the selected tracks, Mixamp writes their album-artist tags and moves those files. For example, `Old Artist/Album/Disc 2/Song.flac` becomes `New Artist/Album/Disc 2/Song.flac`. A loose track goes straight into `New Artist/`. If you also change the performer credit, **Artist** sets the folder name.
+
+For physical changes, Mixamp asks for the music share on first use. Enter its address (for example, `smb://nas/Music`) and use the system sign-in window to save your share login. Mixamp remembers the folder for that Plex library. Open **Library → File access settings…** to change the share or manage saved logins. On Mac you can also pick a local or already mounted folder.
+
+Choose **Audio file tags** on Mac or **Audio files** on Windows to write tags into MP3, FLAC, or M4A files. Changing **Track artist** there also moves the file. Mixamp asks Plex to scan after the move. If Plex keeps showing the old artist, check **Prefer local metadata** in your Plex music library settings and sync again.
+
+Use **Edit → Undo** or **Redo** for file edits, moves, and renames. To add music, click **Import…** in the library toolbar. Pick your files and, on first use, the folder that corresponds to your Plex music folder. Mixamp copies them into artist and album folders, skips existing filenames, and asks Plex to scan. Change the destination under **Library → Choose import folder…**.
+
+Permanent deletion requires the PIN-protected Plex Home admin who owns the server and has media deletion enabled in Plex.
+
+## Player
+
+Click the cover or album title in Now Playing to see the larger cover, queue, and album tracks. Under **View**, pick a theme, font, or visualizer. The visualizer uses up to 55% of the Now Playing bar.
+
+In **LimeWireframe**, **Browse** opens playlists and radio in the left speaker. **Library** opens tracks in the right speaker. Drag a speaker’s outer grip to resize it. Use the forehead arrows for tracks, the visualizer, or EQ. **Modern** opens the full player and **Traditional** brings back the floating head.
+
+Choose **Cast → Google Cast** to send playback to a Cast speaker. Keep Mixamp open while casting. On Mac, **Cast → AirPlay via Mac Sound output** opens Sound settings so you can pick an AirPlay speaker for your Mac.
 
 ## Build
 
-With the .NET SDK from `global.json` and Python installed, run `pwsh -File tools/package.ps1` on Windows or `python3 tools/package-mac.py` on Mac with the Xcode command line tools. For macOS builds distributed as updates, set `MIXAMP_SIGN_IDENTITY` to the same Developer ID Application identity on each build so Keychain can recognize the updated app. For repeated local development builds, run `python3 tools/package-mac.py --local osx-arm64` (use `osx-x64` on Intel). This uses the local signing identity and writes the build under `artifacts/local/`. The standard packaging command defaults to ad-hoc signing. Mixamp reads the saved login at launch. If macOS asks to approve an updated copy, **Always Allow** lets Keychain remember that copy’s signing identity. Canceling leaves the saved login available for a later retry.
+Install the .NET SDK listed in `global.json`. On Windows, run `pwsh -File tools/package.ps1`. On Mac, install Python 3 and the Xcode command line tools, then run `python3 tools/package-mac.py`.
+
+For a local Apple silicon build, run `python3 tools/package-mac.py --local osx-arm64`. Use `osx-x64` for Intel. The signed ZIP goes in `artifacts/local/`. Local builds use an Apple Development identity. For distributed updates, set `MIXAMP_SIGN_IDENTITY` to the same Developer ID Application identity each time so Keychain recognizes the app.

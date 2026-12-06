@@ -7,6 +7,14 @@ using System.Runtime.InteropServices;
 
 namespace Mixamp;
 
+public sealed class DownloadedMarker : IMultiValueConverter
+{
+    public object Convert(object[] values, Type targetType, object parameter, System.Globalization.CultureInfo culture) =>
+        values is [string id,IReadOnlySet<string> downloaded] && downloaded.Contains(id) ? Visibility.Visible : Visibility.Collapsed;
+    public object[] ConvertBack(object value, Type[] types, object parameter, System.Globalization.CultureInfo culture) =>
+        throw new NotSupportedException();
+}
+
 public sealed class PlayingMarker : IMultiValueConverter
 {
     public object Convert(object[] values, Type targetType, object parameter, System.Globalization.CultureInfo culture) =>
@@ -79,7 +87,7 @@ public partial class MainWindow : Window
                 m.Items.Add(Item(c));
             return m;
         }
-        Menu("_Library", "Connect", "Demo", "Cancel", "Sync", "Import music…", "Choose import folder…", "Share mapping", "Local clip");
+        Menu("_Library", "Connect", "Connect remotely…", "Downloads", "Download playlist", "Download selected tracks", "Remove downloaded playlist…", "Demo", "Cancel", "Sync", "Import music…", "Choose import folder…", "File access settings…", "Local clip");
         Menu(
             "_Edit",
             "Undo",
@@ -287,13 +295,13 @@ public partial class MainWindow : Window
             DockedQueue.Visibility = DockedQueue.IsVisible
                 ? Visibility.Collapsed
                 : Visibility.Visible;
-        foreach (var n in new[] { "Songs", "Radio", "Up Next" })
+        foreach (var n in new[] { "Songs", "Radio", "Downloads", "Up Next" })
         {
             var b = new Button
             {
                 Content = n,
                 Style = (Style)FindResource("Navigation"),
-                Tag = n switch { "Songs" => "\uE8D6", "Radio" => "\uE93C", _ => "\uE8FD" },
+                Tag = n switch { "Songs" => "\uE8D6", "Radio" => "\uE93C", "Downloads" => "\uE896", _ => "\uE8FD" },
                 FontWeight = n == vm.Section ? FontWeights.SemiBold : FontWeights.Normal,
                 HorizontalContentAlignment = HorizontalAlignment.Left,
                 Command = vm.Action,
@@ -362,6 +370,8 @@ public partial class MainWindow : Window
             var n in new[]
             {
                 "Play",
+                "Download selected tracks",
+                "Remove downloads…",
                 "Shuffle artist",
                 "Sonically similar radio",
                 "Edit…",
@@ -477,6 +487,9 @@ public partial class MainWindow : Window
                 Tag = entry.Id, Padding = new Thickness(6, 3, 2, 3), ContextMenu = new ContextMenu() };
             item.ContextMenu.Items.Add(new MenuItem { Header = "New playlist",
                 Command = vm.Action, CommandParameter = "New playlist" });
+            var download = new MenuItem { Header = "Download playlist" };
+            download.Click += async (_,_) => await PlaylistAction(() => vm.DownloadPlaylist(entry));
+            item.ContextMenu.Items.Add(download);
             var remove = new MenuItem { Header = "Remove playlist" };
             remove.Click += async (_, _) => await PlaylistAction(() => vm.DeletePlaylist(entry));
             item.ContextMenu.Items.Add(remove);
@@ -707,11 +720,19 @@ public partial class MainWindow : Window
                 dict[k] = SystemColors.WindowTextBrush;
             dict["Accent"] = SystemColors.HighlightBrush;
         }
-        Songs.Resources[SystemColors.HighlightBrushKey] = dict["Tint"];
+        bool clicktunes = theme == ThemeCatalog.Clicktunes && !SystemParameters.HighContrast;
+        dict["PlayerDisplay"] = clicktunes ? FindResource("ClicktunesLcd") :
+            dict[theme is "Bitstream 98" or "LimeWireframe" ? "Paper" : "Side"];
+        dict["ColumnFace"] = clicktunes ? new LinearGradientBrush(Paint("#E4E4E4").Color,Paint("#FDFDFB").Color,90) : dict["Side"];
+        dict["FooterFace"] = clicktunes ? new LinearGradientBrush(Paint("#CBCCCE").Color,Paint("#949496").Color,90) : dict["Side"];
+        dict["FooterText"] = dict[clicktunes ? "Ink" : "Muted"];
+        dict["NavSelection"] = clicktunes ? new LinearGradientBrush(Paint("#6BA5E4").Color,Paint(p.Accent).Color,90) : dict["Tint"];
+        dict["NavSelectionText"] = dict[clicktunes ? "Paper" : "Ink"];
+        Songs.Resources[SystemColors.HighlightBrushKey] = dict["NavSelection"];
         Application.Current.Resources["ScrollRail"] = dict["Side"];
         Application.Current.Resources["ScrollGrip"] = dict["Muted"];
         Application.Current.Resources["ScrollHighlight"] = dict["Accent"];
-        Songs.Resources[SystemColors.HighlightTextBrushKey] = dict["Ink"];
+        Songs.Resources[SystemColors.HighlightTextBrushKey] = dict[clicktunes ? "Paper" : "Ink"];
         Resources.MergedDictionaries.Clear();
         Resources.MergedDictionaries.Add(dict);
         bool amp = theme == "Bitstream 98" && !SystemParameters.HighContrast;
@@ -762,7 +783,7 @@ public partial class MainWindow : Window
             Grid.SetColumnSpan(SeekBar,2);
             SeekBar.Margin = new Thickness(0);
         }
-        PlayerScreen.CornerRadius = new CornerRadius(amp ? 0 : lime ? 18 : 12);
+        PlayerScreen.CornerRadius = new CornerRadius(amp ? 0 : lime ? 18 : clicktunes ? 6 : 12);
         PlayerScreen.BorderThickness = new Thickness(amp || lime ? 2 : 1);
         PlayerScreen.SetResourceReference(Border.BorderBrushProperty, amp ? "Canvas" : "Line");
         PlayerDeck.Padding = lime ? new Thickness(12,0,12,0) : amp ? new Thickness(8,4,8,6) : new Thickness(12,9,12,9);
@@ -774,10 +795,12 @@ public partial class MainWindow : Window
         {
             bool play = Equals(button.CommandParameter,"Toggle");
             button.Style = (Style)FindResource(amp ? "MetalKey" : play ? "PlayKey" : "TransportKey");
+            if (clicktunes) button.SetResourceReference(Control.BackgroundProperty,"ClicktunesKey");
+            else button.ClearValue(Control.BackgroundProperty);
             var icon = (System.Windows.Shapes.Path)button.Content;
             if (amp) icon.Fill = Paint("#212331");
             else if (play && SystemParameters.HighContrast) icon.Fill = SystemColors.HighlightTextBrush;
-            else icon.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, play ? "Paper" : "Ink");
+            else icon.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, play && !clicktunes ? "Paper" : "Ink");
         }
         SeekBar.Style = VolumeBar.Style = (Style)FindResource(amp ? "MetalFader" : "PlayerFader");
         ApplyCaption();
@@ -790,7 +813,7 @@ public partial class MainWindow : Window
         FontFamily = fontKey switch {
             "barlow" => new FontFamily(new Uri("pack://application:,,,/"), "./Fonts/Library/#Barlow"),
             "atkinson" => new FontFamily(new Uri("pack://application:,,,/"), "./Fonts/Library/#Atkinson Hyperlegible Next"),
-            "theme" => new FontFamily(theme == "Phosphor FM" ? "Consolas" : classic ? "Tahoma" : "Segoe UI"),
+            "theme" => new FontFamily(theme == "Phosphor FM" ? "Consolas" : classic || theme == ThemeCatalog.Clicktunes ? "Tahoma" : "Segoe UI"),
             _ => Ubuntu
         };
         Menus.FontFamily = FontFamily;
@@ -821,7 +844,24 @@ public partial class MainWindow : Window
     async void SortGrid(object s, DataGridSortingEventArgs e)
     {
         if (vm.Section is not ("Songs" or "Playlists"))
+        {
+            if(e.Column.SortMemberPath is nameof(Mixamp.Core.Track.AlbumArtistSortKey) or nameof(Mixamp.Core.Track.TrackArtistSortKey))
+            {
+                e.Handled=true;
+                var direction=e.Column.SortDirection==System.ComponentModel.ListSortDirection.Ascending
+                    ? System.ComponentModel.ListSortDirection.Descending : System.ComponentModel.ListSortDirection.Ascending;
+                using(Songs.Items.DeferRefresh())
+                {
+                    var sorts=Songs.Items.SortDescriptions;
+                    sorts.Clear();
+                    sorts.Add(new(e.Column.SortMemberPath,direction));
+                    foreach(var field in new[]{"Album","Disc","Number","Title","Id"})
+                        sorts.Add(new(field,System.ComponentModel.ListSortDirection.Ascending));
+                }
+                foreach(var column in Songs.Columns)column.SortDirection=column==e.Column?direction:null;
+            }
             return;
+        }
         e.Handled = true;
         try
         {
@@ -880,6 +920,15 @@ public partial class MainWindow : Window
             if (!e.IsRepeat) vm.Action.Execute(cmd);
         }
     }
+
+    void ClipPane(object sender, SizeChangedEventArgs e)
+    {
+        var pane=(Border)sender;
+        double radius=pane.CornerRadius.TopLeft;
+        pane.Clip=new RectangleGeometry(new Rect(e.NewSize),radius,radius);
+    }
+
+    void DismissEdit(object sender, RoutedEventArgs e) => vm.DismissEdit();
 
     void SeekRelease(object s, MouseButtonEventArgs e) => vm.Seek((long)((Slider)s).Value);
 

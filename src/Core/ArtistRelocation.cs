@@ -1,5 +1,3 @@
-using System.Text.Json;
-
 namespace Mixamp.Core;
 
 // The artist directory is the first component under the mapped music root.
@@ -10,39 +8,32 @@ public sealed record ArtistRelocation(Track Track, Mapping Mapping, string To, s
     {
         var folder = MusicImport.PortableName(artist);
         if (folder.Length == 0) throw new IOException("Enter an artist name for the destination folder.");
-        var prefix = mapping.ServerRoot.TrimEnd('/') + "/";
-        var parts = track.FilePath[prefix.Length..].Split('/');
+        var parts = mapping.Parts(track.FilePath);
         bool albumAtRoot = parts.Length > 1 &&
             string.Equals(parts[0], MusicImport.PortableName(track.Album), StringComparison.OrdinalIgnoreCase) &&
             !new[] { track.Artist, track.ArtistDisplay }.Any(a => string.Equals(parts[0], MusicImport.PortableName(a), StringComparison.OrdinalIgnoreCase));
         var tail = parts.Length == 1 || albumAtRoot ? parts : parts[1..];
-        return prefix + folder + "/" + string.Join('/', tail);
-    }
-
-    static Mapping[] Mappings(Store store, Scope scope)
-    {
-        if (OperatingSystem.IsWindows())
-            return JsonSerializer.Deserialize<Mapping[]>(store.Get(scope.Key,"mappings") ?? "[]")!;
-        var mount = JsonSerializer.Deserialize<Mapping>(store.Get(scope.Key,"mount") ?? "null");
-        return mount == null ? [] : [mount];
+        return mapping.ServerPath([folder,..tail]);
     }
 
     static string Resolve(string path, Mapping[] maps, bool missing) => OperatingSystem.IsWindows()
         ? MappedFiles.Resolve(path, maps, missing) : MappedFiles.ResolveMount(path, MappedFiles.Match(path, maps));
 
-    public static Dictionary<string,ArtistRelocation> Plan(Store store, Scope scope, IEnumerable<Track> tracks, string? artist)
+    public static Dictionary<string,ArtistRelocation> Plan(Store store, Scope scope, IEnumerable<Track> tracks, string? artist, string? albumArtist = null)
     {
         var plans = new Dictionary<string,ArtistRelocation>();
-        if (artist == null) return plans;
-        var maps = Mappings(store, scope);
+        if (artist == null && albumArtist == null) return plans;
+        var maps = Mixamp.Core.Mapping.Saved(store, scope);
         var sources = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var targets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var track in tracks)
         {
-            var name = Track.ArtistCredit(artist.Trim(), track.Artist);
-            if (name == track.ArtistDisplay) continue;
+            var name = albumArtist == null
+                ? Track.ArtistCredit(artist!.Trim(), track.Artist)
+                : Track.ArtistCredit(albumArtist.Trim(), artist?.Trim() ?? track.Performer);
+            if (name == (albumArtist == null ? track.ArtistDisplay : track.AlbumArtistDisplay)) continue;
             if (track.Parts.Length != 1) throw new IOException("The track must have one mapped audio file: " + track.Title);
-            if (maps.Length == 0) throw new IOException("Set up Library → Share mapping to move the audio file when changing its artist.");
+            if (maps.Length == 0) throw new IOException("Connect the music folder in Library → File access settings to move the audio file when changing its artist.");
             var map = MappedFiles.Match(track.FilePath, maps);
             var source = Resolve(track.FilePath, maps, false);
             var to = Destination(track, map, name);
@@ -50,7 +41,8 @@ public sealed record ArtistRelocation(Track Track, Mapping Mapping, string To, s
             var target = Resolve(to, maps, true);
             if (target == source) continue;
             var file = new FileInfo(source);
-            if (file.Length != track.Parts[0].Size) throw new IOException("Audio file changed. Refresh and reopen Edit.");
+            if (!file.Exists) throw new IOException($"Could not find {source}. Check the music folder in Library → File access settings.");
+            if (file.Length != track.Parts[0].Size) throw new IOException($"Size mismatch for {source}. Plex reports {track.Parts[0].Size:N0} bytes, the shared file has {file.Length:N0}. Sync and reopen Edit.");
             if (!sources.Add(source) || !targets.Add(target) || Path.Exists(target))
                 throw new IOException("The destination is occupied or the selection has conflicting file paths: " + target);
             plans.Add(track.Id, new(track, map, to, source, target, file.LastWriteTimeUtc));
@@ -60,7 +52,7 @@ public sealed record ArtistRelocation(Track Track, Mapping Mapping, string To, s
 
     public void Commit(Store store, Scope scope, string batch, Func<string,IDisposable>? pin = null, string? editedDigest = null)
     {
-        var maps = Mappings(store, scope);
+        var maps = Mixamp.Core.Mapping.Saved(store, scope);
         if (MappedFiles.Match(To,maps) != Mapping || Resolve(Track.FilePath,maps,false) != Source || Resolve(To,maps,true) != Target)
             throw new IOException("The share mapping changed. Reopen Edit.");
         using var sourceLease = pin?.Invoke(Source);

@@ -55,7 +55,7 @@ public sealed partial class Library
     }
 
     readonly SemaphoreSlim artistGate=new(1);
-    sealed record ArtistRow(string Id,string AlbumArtist,string Performer,string Title);
+    sealed record ArtistRow(string Id,string AlbumArtist,string Performer,string Album,long Disc,long Number,string Title);
     sealed class ArtistIndex(string path,int version,List<ArtistRow> rows)
     {
         public readonly string Path=path;
@@ -74,7 +74,7 @@ public sealed partial class Library
         const int batch=1024;
         async Task<(List<ArtistRow> Rows,int? Total)> Read(int offset,int size)
         {
-            var page=await api.Call($"{path}&includeFields=ratingKey,grandparentTitle,originalTitle,title&excludeElements=Media&X-Plex-Container-Start={offset}&X-Plex-Container-Size={size}",
+            var page=await api.Call($"{path}&includeFields=ratingKey,grandparentTitle,originalTitle,parentTitle,parentIndex,index,title&excludeElements=Media&X-Plex-Container-Start={offset}&X-Plex-Container-Size={size}",
                 ct:ct,window:(offset,size)).ConfigureAwait(false);
             if(page["offset"]!=null && page.Num("offset")!=offset)
                 throw new IOException("The artist index changed. Refresh Songs.");
@@ -84,7 +84,7 @@ public sealed partial class Library
                 var albumArtist=n.Str("grandparentTitle");
                 var performer=n.Str("originalTitle");
                 entries.Add(new(n.Str("ratingKey"),Track.ArtistSortKey(Track.ArtistCredit(albumArtist,performer)),
-                    Track.ArtistSortKey(Track.ArtistCredit(performer,albumArtist)),n.Str("title")));
+                    Track.ArtistSortKey(Track.ArtistCredit(performer,albumArtist)),n.Str("parentTitle"),n.Num("parentIndex"),n.Num("index"),n.Str("title")));
             }
             if(entries.Count>size)throw new IOException("Plex returned a different artist index range.");
             return (entries,page["totalSize"]==null?null:checked((int)page.Num("totalSize")));
@@ -158,7 +158,8 @@ public sealed partial class Library
                     var comparer=StringComparer.CurrentCultureIgnoreCase;
                     string Key(ArtistRow row)=>performer?row.Performer:row.AlbumArtist;
                     var ordered=descending?index.Rows.OrderByDescending(Key,comparer):index.Rows.OrderBy(Key,comparer);
-                    return ordered.ThenBy(t=>t.Title,comparer).ThenBy(t=>t.Id,StringComparer.Ordinal).Select(t=>t.Id).ToArray();
+                    return ordered.ThenBy(t=>t.Album,comparer).ThenBy(t=>t.Disc).ThenBy(t=>t.Number)
+                        .ThenBy(t=>t.Title,comparer).ThenBy(t=>t.Id,StringComparer.Ordinal).Select(t=>t.Id).ToArray();
                 },ct).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
                 index.Orders[(performer,descending)]=cached;

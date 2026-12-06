@@ -5,24 +5,74 @@ using System.Text.Json;
 
 namespace Mixamp.Core;
 
-public record Mapping(string ServerRoot, string Share);
+public record Mapping(string ServerRoot, string Share, string? SmbAddress = null)
+{
+    public static Mapping[] Saved(Store store, Scope scope)
+    {
+        if (store.Get(scope.Key,"mappings") is string saved)
+            return JsonSerializer.Deserialize<Mapping[]>(saved) ?? [];
+        var old = JsonSerializer.Deserialize<Mapping>(store.Get(scope.Key,"mount") ?? "null");
+        return old == null ? [] : [old];
+    }
+
+    public void Save(Store store, Scope scope)
+    {
+        var maps = Saved(store,scope).Where(m => m.ServerRoot != ServerRoot).Append(this);
+        store.Set(scope.Key,"mappings",JsonSerializer.Serialize(maps));
+    }
+
+    public static char Separator(string root) => root.StartsWith('/') ? '/' : '\\';
+
+    internal static bool Contains(string root,string path)
+    {
+        char separator = Separator(root);
+        return path.StartsWith(root.TrimEnd(separator) + separator,
+            separator == '/' ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
+    }
+
+    public string[] Parts(string path)
+    {
+        if (!Contains(ServerRoot,path)) throw new IOException("File is outside the music folder.");
+        char separator = Separator(ServerRoot);
+        var parts = path[(ServerRoot.TrimEnd(separator).Length + 1)..].Split(separator);
+        if (parts.Any(p => p is "" or "." or ".." || p.Contains('/') || p.Any(char.IsControl)))
+            throw new IOException("Invalid file path.");
+        return parts;
+    }
+
+    public string ServerPath(params string[] parts)
+    {
+        char separator = Separator(ServerRoot);
+        return ServerRoot.TrimEnd(separator) + separator + string.Join(separator,parts);
+    }
+
+    public static string RootFor(string path, IEnumerable<string> roots) =>
+        roots.OrderByDescending(r => r.Length).FirstOrDefault(r => Contains(r,path))
+        ?? throw new IOException("Plex did not report a music folder for this file.");
+
+    public static Uri SmbUri(string address)
+    {
+        if (!Uri.TryCreate(address,UriKind.Absolute,out var uri) || uri.Scheme != "smb" ||
+            uri.Host.Length == 0 || uri.UserInfo.Length != 0 || uri.Query.Length != 0 ||
+            uri.Fragment.Length != 0 || uri.Segments.Length < 2 ||
+            uri.Segments.Skip(1).Select(s => Uri.UnescapeDataString(s.TrimEnd('/'))).Any(s =>
+                s is "" or "." or ".." || s.Contains('/') || s.Contains('\\') || s.Any(char.IsControl)))
+            throw new IOException("Enter an SMB address such as smb://nas/Music. Enter your login in the system sign-in window.");
+        return uri;
+    }
+}
 
 public static class MappedFiles
 {
     public static Mapping Match(string serverPath, IEnumerable<Mapping> mappings) =>
         mappings
-            .OrderByDescending(x => x.ServerRoot.TrimEnd('/').Length)
-            .FirstOrDefault(x =>
-                serverPath.StartsWith(x.ServerRoot.TrimEnd('/') + "/", StringComparison.Ordinal)
-            )
+            .OrderByDescending(x => x.ServerRoot.Length)
+            .FirstOrDefault(x => Mapping.Contains(x.ServerRoot,serverPath))
             ?? throw new IOException("No matching Plex root mapping.");
 
     public static string ResolveMount(string server, Mapping m)
     {
-        string prefix=m.ServerRoot.TrimEnd('/')+"/";
-        if (!server.StartsWith(prefix,StringComparison.Ordinal)) throw new IOException("File is outside the configured share.");
-        var parts=server[prefix.Length..].Split('/');
-        if(parts.Any(s=>s is "" or "." or ".." || s.Any(char.IsControl))) throw new IOException("Invalid file path.");
+        var parts = m.Parts(server);
         var root=Path.GetFullPath(m.Share);
         if(!Directory.Exists(root)) throw new IOException("Mount the music share first.");
         string path=root;
@@ -38,13 +88,12 @@ public static class MappedFiles
 
     public static string Resolve(string serverPath, IEnumerable<Mapping> mappings, bool allowMissing = false)
     {
-        if (!serverPath.StartsWith('/') || serverPath.Contains('\\'))
-            throw new IOException("Expected an absolute Linux part path.");
-        var components = serverPath[1..].Split('/');
+        var m = Match(serverPath,mappings);
+        var components = m.Parts(serverPath);
         if (
             components.Any(s =>
                 s is "" or "." or ".."
-                || s.EndsWith(' ')
+                || s.Contains('\\') || s.EndsWith(' ')
                 || s.EndsWith('.')
                 || s.Any(c => c < 32 || "<>:\"|?*".Contains(c))
                 || System.Text.RegularExpressions.Regex.IsMatch(
@@ -55,7 +104,6 @@ public static class MappedFiles
             )
         )
             throw new IOException("Unsafe or ambiguous path component.");
-        var m = Match(serverPath, mappings);
         if (
             !OperatingSystem.IsWindows()
             || !m.Share.StartsWith(@"\\")
@@ -69,7 +117,7 @@ public static class MappedFiles
         var path = Path.GetFullPath(
             Path.Combine(
                 root,
-                serverPath[(m.ServerRoot.TrimEnd('/').Length + 1)..].Replace('/', '\\')
+                Path.Combine(components)
             )
         );
         if (!path.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase))

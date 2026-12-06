@@ -52,6 +52,7 @@ internal static class Program
             await next();
         });
         web.UseDefaultFiles();web.UseStaticFiles();
+        web.MapMethods("/offline-audio/{name}",["GET","HEAD"],(string name)=>library.DownloadedAudio(name));
         web.MapMethods("/audio/{name}",["GET","HEAD"],(string name,HttpContext ctx)=>library.Audio(name,ctx));
         web.MapGet("/artwork/{id}",(string id, CancellationToken ct)=>library.Artwork(id,ct));
         web.MapPost("/command",async (Request r,CancellationToken requestAborted)=>
@@ -135,7 +136,7 @@ internal static class Program
                     if (applied && checkWindow)
                     {
                         Console.WriteLine("Window theme applied");
-                        if(menuTestStarted && theme.Name=="Velvet Mocha" && !glassTestStarted)
+                        if(menuTestStarted && theme.Name==ThemeCatalog.Clicktunes && !glassTestStarted)
                         {
                             Console.WriteLine("Native theme action applied");
                             glassTestStarted=true;

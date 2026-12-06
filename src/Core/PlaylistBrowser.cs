@@ -90,6 +90,10 @@ public sealed class PlaylistBrowser(Library library,string id)
         };
         var comparer=Comparer<IComparable>.Create((a,b)=>a is string s && b is string t
             ? StringComparer.CurrentCultureIgnoreCase.Compare(s,t) : a.CompareTo(b));
-        return (descending?tracks.OrderByDescending(key,comparer):tracks.OrderBy(key,comparer)).ToList();
+        var ordered=descending?tracks.OrderByDescending(key,comparer):tracks.OrderBy(key,comparer);
+        if(column.ToLowerInvariant() is "artist" or "artistdisplay")
+            ordered=ordered.ThenBy(t=>t.Album,StringComparer.CurrentCultureIgnoreCase).ThenBy(t=>t.Disc).ThenBy(t=>t.Number)
+                .ThenBy(t=>t.Title,StringComparer.CurrentCultureIgnoreCase).ThenBy(t=>t.Id,StringComparer.Ordinal);
+        return ordered.ToList();
     }
 }

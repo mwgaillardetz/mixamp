@@ -6,17 +6,29 @@ sealed partial class Session
 {
     bool batchBusy;
 
-    async Task BatchFiles(string command)
+    internal async Task BatchFiles(string command, Track[]? selection = null)
     {
-        if (batchBusy || Api == null || (command == "Delete tracks from server" && !owned)) return;
-        var tracks = (await SelectedTracks()).DistinctBy(t => t.Id).ToArray();
+        if (batchBusy || Api == null) return;
+        var tracks = (selection ?? await SelectedTracks()).DistinctBy(t => t.Id).ToArray();
         if (tracks.Length == 0) return;
         if (tracks.Any(t => t.Id.Length == 0 || t.LibraryId is { Length: > 0 } && t.LibraryId != Scope.Library))
             throw new IOException("Select tracks from the connected music library.");
         batchBusy = true;
         try
         {
-            if (command == "Delete tracks from server") await DeleteTracks(tracks, Api, Scope);
+            if (command != "Delete tracks from server") await EnsureFileAccess(tracks);
+            if (command == "Delete tracks from server")
+            {
+                var api = Api;
+                var scope = Scope;
+                if (!owned)
+                {
+                    await account.AuthorizeDeletion(scope,default);
+                    if (Api != api || Scope != scope) throw new IOException("The library changed. Select the tracks again.");
+                    owned = true;
+                }
+                await DeleteTracks(tracks, api, scope);
+            }
             else if (command == "Rename file") await RenameFile(tracks.Single(), api: Api, scope: Scope);
             else await OrganizeTracks(tracks, Api, Scope);
         }
@@ -98,7 +110,7 @@ sealed partial class Session
     async Task OrganizeTracks(Track[] tracks, Plex api, Scope scope)
     {
         var maps = JsonSerializer.Deserialize<Mapping[]>(Store.Get(scope.Key, "mappings") ?? "[]")!;
-        if (maps.Length == 0) throw new IOException("Set up Library → Share mapping for the music folder first.");
+        if (maps.Length == 0) throw new IOException("Set up Library → File access settings for the music folder first.");
         int mode = Dialogs.Choose("Choose the artist folder for each file",
             ["Album artist (keep albums together)", "Track artist", "One artist folder for all selected tracks"]);
         string custom = mode == 2 ? Dialogs.Input("Artist folder name", tracks[0].ArtistDisplay) : "";

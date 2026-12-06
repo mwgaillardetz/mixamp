@@ -24,7 +24,7 @@ sealed class Account(Store store, Func<string[], int> chooseProfile, Func<string
         return id;
     }
 
-    public async Task<(string AccountId, JsonNode[] Servers)> Discover(CancellationToken ct, bool interactive = true,bool freshLogin = false)
+    public async Task<(string AccountId, JsonNode[] Servers)> Discover(CancellationToken ct, bool interactive = true,bool freshLogin = false, bool rememberProfile = true)
     {
         // A resumed Home session can browse with its own credential. Deletion still needs interactive authorization.
         string? savedProfile = !interactive ? ReadSecret("profileLogin", readProfile) : null;
@@ -107,7 +107,7 @@ sealed class Account(Store store, Func<string[], int> chooseProfile, Func<string
             }
             var servers = await Servers(profileApi, admin, ct);
             if (signingIn) SaveSecret("login", token, writeLogin);
-            if (interactive) SaveSecret("profileLogin", selectedId == null ? null : profileToken, writeProfile);
+            if (interactive && rememberProfile) SaveSecret("profileLogin", selectedId == null ? null : profileToken, writeProfile);
             return (user.Str("id"), servers);
         }
         catch (HttpRequestException ex)
@@ -116,6 +116,14 @@ sealed class Account(Store store, Func<string[], int> chooseProfile, Func<string
             if (writeLogin == null) store.Set(Global, "login", ""); else writeLogin(null);
             throw new PlexSignInRequired("Plex revoked this sign-in. Connect again.");
         }
+    }
+
+    public async Task AuthorizeDeletion(Scope scope, CancellationToken ct)
+    {
+        var discovery = await Discover(ct, rememberProfile:false);
+        if (discovery.AccountId != scope.Account || !discovery.Servers.Any(server =>
+            server.Str("clientIdentifier") == scope.Server && server["canDelete"]?.GetValue<bool>() == true))
+            throw new IOException("Reconnect as the server owner to delete tracks from this library.");
     }
 
     string? ReadSecret(string key, Func<string?>? read)
@@ -150,16 +158,17 @@ sealed class Account(Store store, Func<string[], int> chooseProfile, Func<string
         return servers;
     }
 
-    public async Task<Plex> Connect(JsonNode server, CancellationToken ct)
+    public async Task<Plex> Connect(JsonNode server, CancellationToken ct, bool? remoteOnly = null)
     {
         if (string.IsNullOrWhiteSpace(server.Str("accessToken")))
             throw new IOException("Plex did not issue a server token for this profile.");
         string scope = "server/" + server.Str("clientIdentifier");
         string? previous = store.Get(scope,"lastEndpoint");
+        bool remote = remoteOnly ?? store.Get(scope,"route") == "remote";
         foreach (
             var c in server
                 .Items("connections")
-                .Where(c => c.Str("protocol") == "https")
+                .Where(c => c.Str("protocol") == "https" && (!remote || c["local"]?.GetValue<bool>() == false))
                 .OrderBy(c => c["relay"]?.GetValue<bool>() == true)
                 .ThenByDescending(c => string.Equals(c.Str("uri").TrimEnd('/'),previous,StringComparison.OrdinalIgnoreCase))
                 .ThenByDescending(c => c["local"]?.GetValue<bool>() == true)
@@ -169,7 +178,7 @@ sealed class Account(Store store, Func<string[], int> chooseProfile, Func<string
                 endpoint.Scheme != Uri.UriSchemeHttps || endpoint.UserInfo.Length != 0) continue;
             var api = new Plex(endpoint, Identifier, server.Str("accessToken"));
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            timeout.CancelAfter(TimeSpan.FromSeconds(4));
+            timeout.CancelAfter(TimeSpan.FromSeconds(remote ? 12 : 4));
             try
             {
                 if (
@@ -179,6 +188,8 @@ sealed class Account(Store store, Func<string[], int> chooseProfile, Func<string
                 {
                     string origin = endpoint.GetLeftPart(UriPartial.Authority);
                     if (previous != origin) store.Set(scope,"lastEndpoint",origin);
+                    api.IsRelay = c["relay"]?.GetValue<bool>() == true;
+                    if (remoteOnly.HasValue) store.Set(scope,"route",remote ? "remote" : "auto");
                     return api;
                 }
             }
@@ -189,6 +200,6 @@ sealed class Account(Store store, Func<string[], int> chooseProfile, Func<string
             api.Dispose();
             ct.ThrowIfCancellationRequested();
         }
-        throw new IOException("No reachable secure connection matched the selected server.");
+        throw new IOException(remote ? "No secure remote connection reached this server. Check Remote Access in Plex Media Server and try again." : "No reachable secure connection matched the selected server.");
     }
 }

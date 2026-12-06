@@ -34,7 +34,9 @@ sealed class AudioRelay(Plex server,string key,long reportedSize,string name) : 
             lock(gate){cached=original;totalSize=originalSize;}
             if(cached==null)
             {
-                upstream=await server.OpenAudio(key,range,deadline.Token);
+                // Discover lack of range support on the first ordinary GET as well.
+                // A later seek can then reuse the bytes already downloaded.
+                upstream=await server.OpenAudio(key,range ?? new RangeHeaderValue(0,null),deadline.Token);
                 if (upstream.StatusCode==HttpStatusCode.RequestedRangeNotSatisfiable)
                 {
                     response.StatusCode=416;
@@ -43,7 +45,7 @@ sealed class AudioRelay(Plex server,string key,long reportedSize,string name) : 
                 }
                 upstream.EnsureSuccessStatusCode();
                 totalSize=upstream.Content.Headers.ContentLength ?? reportedSize;
-                if(upstream.StatusCode==HttpStatusCode.OK && range!=null && totalSize>0)
+                if(upstream.StatusCode==HttpStatusCode.OK && totalSize>0 && !HttpMethods.IsHead(request.Method))
                 {
                     lock(gate)
                     {
@@ -64,12 +66,15 @@ sealed class AudioRelay(Plex server,string key,long reportedSize,string name) : 
             if (cached==null && upstream!.StatusCode==HttpStatusCode.PartialContent)
             {
                 var actual=upstream.Content.Headers.ContentRange;
-                if (range==null || actual?.From is not long from || actual.To is not long to ||
+                if (actual?.From is not long from || actual.To is not long to ||
                     actual.Length is not long total || total<=to || from>to ||
-                    Bounds(range.Ranges.Single(),total)!=(from,to))
+                    (range==null ? (0L,total-1) : Bounds(range.Ranges.Single(),total))!=(from,to))
                     throw new IOException("Invalid audio range from Plex.");
-                response.StatusCode=206;
-                response.Headers.ContentRange=actual.ToString();
+                if(range!=null)
+                {
+                    response.StatusCode=206;
+                    response.Headers.ContentRange=actual.ToString();
+                }
                 length=to-from+1;
             }
             else if (cached!=null || upstream!.StatusCode==HttpStatusCode.OK)

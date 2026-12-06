@@ -29,6 +29,7 @@ try
 {
     var scope = new Scope("account", "fixture", "1");
     var store = new Store(dir.FullName);
+    Check(ThemeCatalog.Resolve(null).Name==ThemeCatalog.Clicktunes && ThemeCatalog.Resolve("Silver Halide").Name=="Silver Halide","default to Clicktunes and preserve saved themes");
     Check(VisualizerStyles.Read(store,"bars") == VisualizerStyles.Pixels, "default to the clock-side spectrum");
     store.Set("installation","bars","off");
     Check(VisualizerStyles.Read(store,"bars") == VisualizerStyles.Off, "keep the previous hidden meter");
@@ -114,6 +115,20 @@ try
         Check(ArtistRelocation.Destination(song,new Mapping("/demo",""),"New/Artist") == to,
             "artist edit preserves the existing layout for " + from);
     }
+    Check(Mapping.RootFor("/music/live/A/song.flac",["/music","/music/live"]) == "/music/live",
+        "file access uses the most specific Plex music folder");
+    var windowsFolder = new Mapping(@"D:\Music", "/mnt/music");
+    var windowsSong = track with { Parts = [track.Parts[0] with { File = @"d:\Music\Band\Album\Disc 2\song.flac" }] };
+    Check(ArtistRelocation.Destination(windowsSong,windowsFolder,"New band") == @"D:\Music\New band\Album\Disc 2\song.flac",
+        "Plex on Windows keeps the album and disc folder on an artist move");
+    Check(Mapping.SmbUri("smb://nas/Media/Music%20Library").Segments.Length == 3,
+        "SMB settings accept a music folder within a share");
+    try
+    {
+        Mapping.SmbUri("smb://user:password@nas/Music");
+        throw new Exception("Expected SMB settings to reject a password in the saved address.");
+    }
+    catch (IOException) { }
     if (args.Contains("--artist-move"))
     {
         var unc = @"\\localhost\" + dir.FullName[0] + "$" + dir.FullName[2..];
@@ -449,12 +464,17 @@ try
                 all.AddRange(artistPage.Tracks);
                 if(!artistPage.More)break;
             }
+            string ArtistKey(Track track)=>column=="artist"?track.AlbumArtistSortKey:track.TrackArtistSortKey;
             var names=all.Select(t=>column=="artist"?t.AlbumArtistDisplay:t.ArtistDisplay)
                 .Select(name=>name.StartsWith("The ",StringComparison.OrdinalIgnoreCase)?name[4..]:name);
             var comparer=StringComparer.CurrentCultureIgnoreCase;
             Check(all.Count==fixtureCount && all.Select(t=>t.Id).Distinct().Count()==fixtureCount &&
                 names.SequenceEqual(descending?names.OrderDescending(comparer):names.Order(comparer)),
                 $"page by displayed {column}, descending={descending}");
+            var artists=descending?all.OrderByDescending(ArtistKey,comparer):all.OrderBy(ArtistKey,comparer);
+            var expected=artists.ThenBy(t=>t.Album,comparer).ThenBy(t=>t.Disc).ThenBy(t=>t.Number)
+                .ThenBy(t=>t.Title,comparer).ThenBy(t=>t.Id,StringComparer.Ordinal);
+            Check(all.SequenceEqual(expected),$"group {column} by album and play order across pages, descending={descending}");
         }
         await library.Songs(0,"artist",false,"");
         Check(completedArtistScans==1,"artist columns, direction changes, and revisiting page one share one scan");
@@ -490,6 +510,10 @@ try
         Check(unfiltered.Tracks.Count==128 && unfiltered.Tracks[60].Id=="" && unfiltered.Tracks[61].PlaylistItem=="62","unavailable entries retain their playlist positions");
         var matching=await browser.Read(0,"ferry night");
         Check(matching.Tracks.Count>0 && matching.Tracks.All(t=>t.Title.Contains("Night Ferry")) && !matching.More,"search scans the playlist for reordered words");
+        var sortedPlaylist=await browser.Read(0,sort:"artistDisplay",descending:true);
+        var playlistOrder=sortedPlaylist.Tracks.OrderByDescending(t=>t.TrackArtistSortKey,StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(t=>t.Album,StringComparer.CurrentCultureIgnoreCase).ThenBy(t=>t.Disc).ThenBy(t=>t.Number);
+        Check(sortedPlaylist.Tracks.SequenceEqual(playlistOrder),"group playlist tracks by album under each performer");
         int first = 0;
         await library.Sync(
             store,
@@ -521,43 +545,45 @@ try
         Check(inherited.Performer == "" && inherited.Artist.Length > 0 &&
             artistEditor.Fields.Single(f => f.Key == "originalTitle").Value == inherited.Artist,
             "Edit shows the inherited track artist");
-        try
-        {
-            await artistEditor.Save(store, new() { ["originalTitle"] = "Guest singer" });
-            throw new Exception("Artist edits require a mapped music folder.");
-        }
-        catch (IOException ex) when (ex.Message.Contains("Share mapping")) { }
-        Check((await api.Fresh(inherited.Id)).Performer == "", "unmapped edit preserves the original credit");
+        var credits = await TrackMetadata.Open(api, scope, ["2","3"]);
+        Check(credits.Fields.Single(f => f.Key == TrackMetadata.ArtistField) is { Label: "Artist", Value: "The Session Band" } &&
+            credits.Fields.Single(f => f.Key == "originalTitle").Value == null,
+            "Edit distinguishes the shared library artist from mixed performer credits");
+        var tags = TrackMetadata.ArtistTags(new() { [TrackMetadata.ArtistField] = " New artist ", ["title"] = "New title" });
+        Check(tags is { Count: 1 } && tags["ALBUMARTIST"] == "New artist",
+            "changing Artist alone leaves the file's performer tag alone");
+        await artistEditor.Save(store,new(){ ["originalTitle"] = "Guest singer" });
+        var changedCredit = await api.Fresh(inherited.Id);
+        var creditStep = store.LastChanges(scope).Single();
+        Check(changedCredit.Performer == "Guest singer" && changedCredit.FilePath == inherited.FilePath &&
+            creditStep.Change.Type == "Metadata", "Plex-only track artist needs no share and has one metadata undo step");
+        await TrackMetadata.Restore(api,scope,creditStep.Change);
+        Check((await api.Fresh(inherited.Id)).Performer == "", "undo restores the inherited Plex credit without file access");
         if (!OperatingSystem.IsWindows())
         {
             var share = dir.CreateSubdirectory("mapped").FullName;
             if (OperatingSystem.IsMacOS() && share.StartsWith("/var/")) share = "/private" + share;
-            store.Set(scope.Key, "mount", JsonSerializer.Serialize(new Mapping("/demo",share)));
-            var source = Path.Combine(share, Path.GetFileName(inherited.FilePath));
-            var target = Path.Combine(share, "Guest singer", Path.GetFileName(source));
-            await using (var media = File.Create(source)) await api.CopyOriginal(inherited.Parts[0].Key,media,default);
-            var hash = Replacement.Digest(source);
+            var map = new Mapping("/demo",share);
+            store.Set(scope.Key,"mount",JsonSerializer.Serialize(map));
+            var source = Path.Combine(share,Path.GetFileName(inherited.FilePath));
+            await using (var streamCopy = File.Create(source)) await api.CopyOriginal(inherited.Parts[0].Key,streamCopy,default);
+            var target = Path.Combine(share,"Guest singer",Path.GetFileName(source));
             Directory.CreateDirectory(Path.GetDirectoryName(target)!);
             File.WriteAllText(target,"occupied");
+            await artistEditor.Save(store,new(){ ["originalTitle"] = "Guest singer" });
+            Check(File.Exists(source) && File.ReadAllText(target) == "occupied", "a saved share never makes a Plex credit edit move a file");
+            await TrackMetadata.Restore(api,scope,store.LastChanges(scope).Single().Change);
             try
             {
-                await artistEditor.Save(store,new(){ ["originalTitle"] = "Guest singer" });
-                throw new Exception("Expected a destination conflict.");
+                ArtistRelocation.Plan(store,scope,[inherited],"Guest singer");
+                throw new Exception("Expected a physical destination conflict.");
             }
             catch (IOException ex) when (ex.Message.Contains("occupied")) { }
-            Check(File.ReadAllText(target) == "occupied" && (await api.Fresh(inherited.Id)).Performer == "",
-                "destination conflict preserves both the file and the credit");
             File.Delete(target);
-            await artistEditor.Save(store,new(){ ["originalTitle"] = "Guest singer" });
-            Check(!File.Exists(source) && Replacement.Digest(target) == hash && (await api.Fresh(inherited.Id)).Performer == "Guest singer",
-                "Edit moves the original audio file and saves its track artist");
-            var steps = store.LastChanges(scope);
-            Check(steps.Select(s => s.Change.Type).SequenceEqual(["Move","Metadata"]), "artist edit and move share one undo batch");
-            var metadataChange = steps[1].Change;
-            Check(metadataChange.MatchesTrack(inherited with { Parts = [inherited.Parts[0] with { File = steps[0].Change.To }] }),
-                "undo recognizes the track after Plex indexes its new path");
-            await TrackMetadata.Restore(api,scope,metadataChange);
-            Check((await api.Fresh(inherited.Id)).Performer == "", "undo restores the inherited artist");
+            var hash = Replacement.Digest(source);
+            var relocation = ArtistRelocation.Plan(store,scope,[inherited],"Guest singer")[inherited.Id];
+            relocation.Commit(store,scope,Guid.NewGuid().ToString());
+            Check(!File.Exists(source) && Replacement.Digest(target) == hash, "explicit file move still works with a legacy saved mount");
         }
         var metadata=await TrackMetadata.Open(api,scope,["2","3"]);
         Check(metadata.Count==2 && metadata.Fields.Single(f=>f.Key=="title").Value==null,"batch editor shows mixed titles");
@@ -610,6 +636,27 @@ try
             .Single()
             .Str("ratingKey");
         await library.AddToPlaylist(pl, "", t);
+        var offline=new OfflineLibrary(store,scope);
+        await offline.Download(api,[],pl,"Fixture playlist",_=>{},default);
+        var local=offline.Get(t.Id)!;
+        Check(File.Exists(local.File) && offline.Tracks(pl).Select(x=>x.Id).SequenceEqual(new[]{t.Id,t.Id}),
+            "download one original and keep repeated playlist entries in order");
+        Check(offline.AvailableIds().SetEquals([t.Id]) && new OfflineLibrary(store,scope with {Account="other"}).AvailableIds().Count==0,
+            "download marker belongs to the current library and profile");
+        await offline.Download(api,[t.Id],"","",_=>{},default);
+        offline.RemovePlaylist(pl);
+        Check(offline.Playlists().Length==0 && offline.Get(t.Id)?.File==local.File &&
+            !new OfflineLibrary(store,scope with {Account="other"}).HasTracks,
+            "remove downloaded playlist while retaining a separately saved track in the current profile");
+        offline.Remove([t.Id]);
+        Check(!File.Exists(local.File) && !offline.HasTracks && offline.AvailableIds().Count==0,"remove downloaded file from device");
+        using(var canceled=new CancellationTokenSource())
+        {
+            try { await offline.Download(api,[t.Id],"","",_=>canceled.Cancel(),canceled.Token); }
+            catch(OperationCanceledException) { }
+            Check(!offline.HasTracks && !File.Exists(local.File),"canceled download does not publish an incomplete track");
+        }
+
         var items = (await library.PlaylistTracks(pl,0)).Tracks;
         await library.Move(pl, items[1].PlaylistItem, "0");
         Check(

@@ -44,10 +44,34 @@ def generate(folder):
             m.save()
 
 
+def check_mp3_artist_frames(src, dotnet):
+    # A valid Latin-1 text frame with trailing terminators can be normalized by
+    # a whole-tag rewrite. An artist edit must preserve it byte for byte.
+    with tempfile.TemporaryDirectory() as d:
+        for version in (3, 4):
+            dst = Path(d) / f"v{version}.mp3"
+            shutil.copyfile(src, dst)
+            MP3(dst).save(v2_version=version)
+            data = dst.read_bytes()
+            old_size = sum(b << shift for b, shift in zip(data[6:10], (21, 14, 7, 0)))
+            payload = b"\x00Original credit\x00\x00\x00"
+            frame = b"TIT3" + len(payload).to_bytes(4, "big") + b"\0\0" + payload
+            size = old_size + len(frame)
+            header = data[:6] + bytes((size >> shift) & 127 for shift in (21, 14, 7, 0))
+            dst.write_bytes(header + frame + data[10:])
+            subprocess.run([dotnet, "tests/bin/Release/net10.0/Checks.dll", "--tag", str(dst)],
+                           check=True, stdout=subprocess.DEVNULL)
+            updated = dst.read_bytes()
+            assert frame in updated and updated.endswith(data[10 + old_size:])
+            assert list(MP3(dst)["TPE2"]) == ["Various Artists"]
+
+
 def check(folder, dotnet):
     def pcm(path):
         return hashlib.sha256(subprocess.check_output([ffmpeg,"-v","error","-i",str(path),"-f","s16le","-"])).digest()
     for src in sorted(folder.glob("*.*")):
+        if src.suffix == ".mp3":
+            check_mp3_artist_frames(src,dotnet)
         with tempfile.TemporaryDirectory() as d:
             dst=Path(d)/src.name
             shutil.copyfile(src,dst)

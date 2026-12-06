@@ -25,6 +25,13 @@
    </ControlTemplate.Triggers>
   </ControlTemplate></Setter.Value></Setter>
  </Style>
+ <LinearGradientBrush x:Key="ClicktunesLcd" StartPoint="0,0" EndPoint="0,1">
+  <GradientStop Color="#F1F4E3" Offset="0"/><GradientStop Color="#DEE2C7" Offset=".52"/><GradientStop Color="#FAFAE0" Offset="1"/>
+ </LinearGradientBrush>
+ <LinearGradientBrush x:Key="ClicktunesKey" StartPoint="0,0" EndPoint="0,1">
+  <GradientStop Color="#F5F5F7" Offset="0"/><GradientStop Color="#F3F3F5" Offset=".42"/>
+  <GradientStop Color="#DFE0E2" Offset=".58"/><GradientStop Color="#B9BDC0" Offset="1"/>
+ </LinearGradientBrush>
  <Style x:Key="TransportKey" TargetType="Button">
   <Setter Property="Width" Value="32"/><Setter Property="Height" Value="32"/><Setter Property="Margin" Value="2,0"/>
   <Setter Property="Background" Value="Transparent"/>

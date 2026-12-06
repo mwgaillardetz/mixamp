@@ -21,6 +21,54 @@ public static class TagEditor
     public static bool Supported(string path) =>
         Path.GetExtension(path).ToLowerInvariant() is ".flac" or ".mp3" or ".m4a";
 
+    // Plex can serve an MP3 starting at its first MPEG frame. Always edit the
+    // shared copy so its ID3 frames, including artwork, survive that response.
+    public static async Task<string> VerifyStagedOriginal(Plex api, Part part, string staged)
+    {
+        using var local = File.OpenRead(staged);
+        if (local.Length != part.Size) throw new IOException($"The size of {part.File} changed. Sync and reopen Edit.");
+        var original = await SHA256.HashDataAsync(local);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using var response = await api.OpenAudio(part.Key, null, deadline.Token);
+        response.EnsureSuccessStatusCode();
+        if (response.StatusCode != System.Net.HttpStatusCode.OK)
+            throw new IOException("Plex did not return the complete media part.");
+        await using var content = await response.Content.ReadAsStreamAsync(deadline.Token);
+        using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        byte[] buffer = new byte[65536];
+        while (true)
+        {
+            deadline.CancelAfter(TimeSpan.FromSeconds(20));
+            int read = await content.ReadAsync(buffer,deadline.Token);
+            if (read == 0) break;
+            digest.AppendData(buffer,0,read);
+        }
+        var fromPlex = digest.GetHashAndReset();
+        if (original.AsSpan().SequenceEqual(fromPlex)) return Convert.ToHexString(original);
+
+        if (Path.GetExtension(part.File).Equals(".mp3", StringComparison.OrdinalIgnoreCase) && local.Length >= 10)
+        {
+            byte[] header = new byte[10];
+            local.Position = 0;
+            local.ReadExactly(header);
+            if (header.AsSpan(0,3).SequenceEqual("ID3"u8) && header[3] is 3 or 4 && header[5] == 0)
+            {
+                long offset = 10L + SyncSize(header.AsSpan(6));
+                if (offset + 4 <= local.Length)
+                {
+                    local.Position = offset;
+                    if (local.ReadByte() == 0xff && (local.ReadByte() & 0xe0) == 0xe0)
+                    {
+                        local.Position = offset;
+                        var withoutId3 = await SHA256.HashDataAsync(local);
+                        if (withoutId3.AsSpan().SequenceEqual(fromPlex)) return Convert.ToHexString(original);
+                    }
+                }
+            }
+        }
+        throw new IOException($"The shared file does not match the media Plex served for {part.File}. Check the music folder in File access settings, then sync and reopen Edit.");
+    }
+
     public static void EditCopy(string path, Dictionary<string, string> edits)
     {
         if (!Supported(path) || edits.Keys.Any(k => !Fields.ContainsKey(k)))
@@ -77,9 +125,15 @@ public static class TagEditor
                         break;
                 }
             }
-            if ((file.TagTypesOnDisk & TagLib.TagTypes.Id3v1) == 0)
-                file.RemoveTags(TagLib.TagTypes.Id3v1);
-            file.Save();
+            if (Path.GetExtension(path).Equals(".mp3",StringComparison.OrdinalIgnoreCase) &&
+                edits.Keys.All(k => k is "ARTIST" or "ALBUMARTIST"))
+                WriteArtistFrames(file,edits);
+            else
+            {
+                if ((file.TagTypesOnDisk & TagLib.TagTypes.Id3v1) == 0)
+                    file.RemoveTags(TagLib.TagTypes.Id3v1);
+                file.Save();
+            }
         }
         if (before != Signature())
             throw new IOException(
@@ -105,6 +159,38 @@ public static class TagEditor
             if ((actual ?? "") != v)
                 throw new IOException("Tag verification failed for " + k);
         }
+    }
+
+    // Saving an entire ID3 tag can normalize unrelated frames (including artwork).
+    // Replace only the requested credits on the staged copy, retaining existing padding.
+    static void WriteArtistFrames(TagLib.File file, Dictionary<string,string> edits)
+    {
+        file.Seek(0);
+        var header = file.ReadBlock(10);
+        var version = header[3];
+        int oldSize = SyncSize(header.Data.AsSpan(6));
+        var original = file.ReadBlock(oldSize);
+        if (original.Count != oldSize) throw new IOException("Truncated ID3 tag.");
+        var frames = new TagLib.ByteVector();
+        var changed = edits.Keys.Select(k => Fields[k].Id3).ToHashSet();
+        var tag = (TagLib.Id3v2.Tag)file.GetTag(TagLib.TagTypes.Id3v2);
+        foreach (var frame in tag.GetFrames())
+            if (changed.Contains(frame.FrameId.ToString())) frames.Add(frame.Render(version));
+        for (int offset = 0; offset + 10 <= oldSize && original[offset] != 0;)
+        {
+            var id = original.Mid(offset,4).ToString();
+            var length = original.Mid(offset+4,4).Data;
+            int size = version == 4 ? SyncSize(length) : BinaryPrimitives.ReadInt32BigEndian(length);
+            if (size < 0 || size > oldSize-offset-10) throw new IOException("Invalid ID3 frame length.");
+            if (!changed.Contains(id)) frames.Add(original.Mid(offset,size+10));
+            offset += size+10;
+        }
+        if (frames.Count < oldSize) frames.Add(new TagLib.ByteVector(oldSize-frames.Count));
+        if (frames.Count > 0x0fffffff) throw new IOException("The edited ID3 tag is too large.");
+        var replacement = header.Mid(0,6);
+        replacement.Add(TagLib.Id3v2.SynchData.FromUInt((uint)frames.Count));
+        replacement.Add(frames);
+        file.Insert(replacement,0,oldSize+10);
     }
 
     static int SyncSize(ReadOnlySpan<byte> bytes)

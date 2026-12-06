@@ -9,8 +9,11 @@ public sealed class Store
     readonly string catalog,
         settings;
 
+    public string DownloadFolder { get; }
+
     public Store(string directory, bool useCatalog = true)
     {
+        DownloadFolder = Path.Combine(directory,"Downloads");
         Directory.CreateDirectory(directory);
         catalog = Path.Combine(directory, "catalog.db");
         settings = Path.Combine(directory, "preferences.db");
@@ -288,11 +291,12 @@ public sealed class Store
         if (artistId != "")
             match += " AND json_extract(data,'$.ArtistId')=$artistId";
         string column = Columns.GetValueOrDefault(sort, "title");
+        string secondary=column is "albumArtist" or "artist" ? "album,disc,number,title,id" : "id";
         if (column=="albumArtist") column="artist_sort_key(artist_credit(albumArtist,artist)) COLLATE NOCASE";
         else if (column=="artist") column="artist_sort_key(artist) COLLATE NOCASE";
         using var cmd = Sql(
             db,
-            $"SELECT {(snapshot == null ? "data" : "id")} FROM tracks WHERE scope=$s {match} ORDER BY {column} {(descending ? "DESC" : "ASC")},id LIMIT $l OFFSET $o",
+            $"SELECT {(snapshot == null ? "data" : "id")} FROM tracks WHERE scope=$s {match} ORDER BY {column} {(descending ? "DESC" : "ASC")},{secondary} LIMIT $l OFFSET $o",
             ("$s", s.Key),
             ("$l", limit),
             ("$o", checked(page * limit))
@@ -462,7 +466,7 @@ public sealed class Store
     }
 
     // One replaceable row across all libraries and sorts. No tracks accumulate as the user scrolls.
-    sealed record LaunchSongs(Scope Scope, string Column, bool Descending, SongPage Page);
+    sealed record LaunchSongs(Scope Scope, string Column, bool Descending, SongPage Page, int SortVersion=0);
     const int LaunchLimit = 256 * 1024;
 
     public SongPage? ReadLaunchSongs(Scope scope, string column, bool descending)
@@ -473,6 +477,7 @@ public sealed class Store
             if (string.IsNullOrEmpty(json) || json.Length > LaunchLimit) return null;
             var saved = JsonSerializer.Deserialize<LaunchSongs>(json);
             return saved?.Scope == scope && saved.Descending == descending &&
+                (saved.SortVersion>=1 || column.ToLowerInvariant() is not ("artist" or "artistdisplay")) &&
                 string.Equals(saved.Column, column, StringComparison.OrdinalIgnoreCase) &&
                 saved.Page?.Tracks is { Count: <= SongPage.Size } tracks &&
                 !(saved.Page.Total < tracks.Count) ? saved.Page : null;
@@ -483,7 +488,7 @@ public sealed class Store
     public void SaveLaunchSongs(Scope scope, string column, bool descending, SongPage page)
     {
         if (page.Tracks.Count > SongPage.Size) return;
-        var json = JsonSerializer.Serialize(new LaunchSongs(scope,column,descending,page));
+        var json = JsonSerializer.Serialize(new LaunchSongs(scope,column,descending,page,1));
         if (System.Text.Encoding.UTF8.GetByteCount(json) > LaunchLimit) json = "";
         try
         {

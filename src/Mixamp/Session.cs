@@ -8,7 +8,7 @@ using System.Windows.Threading;
 
 namespace Mixamp;
 
-sealed class Command(Func<string, Task> run, Action<string> error, Func<string, bool> available)
+sealed class Command(Func<string, Task> run, Action<string> error, Func<string, bool> available, Func<string,bool> canInterrupt)
     : ICommand
 {
     readonly HashSet<string> active = [];
@@ -24,8 +24,10 @@ sealed class Command(Func<string, Task> run, Action<string> error, Func<string, 
     public async void Execute(object? parameter)
     {
         var key = parameter as string ?? "";
-        if (!CanExecute(parameter) || !active.Add(key))
+        if (!CanExecute(parameter))
             return;
+        bool exclusive = !canInterrupt(key);
+        if (exclusive) active.Add(key);
         CommandManager.InvalidateRequerySuggested();
         try
         {
@@ -38,7 +40,7 @@ sealed class Command(Func<string, Task> run, Action<string> error, Func<string, 
         }
         finally
         {
-            active.Remove(key);
+            if (exclusive) active.Remove(key);
             CommandManager.InvalidateRequerySuggested();
         }
     }
@@ -130,6 +132,20 @@ sealed partial class Session : INotifyPropertyChanged
         private set { libraryProgress = value; Changed(); }
     }
 
+    readonly Queue<string> editSteps = new();
+    bool editDismissed;
+    public string EditStatus => editDismissed ? "" : editSteps.LastOrDefault() ?? "";
+    internal void DismissEdit() { editDismissed=true; Changed(nameof(EditStatus)); }
+    public string EditDetails => string.Join("\n",editSteps);
+    internal void BeginEditStatus(string message) { editDismissed=false; editSteps.Clear(); ReportEdit(message); }
+    internal void ReportEdit(string message)
+    {
+        var dispatcher=Application.Current.Dispatcher;
+        if (!dispatcher.CheckAccess()) { dispatcher.Invoke(() => ReportEdit(message)); return; }
+        if (editSteps.Count == 64) editSteps.Dequeue();
+        editSteps.Enqueue(message);
+        Changed(nameof(EditStatus)); Changed(nameof(EditDetails));
+    }
     public string Status
     {
         get => status;
@@ -276,9 +292,13 @@ sealed partial class Session : INotifyPropertyChanged
             cmd =>
                 cmd switch
                 {
+                    "Download selected tracks" => Selected!=null && Api!=null && Section!="Downloads",
+                    "Download playlist" => Section=="Playlists" && Api!=null,
+                    "Remove downloaded playlist…" => Section=="Downloads" && downloadedPlaylist.Length>0,
+                    "Remove downloads…" => Section=="Downloads" && Selected!=null,
                     "Google Cast…" => Api!=null && (Queue.Count>0 || Selected!=null),
                     "Resume on speaker" or "Pause on speaker" or "Previous on speaker" or "Next on speaker" or "Stop casting" => cast.DeviceName!=null,
-                    "Delete tracks from server" => !batchBusy && owned && Api != null && Selected != null,
+                    "Delete tracks from server" => !batchBusy && Api != null && Selected != null,
                     "Undo" or "Redo" => !batchBusy && Api != null,
                     "Rename file" => !batchBusy && Api != null && Selected != null && Selection().Length == 1,
                     "Organize files by artist" => !batchBusy && Api != null && Selected != null,
@@ -295,9 +315,11 @@ sealed partial class Session : INotifyPropertyChanged
                     or "Play full track once"
                     or "Add to Queue"
                     or "Play Next" => Selected != null,
-                    "Choose import folder…" or "Import music…" or "Sync" or "Share mapping" or "Radio" or "Playlists" => Api != null,
+                    "Choose import folder…" or "Import music…" or "Sync" or "File access settings…" or "Radio" or "Playlists" => Api != null,
                     _ => true,
-                }
+                },
+            cmd => cast.DeviceName == null && external == null &&
+                (cmd == "Next" && index + 1 < Queue.Count || cmd == "Previous" && index > 0)
         );
         audio.Ended += () => Action.Execute("Ended");
         audio.Skip += d => Action.Execute(d < 0 ? "Previous" : "Next");
@@ -369,7 +391,7 @@ sealed partial class Session : INotifyPropertyChanged
 
     async Task Report(string state)
     {
-        if (Current == null || Api == null || external != null)
+        if (Current == null || Api == null || external != null || playingDownload)
             return;
         var track = Current;
         var id = currentQueue;
@@ -409,6 +431,8 @@ sealed partial class Session : INotifyPropertyChanged
     {
         if (Store.Get("installation", "lastScope") is not { } value) return;
         var saved=JsonSerializer.Deserialize<Scope>(value)!;
+        Scope=saved;
+        RefreshDownloadMarkers();
         if (Store.ReadLaunchSongs(saved,order,descending) is { } last)
         {
             var rows = new SongRows();
@@ -424,6 +448,7 @@ sealed partial class Session : INotifyPropertyChanged
         catch (Exception ex)
         {
             Status=Message(ex);
+            if(Api==null && Downloads.HasTracks){downloadedPlaylist="";OpenDownloads(false);Status="Plex is offline. Downloaded music is available.";return;}
             if(Api==null && saved.Account!="demo" && MessageBox.Show(
                 Status+"\n\nReconnect and choose your Plex profile and library?", "Reconnect to Plex",
                 MessageBoxButton.YesNo, MessageBoxImage.Question)==MessageBoxResult.Yes)
@@ -462,7 +487,7 @@ sealed partial class Session : INotifyPropertyChanged
         Repeat = state.Repeat;
     }
 
-    async Task Connect(bool demo, Scope? resume = null)
+    async Task Connect(bool demo, Scope? resume = null,bool remote=false)
     {
         connection.Cancel();
         if(resume==null && startupRows!=null){startupRows=null;Show([]);}
@@ -514,7 +539,7 @@ sealed partial class Session : INotifyPropertyChanged
                 name = s.Str("name");
                 owner = s["owned"]?.GetValue<bool>() == true;
                 canDelete = s["canDelete"]?.GetValue<bool>() == true;
-                candidate = await account.Connect(s, ct);
+                candidate = await account.Connect(s, ct,resume==null ? remote : null);
             }
             var sections = (await candidate.Call("/library/sections", ct: ct))
                 .Items("Directory")
@@ -546,11 +571,14 @@ sealed partial class Session : INotifyPropertyChanged
             Api = candidate;
             candidate = null;
             Scope = new(user, machine, lib.Str("key"));
+            RefreshDownloadMarkers();
             library = new(Api,Scope);
             LibraryName = lib.Str("title");
             importRoots = MusicImport.Roots(lib);
             serverName = name;
             owned = canDelete;
+            allowDownloads=owner || lib.Str("allowSync").ToLowerInvariant() is "1" or "true";
+            downloadedPlaylist="";
             writable = owner || lib.Str("allowEdit").ToLowerInvariant() is "1" or "true";
             Playlists = [];
             Changed(nameof(Playlists));
@@ -585,7 +613,7 @@ sealed partial class Session : INotifyPropertyChanged
         try
         {
             await Task.Delay(180, ct);
-            if(Section=="Up Next")FilterQueue();else await Refresh(ct);
+            if(Section is "Up Next" or "Downloads")FilterQueue();else await Refresh(ct);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { Status = Message(ex); }
@@ -699,7 +727,7 @@ sealed partial class Session : INotifyPropertyChanged
     {
         queueView?.DetachFromSourceCollection();
         Rows = list;
-        queueView=ReferenceEquals(list,Queue)?new System.Windows.Data.ListCollectionView(Queue):null;
+        queueView=ReferenceEquals(list,Queue)?new System.Windows.Data.ListCollectionView(Queue):Section=="Downloads"?new System.Windows.Data.ListCollectionView(list.ToArray()):null;
         FilterQueue();
         Changed(nameof(Rows));Changed(nameof(DisplayRows));
     }
@@ -759,6 +787,9 @@ sealed partial class Session : INotifyPropertyChanged
     async Task Start(Track track, bool full = false, Uri? uri = null, Cue? preview = null)
     {
         if(cast.DeviceName!=null)await cast.Control("stop");
+        var download=uri==null ? Downloads.Get(track.Id) : null;
+        if(download!=null && download.Track.Identity!=track.Identity)download=null;
+        if(download!=null)uri=new Uri(download.File);
         if (uri == null && Api == null)
             throw new IOException("Connect to the selected Plex library for playback.");
         _ = Report("stopped");
@@ -783,7 +814,7 @@ sealed partial class Session : INotifyPropertyChanged
             full || uri?.IsFile == false
                 ? new Cue()
                 : preview
-                    ?? await ReadCue(
+                    ?? download?.Cue ?? await ReadCue(
                         track.LibraryId is { Length: > 0 }
                             ? Scope with
                             {
@@ -796,7 +827,8 @@ sealed partial class Session : INotifyPropertyChanged
             cue.Validate(track.Duration);
         await audio.Start(track, cue, Api, uri, ct);
         ct.ThrowIfCancellationRequested();
-        external = uri;
+        playingDownload=download!=null;
+        external = playingDownload ? null : uri;
         currentQueue = queueId;
         activeCue = cue;
         previewing = preview != null;
@@ -805,7 +837,8 @@ sealed partial class Session : INotifyPropertyChanged
         timer.Start();
         nextReport = DateTime.UtcNow.AddSeconds(10);
         Status = audio.Route;
-        _ = LoadArt(track, ct);
+        if(playingDownload){Artwork=null;Changed(nameof(Artwork));}
+        else _ = LoadArt(track, ct);
     }
 
     async Task LoadArt(Track track, CancellationToken ct)
@@ -851,7 +884,7 @@ sealed partial class Session : INotifyPropertyChanged
     async Task<Track[]> SelectedTracks()
     {
         var tracks=Selection();
-        if(Api==null && restoring!=null)await restoring;
+        if(Api==null && restoring!=null && Section!="Downloads")await restoring;
         var rows=Rows;
         var generation=readGeneration;
         foreach(var group in tracks.Select((track,i)=>(track,i)).Where(x=>x.track is SongRows.Placeholder)
@@ -914,9 +947,14 @@ sealed partial class Session : INotifyPropertyChanged
         else
         {
             Queue.Clear();
-            foreach (var t in selected)
-                Queue.Add(t);
-            index = 0;
+            if(Section=="Downloads" && selected.Length==1){
+                foreach(Track t in DisplayRows)Queue.Add(t);
+                index=SelectedIndex();
+                if(index<0 || index>=Queue.Count)index=Queue.IndexOf(selected[0]);
+            }else{
+                foreach(var t in selected)Queue.Add(t);
+                index=0;
+            }
             queueId = "";
             SetStationName("");
         }
@@ -982,8 +1020,9 @@ sealed partial class Session : INotifyPropertyChanged
         }
         if (next >= Queue.Count)
         {
+            var currentPlayback = playback;
             await Report("stopped");
-            Stop();
+            if (currentPlayback == playback) Stop();
             return;
         }
         if (next < 0)
@@ -1154,6 +1193,19 @@ sealed partial class Session : INotifyPropertyChanged
             case "Previous on speaker": await cast.Control("previous");break;
             case "Next on speaker": await cast.Control("next");break;
             case "Stop casting": await cast.Control("stop");timer.Stop();UpdatePlayer();Status="Casting stopped";break;
+            case "Downloads": OpenDownloads(true); break;
+            case "Download playlist": await DownloadPlaylist(new(playlistId,ViewTitle)); break;
+            case "Download selected tracks": await DownloadMusic((await SelectedTracks()).Select(t=>t.Id)); break;
+            case "Remove downloaded playlist…":
+                if (MessageBox.Show("Remove this downloaded playlist? Tracks saved separately or in other playlists stay on this device.", "Downloads", MessageBoxButton.OKCancel)==MessageBoxResult.OK)
+                { Downloads.RemovePlaylist(downloadedPlaylist); RefreshDownloadMarkers(); downloadedPlaylist=""; OpenDownloads(false); }
+                break;
+            case "Remove downloads…":
+                var remove=(await SelectedTracks()).Select(t=>t.Id).ToArray();
+                if (MessageBox.Show($"Remove {remove.Length} downloaded tracks from this device?", "Remove downloads", MessageBoxButton.OKCancel)==MessageBoxResult.OK)
+                { Downloads.Remove(remove); RefreshDownloadMarkers(); OpenDownloads(false); }
+                break;
+            case "Connect remotely…": await Connect(false,remote:true); break;
             case "Connect":
             case "Demo":
                 await Connect(cmd == "Demo");
@@ -1358,7 +1410,30 @@ sealed partial class Session : INotifyPropertyChanged
                 var changes = MetadataWindow.Edit(metadata, this);
                 if (changes != null)
                 {
-                    try { await metadata.Save(Store,changes,path => new FileWriter.DirectoryLease(path)); }
+                    var tags = TrackMetadata.ArtistTags(changes);
+                    var writer = new FileWriter(Store, metadataScope, metadataApi);
+                    var paths = new Dictionary<string,string>();
+                    int moved = 0;
+                    BeginEditStatus(tags == null ? "Saving Plex metadata…" : "Checking access to the music folder…");
+                    try
+                    {
+                        if (tags != null) await EnsureFileAccess(metadata.Tracks);
+                        async Task WriteTags(Track track,string batch,ArtistRelocation? move)
+                        {
+                            await Task.Run(() => writer.Write(track,tags!,batch,move,ReportEdit));
+                            paths[track.Id]=move?.To ?? track.FilePath;
+                            if (move != null) moved++;
+                        }
+                        await metadata.Save(Store,changes,tags == null ? null : WriteTags,ReportEdit);
+                        if (tags == null) ReportEdit($"Saved Plex metadata for {metadata.Count} track(s).");
+                        else
+                        {
+                            ReportEdit($"Saved {paths.Count} file(s). Moved {moved}. Checking Artist in Plex…");
+                            var check=await metadata.VerifyArtist(tags["ALBUMARTIST"],paths);
+                            ReportEdit($"Saved {paths.Count} file(s). Moved {moved}. "+check.Message);
+                        }
+                    }
+                    catch (Exception ex) { ReportEdit($"Couldn’t finish saving. {paths.Count} file(s) saved. {Message(ex)}"); throw; }
                     finally { await Sync(); }
                 }
                 break;
@@ -1380,24 +1455,8 @@ sealed partial class Session : INotifyPropertyChanged
             case "Redo":
                 await ReplayHistory(cmd == "Redo");
                 break;
-            case "Share mapping":
-                if (Api == null)
-                    throw new IOException("Select a library first.");
-                var root = Dialogs.Input("Plex library root (absolute Linux path)");
-                var share = Dialogs.Input("Writable Windows UNC directory");
-                if (
-                    !root.StartsWith('/')
-                    || root.Split('/').Any(p => p is "." or "..")
-                    || !share.StartsWith(@"\\")
-                )
-                    throw new IOException("Enter an absolute Plex root and UNC directory.");
-                var maps = JsonSerializer.Deserialize<List<Mapping>>(
-                    Store.Get(Scope.Key, "mappings") ?? "[]"
-                )!;
-                maps.RemoveAll(m => m.ServerRoot == root);
-                maps.Add(new(root, share));
-                Store.Set(Scope.Key, "mappings", JsonSerializer.Serialize(maps));
-                Status = "Share mapping saved for this library.";
+            case "File access settings…":
+                await FileAccessSettings();
                 break;
         }
     }

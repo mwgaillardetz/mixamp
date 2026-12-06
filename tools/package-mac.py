@@ -58,7 +58,7 @@ def build(rid):
                 NSPrincipalClass="NSApplication",LSMinimumSystemVersion="14.0",
                 NSAppTransportSecurity={"NSExceptionDomains":{"127.0.0.1":{"NSExceptionAllowsInsecureHTTPLoads":True}}},
                 NSBonjourServices=["_googlecast._tcp"],
-                NSLocalNetworkUsageDescription="Mixamp connects to your Plex server and finds speakers when you choose Google Cast."), f)
+                NSLocalNetworkUsageDescription="Mixamp connects to your Plex server, opens your music share for file edits, and finds Google Cast speakers."), f)
         shutil.copytree(root/"notices", resources/"notices")
         shutil.copy2(root/"THIRD-PARTY-NOTICES.md",resources)
         (payload/"Mixamp").unlink()

@@ -55,6 +55,6 @@ public partial class MainWindow
         Surface(Rail,Border.BackgroundProperty,"Side",.57);
         Surface(PlayerDeck,Border.BackgroundProperty,"Deck",.65);
         Surface(Menus,Control.BackgroundProperty,"Side",.60);
-        Surface(PlayerScreen,Border.BackgroundProperty,theme is "Bitstream 98" or "LimeWireframe" ? "Paper" : "Side",.58);
+        Surface(PlayerScreen,Border.BackgroundProperty,"PlayerDisplay",.58);
     }
 }

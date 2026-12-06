@@ -1,6 +1,5 @@
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 using System.Text.Json;
 using Mixamp.Core;
 using Microsoft.Win32.SafeHandles;
@@ -121,7 +120,7 @@ sealed class FileWriter(Store store, Scope scope, Plex api)
         }
     }
 
-    public async Task<string> Write(Track t, Dictionary<string, string> edits, string? batch = null, ArtistRelocation? move = null)
+    public async Task<string> Write(Track t, Dictionary<string, string> edits, string? batch = null, ArtistRelocation? move = null, Action<string>? progress = null)
     {
         var fresh = await api.Fresh(t.Id);
         if (
@@ -135,6 +134,7 @@ sealed class FileWriter(Store store, Scope scope, Plex api)
         var path = MappedFiles.Resolve(part.File, maps);
         if (!TagEditor.Supported(path))
             throw new IOException("This tag variant is available for inspection only.");
+        progress?.Invoke($"Comparing with the Plex original · {part.File}");
         using var lease = new DirectoryLease(path);
         MappedFiles.Resolve(part.File, maps);
         string change = JsonSerializer.Serialize(edits.OrderBy(x => x.Key, StringComparer.Ordinal));
@@ -159,19 +159,9 @@ sealed class FileWriter(Store store, Scope scope, Plex api)
                 throw new IOException(
                     "File size, link count, or attributes prevent a verified replacement."
                 );
-            var before = Convert.ToHexString(await SHA256.HashDataAsync(handle));
-            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-            for (long pos = 0; pos < part.Size; )
-            {
-                var bytes = (
-                    await api.Range(part.Key, pos, 1024 * 1024, part.Size, CancellationToken.None)
-                ).Data;
-                hash.AppendData(bytes);
-                pos += bytes.Length;
-            }
-            if (Convert.ToHexString(hash.GetHashAndReset()) != before)
-                throw new IOException("The mapped file differs from the Plex media part.");
             File.Copy(path, tmp);
+            var before = await TagEditor.VerifyStagedOriginal(api, part, tmp);
+            progress?.Invoke("Writing and verifying tags · "+t.Title);
             TagEditor.EditCopy(tmp, edits);
             if (MappedFiles.Resolve(part.File, maps) != path)
                 throw new IOException("Mapping changed during editing.");
@@ -185,8 +175,10 @@ sealed class FileWriter(Store store, Scope scope, Plex api)
             )
                 throw new IOException("Source identity changed before replacement.");
             pending = true;
+            progress?.Invoke(move == null ? "Saving tags · "+t.FilePath : $"Saving and moving · {t.FilePath} → {move.To}");
             string outcome = journal.CommitTags(t,path,before,tmp,change,batch,move,p => new DirectoryLease(p));
             pending = false;
+            progress?.Invoke(move == null ? "Saved tags · "+t.FilePath : "Moved · "+move.To);
             return outcome;
         }
         finally

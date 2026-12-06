@@ -8,6 +8,7 @@ public sealed class Plex : IDisposable
 {
     private readonly HttpClient client;
     public Uri Origin { get; }
+    public bool IsRelay { get; set; }
 
     public static string E(string value) => Uri.EscapeDataString(value);
 

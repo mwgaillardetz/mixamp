@@ -1,5 +1,3 @@
-using System.Text.Json.Nodes;
-
 namespace Mixamp;
 
 sealed class Editor : Window
@@ -62,14 +60,14 @@ sealed class Editor : Window
             new TextBlock
             {
                 Text =
-                    "Plex track edits retain field locks. An album artist change applies to the whole album.",
+                    "Plex track edits retain field locks. Changing Artist writes the album-artist tag to the selected audio files and scans their new location.",
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 8, 0, 8),
             }
         );
         Field(details, "Title", "TITLE", "title", t => t.Title);
+        Field(details, "Artist", "ALBUMARTIST", TrackMetadata.ArtistField, t => t.AlbumArtistDisplay);
         Field(details, "Track artist", "ARTIST", "originalTitle", t => t.ArtistDisplay);
-        Field(details, "Album artist", "ALBUMARTIST", "albumRelation", t => t.Artist);
         Field(details, "Album", "ALBUM", null, t => t.Album);
         Field(details, "Disc number", "DISCNUMBER", null, t => t.Disc.ToString());
         Field(details, "Track number", "TRACKNUMBER", "index", t => t.Number.ToString());
@@ -198,7 +196,7 @@ sealed class Editor : Window
                 save.IsEnabled =
                     tabs.SelectedIndex == 0 || tabs.SelectedIndex == 1 && tracks.Length == 1;
         };
-        if(fileTags && vm.Store.Get(vm.Scope.Key,"mappings")!=null) target.SelectedIndex=1;
+        if(fileTags) target.SelectedIndex=1;
         Capabilities();
         save.Click += async (s, e) => await Save();
         Closing += (s, e) => e.Cancel = saving;
@@ -248,8 +246,7 @@ sealed class Editor : Window
     void Capabilities()
     {
         bool file =
-            tracks.All(t => t.Parts.Length == 1 && TagEditor.Supported(t.Parts[0].File))
-            && vm.Store.Get(vm.Scope.Key, "mappings") != null;
+            tracks.All(t => t.Parts.Length == 1 && TagEditor.Supported(t.Parts[0].File));
         foreach (var f in fields)
         {
             bool allowed =
@@ -289,29 +286,6 @@ sealed class Editor : Window
         }
     }
 
-    async Task AlbumArtist(string name)
-    {
-        await new Library(vm.Api!, vm.Scope).AlbumArtist(
-            tracks,
-            name,
-            target.SelectedIndex == 2,
-            children =>
-            {
-                string preview = string.Join(
-                    "\n",
-                    children.Select(c => $"{c.Disc}.{c.Number}   {c.Title}   ·   {c.ArtistDisplay}")
-                );
-                return MessageBox.Show(
-                        $"Reassign {children[0].Album} ({children.Count} tracks) to {name}? Inherited performers will be saved as track artist overrides.\n\n{preview}",
-                        "Review whole album",
-                        MessageBoxButton.YesNo,
-                        MessageBoxImage.Question,
-                        MessageBoxResult.No
-                    ) == MessageBoxResult.Yes;
-            }
-        );
-    }
-
     async Task Save()
     {
         if (saving)
@@ -344,15 +318,15 @@ sealed class Editor : Window
             if (edits.Any(f => f.Tag == "TRACKNUMBER" && f.Value.Text != "" &&
                 (!int.TryParse(f.Value.Text, out var n) || n < 0)))
                 throw new IOException("Enter a nonnegative track number.");
-            if (target.SelectedIndex != 1 && edits.Any(f => f.Plex == "albumRelation"))
+            if (target.SelectedIndex != 0 || edits.Any(f => f.Tag == "ALBUMARTIST"))
             {
-                await AlbumArtist(edits.Single(f => f.Plex == "albumRelation").Value.Text);
-                outcomes.Add("Plex album grouping verified.");
+                vm.BeginEditStatus("Checking access to the music folder…");
+                await vm.EnsureFileAccess(tracks);
             }
-            if (edits.Any(f => f.Tag == "ARTIST"))
+            if (edits.Any(f => f.Tag is "ARTIST" or "ALBUMARTIST"))
             {
                 var tags = edits.ToDictionary(f => f.Tag, f => f.Value.Text);
-                var plex = edits.Where(f => f.Plex is not null and not "albumRelation")
+                var plex = edits.Where(f => f.Plex != null)
                     .ToDictionary(f => f.Plex!, f => f.Value.Text);
                 await SaveArtist(tags, plex);
                 saving = false;
@@ -372,7 +346,7 @@ sealed class Editor : Window
                 if (target.SelectedIndex != 1 && !completed.Contains("p" + key))
                 {
                     var plex = edits
-                        .Where(f => f.Plex is not null and not "albumRelation")
+                        .Where(f => f.Plex != null)
                         .ToDictionary(f => f.Plex!, f => f.Value.Text);
                     if (plex.Count > 0)
                     {
@@ -413,6 +387,7 @@ sealed class Editor : Window
         catch (Exception ex)
         {
             result.Text = string.Join("\n", outcomes.Append(Session.Message(ex)));
+            vm.ReportEdit("Couldn’t finish saving. "+Session.Message(ex));
             save.Content = "Retry unfinished changes";
         }
         finally
@@ -431,12 +406,19 @@ sealed class Editor : Window
         var metadata = await TrackMetadata.Open(api,scope,tracks.Select(t => t.Id));
         if (!metadata.Tracks.Zip(tracks).All(pair => pair.First.Identity == pair.Second.Identity))
             throw new IOException("Recording changed. Reopen Edit.");
-        Task WriteTags(Track track, string batch, ArtistRelocation? move) =>
-            Task.Run(() => new FileWriter(store,scope,api).Write(track,tags,batch,move));
+        var filePatch = target.SelectedIndex == 0 ? TrackMetadata.ArtistTags(plex) : tags;
+        var paths = new Dictionary<string,string>();
+        int movedFiles=0;
+        async Task WriteTags(Track track,string batch,ArtistRelocation? move)
+        {
+            await Task.Run(() => new FileWriter(store,scope,api).Write(track,filePatch!,batch,move,vm.ReportEdit));
+            paths[track.Id]=move?.To ?? track.FilePath;
+            if (move != null) movedFiles++;
+        }
         if (target.SelectedIndex == 1)
         {
             var batch = Guid.NewGuid().ToString();
-            var moves = await Task.Run(() => ArtistRelocation.Plan(store,scope,metadata.Tracks,tags["ARTIST"]));
+            var moves = await Task.Run(() => ArtistRelocation.Plan(store,scope,metadata.Tracks,tags.GetValueOrDefault("ARTIST"),tags.GetValueOrDefault("ALBUMARTIST")));
             bool moved = false;
             try
             {
@@ -444,14 +426,22 @@ sealed class Editor : Window
                 {
                     var move = moves.GetValueOrDefault(track.Id);
                     await WriteTags(track,batch,move);
-                    moved |= move != null;
-                    if (move == null) await api.Call("/library/metadata/" + Plex.E(track.Id) + "/refresh",HttpMethod.Put);
+                    moved |= move != null || tags.ContainsKey("ALBUMARTIST");
+                    if (move == null && !tags.ContainsKey("ALBUMARTIST")) await api.Call("/library/metadata/" + Plex.E(track.Id) + "/refresh",HttpMethod.Put);
                 }
             }
             finally { if (moved) await api.Call("/library/sections/" + Plex.E(scope.Library) + "/refresh"); }
         }
         else
-            await metadata.Save(store,plex,p => new FileWriter.DirectoryLease(p),target.SelectedIndex == 2 ? WriteTags : null);
+            await metadata.Save(store,plex,filePatch == null ? null : WriteTags,vm.ReportEdit);
+        var summary = paths.Count == 0 ? "Saved Plex metadata." : $"Saved {paths.Count} file(s). Moved {movedFiles}.";
+        if (tags.TryGetValue("ALBUMARTIST",out var artist))
+        {
+            vm.ReportEdit(summary+" Checking Artist in Plex…");
+            summary += " "+(await metadata.VerifyArtist(artist,paths)).Message;
+        }
+        vm.ReportEdit(summary);
         await vm.Run("Sync");
+
     }
 }

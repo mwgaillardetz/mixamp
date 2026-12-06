@@ -8,6 +8,7 @@ public record MetadataField(string Key, string Label, string? Value, bool Tags);
 
 public sealed class TrackMetadata
 {
+    public const string ArtistField = "albumArtist";
     record Snapshot(Track Track, Dictionary<string, string> Values, HashSet<string> Locked)
     {
         public string DisplayValue(string key) => key == "originalTitle" ? Track.ArtistDisplay : Values[key];
@@ -21,6 +22,7 @@ public sealed class TrackMetadata
     static readonly Dictionary<string, string> Labels = new()
     {
         ["title"] = "Title",
+        [ArtistField] = "Artist",
         ["originalTitle"] = "Track artist",
         ["index"] = "Track number",
         ["parentIndex"] = "Disc number",
@@ -44,10 +46,11 @@ public sealed class TrackMetadata
         if (track.Id != id || node.Str("type") != "track" || (track.LibraryId != "" ? track.LibraryId : result.Str("librarySectionID")) != scope.Library)
             throw new IOException("The track no longer belongs to the selected library.");
         var values = Labels.Keys.ToDictionary(k => k, k => node.Str(k));
+        values[ArtistField] = track.AlbumArtistDisplay;
         var advertised = node.Items("Field").Select(f => f.Str("name")).ToList();
         foreach (var name in advertised.Concat(new[] { "titleSort", "summary", "year", "originallyAvailableAt" }))
             if ((node[name] is JsonValue || node[name] == null && advertised.Contains(name)) && name.Length > 0 && name.All(char.IsAsciiLetterOrDigit) &&
-               name is not ("thumb" or "art" or "theme" or "key" or "ratingKey" or "guid" or "type"))
+               name is not ("thumb" or "art" or "theme" or "key" or "ratingKey" or "guid" or "type" or "grandparentTitle" or "grandparentRatingKey"))
                 values.TryAdd(name, node.Str(name));
         foreach (var (key, element) in Tags)
             values[key] = CanonicalTags(node.Items(element).Select(t => t.Str("tag")));
@@ -71,9 +74,68 @@ public sealed class TrackMetadata
         if (rows.Count == 0) throw new IOException("Select at least one track.");
         return new(api, scope, rows);
     }
+
+    public static Dictionary<string,string>? ArtistTags(Dictionary<string,string> patch)
+    {
+        if (!patch.TryGetValue(ArtistField,out var artist)) return null;
+        var tags = new Dictionary<string,string> { ["ALBUMARTIST"] = artist.Trim() };
+        if (patch.TryGetValue("originalTitle",out var performer)) tags["ARTIST"] = performer.Trim();
+        return tags;
+    }
+
+    public sealed record ArtistCheck(bool Confirmed,string Message);
+
+    public async Task<ArtistCheck> VerifyArtist(string name,IReadOnlyDictionary<string,string> paths,bool wait=true)
+    {
+        string artist = name.Trim();
+        var pending = paths.ToDictionary();
+        string Pending() => $"Plex has yet to confirm Artist “{artist}” for {pending.Count} of {paths.Count}.";
+        try
+        {
+            for (int attempt = 0; attempt < (wait ? 4 : 1) && pending.Count > 0; attempt++)
+            {
+                if (attempt > 0) await Task.Delay(attempt*1000);
+                foreach (var ids in pending.Keys.ToArray().Chunk(64))
+                {
+                    try
+                    {
+                        var page = await api.Call("/library/metadata/" + string.Join(",",ids.Select(Plex.E)));
+                        foreach (var t in page.Items("Metadata").Select(Track.Read))
+                            if (t.Artist == artist && pending.TryGetValue(t.Id,out var path) && t.FilePath == path)
+                                pending.Remove(t.Id);
+                    }
+                    catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound) { }
+                }
+            }
+            // A move can give the track a new Plex ID. Verify the indexed destination,
+            // even when another copy of the same song exists elsewhere in the library.
+            if (pending.Count > 0 && artist.Length > 0)
+            {
+                var byPath = pending.ToLookup(kv => kv.Value,kv => kv.Key);
+                for (int offset=0; pending.Count>0;)
+                {
+                    var page=await api.Call($"/library/sections/{Plex.E(scope.Library)}/all?type=10&artist.title={Plex.E(artist)}&X-Plex-Container-Start={offset}&X-Plex-Container-Size={SongPage.Size}",
+                        window:(offset,SongPage.Size));
+                    if (page["offset"]!=null && page.Num("offset")!=offset) break;
+                    var rows=page.Items("Metadata").ToArray();
+                    foreach(var track in rows.Select(Track.Read))
+                        if (track.Artist == artist)
+                            foreach (var id in byPath[track.FilePath]) pending.Remove(id);
+                    offset+=rows.Length;
+                    if (rows.Length==0 || page["totalSize"]==null || offset>=page.Num("totalSize")) break;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException)
+        { return new(false,Pending()+" The verification request failed. "+ex.Message); }
+        return pending.Count == 0 ? new(true,$"Plex confirmed Artist “{artist}”.") :
+            new(false,Pending()+" If the old artist persists after the scan, check Prefer local metadata in Plex.");
+    }
+
     static void Validate(string key, string value)
     {
         if (key == "title" && string.IsNullOrWhiteSpace(value)) throw new IOException("Enter a track title.");
+        if (key == ArtistField && string.IsNullOrWhiteSpace(value)) throw new IOException("Enter an artist name.");
         if (value == "") return;
         if (key is "index" or "parentIndex" or "year" or "addedAt" && (!long.TryParse(value, out var n) || n < 0))
             throw new IOException("Enter a nonnegative integer for " + key + ".");
@@ -102,8 +164,8 @@ public sealed class TrackMetadata
         if (changes.Any(kv => !Same(kv.Key, after.Values.GetValueOrDefault(kv.Key, ""), kv.Value)))
             throw new IOException("Plex did not retain all changes to " + now.Track.Title + ". Reopen Edit to review its metadata.");
     }
-    public async Task Save(Store store, Dictionary<string, string> patch, Func<string,IDisposable>? pin = null,
-        Func<Track,string,ArtistRelocation?,Task>? writeTags = null)
+    public async Task Save(Store store, Dictionary<string, string> patch,
+        Func<Track,string,ArtistRelocation?,Task>? writeTags = null, Action<string>? progress = null)
     {
         if (patch.Count == 0) return;
         foreach (var (key, value) in patch)
@@ -112,13 +174,19 @@ public sealed class TrackMetadata
             Validate(key, value);
         }
         var batch = Guid.NewGuid().ToString();
-        var moves = await Task.Run(() => ArtistRelocation.Plan(store, scope, Tracks, patch.GetValueOrDefault("originalTitle")));
-        bool moved = false;
+        var artist = patch.GetValueOrDefault(ArtistField);
+        if (artist != null && (writeTags == null || Tracks.Any(t => t.Parts.Length != 1 || !TagEditor.Supported(t.FilePath))))
+            throw new IOException("Editing Artist requires a mapped, single-file MP3, FLAC or M4A for each selected track.");
+        var moves = writeTags == null ? new Dictionary<string,ArtistRelocation>() :
+            await Task.Run(() => ArtistRelocation.Plan(store, scope, Tracks, patch.GetValueOrDefault("originalTitle"), artist));
+        bool scan = false;
         int done = 0;
+        bool failed = false;
         try
         {
             foreach (var item in snapshots)
             {
+                progress?.Invoke($"Checking track {done+1} of {Count} · {item.Track.Title}");
                 var now = await Read(api, scope, item.Track.Id);
                 if (now.Track.Identity != item.Track.Identity) throw new IOException("Recording changed. Reopen Edit.");
                 if (moves.ContainsKey(item.Track.Id) && now.Track.ArtistDisplay != item.Track.ArtistDisplay)
@@ -130,12 +198,19 @@ public sealed class TrackMetadata
                     if (Same(key, now.Values[key], value)) continue;
                     if (now.Values[key] != item.Values[key] || now.DisplayValue(key) != item.DisplayValue(key))
                         throw new IOException("Metadata changed since opening Edit. Reopen it.");
+                    // Artist is derived from the selected file's album-artist tag when Plex scans.
+                    if (key == ArtistField) continue;
                     next[key] = value; before[key] = now.Values[key];
                 }
                 moves.TryGetValue(item.Track.Id, out var move);
                 if (next.Count == 0)
                 {
-                    if (writeTags != null) { await writeTags(now.Track,batch,move); moved |= move != null; }
+                    if (writeTags != null)
+                    {
+                        await writeTags(now.Track,batch,move);
+                        scan |= move != null || artist != null;
+                        done++;
+                    }
                     continue;
                 }
                 var change = new Change(now.Track, "Metadata", writeTags == null ? "" : "Tags", move?.To ?? "", JsonSerializer.Serialize(before), JsonSerializer.Serialize(next));
@@ -154,13 +229,12 @@ public sealed class TrackMetadata
                         throw;
                     }
                 }
-                if (move != null || writeTags != null)
+                if (writeTags != null)
                 {
                     try
                     {
-                        if (writeTags != null) await writeTags(now.Track,batch,move);
-                        else await Task.Run(() => move!.Commit(store,scope,batch,pin));
-                        moved |= move != null;
+                        await writeTags(now.Track,batch,move);
+                        scan |= move != null || artist != null;
                     }
                     catch
                     {
@@ -172,8 +246,21 @@ public sealed class TrackMetadata
                 done++;
             }
         }
-        catch (Exception ex) { throw new IOException($"{done} tracks updated. {ex.Message}", ex); }
-        finally { if (moved) await api.Call("/library/sections/" + Plex.E(scope.Library) + "/refresh"); }
+        catch (Exception ex) { failed = true; throw new IOException($"{done} tracks updated. {ex.Message}", ex); }
+        finally
+        {
+            if (scan)
+            {
+                progress?.Invoke("Asking Plex to scan the music library…");
+                try { await api.Call("/library/sections/" + Plex.E(scope.Library) + "/refresh"); }
+                catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException)
+                {
+                    string message = "Could not request the Plex scan. Run Scan Library Files in Plex. " + ex.Message;
+                    progress?.Invoke(message);
+                    if (!failed) throw new IOException(message,ex);
+                }
+            }
+        }
     }
     public static async Task Restore(Plex api, Scope scope, Change change)
     {

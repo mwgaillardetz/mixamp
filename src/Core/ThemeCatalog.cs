@@ -7,12 +7,17 @@ public sealed record PlayerTheme(string Name, string Description, ThemePalette P
 
 public static class ThemeCatalog
 {
+    public const string Clicktunes = "Clicktunes";
+
     public static IReadOnlyList<PlayerTheme> All { get; } =
     [
+        new(Clicktunes, "XP-era iTunes · silver controls, blue-gray library stripes and a cream LCD", new(
+            "#EEEEEF", "#DBDFE8", "#FFFFFF", "#F3F6FB", "#202124", "#4C5159",
+            "#1467B7", "#C3D7EB", "#B4B6BA", "#EFEFF1", "#A1A2A6")),
         new("Silver Halide", "Brushed silver with cool teal detailing", new(
             "#F4F5F3", "#E7EAE8", "#FAFBFA", "#EFF2F1", "#162A30", "#52646A",
             "#16696B", "#CEDDD9", "#CAD1CE", "#F8F9F8", "#CDD3D0")),
-        new("Ochre Rewind", "Gruvbox Dark · toasted browns, cream and amber", new(
+        new("Groovamp", "Gruvbox Dark · toasted browns, cream and amber", new(
             "#282828", "#32302F", "#1D2021", "#282828", "#EBDBB2", "#BDAE93",
             "#FABD2F", "#504638", "#665C54", "#504945", "#3C3836")),
         new("Bitstream 98", "Classic Winamp · graphite metal and a green LED display", new(
@@ -21,9 +26,6 @@ public static class ThemeCatalog
         new("LimeWireframe", "Lime enamel, violet transport keys and a green LCD playlist", new(
             "#17250D", "#21360E", "#091006", "#101C09", "#EDFBCF", "#B5D399",
             "#AEFF38", "#354F18", "#4E702C", "#BFFF54", "#559600")),
-        new("Velvet Mocha", "Catppuccin Mocha · mauve on layered midnight blue", new(
-            "#1E1E2E", "#181825", "#1E1E2E", "#242438", "#CDD6F4", "#BAC2DE",
-            "#CBA6F7", "#45405E", "#45475A", "#313244", "#181825")),
         new("Phosphor FM", "Green phosphor on a dark terminal", new(
             "#0C1510", "#0F2015", "#101B13", "#132218", "#C4F4CD", "#8FBE99",
             "#8AFFA3", "#22452C", "#345F40", "#172E1E", "#122318")),
@@ -55,10 +57,11 @@ public static class ThemeCatalog
             "Silver Library" => "Silver Halide",
             "Terminal Green" => "Phosphor FM",
             "Midnight Amp" => "Bitstream 98",
-            "Studio Dark" => "Ochre Rewind",
+            "Studio Dark" or "Ochre Rewind" => "Groovamp",
+            "Velvet Mocha" or "Clickwheel Silver" => Clicktunes,
             "Fluent Light" => "Cyanotype",
             _ => saved
         };
-        return All.FirstOrDefault(t => t.Name == name) ?? All[0];
+        return All.FirstOrDefault(t => t.Name == name) ?? All.First(t=>t.Name==Clicktunes);
     }
 }

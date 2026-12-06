@@ -34,7 +34,7 @@ sealed partial class Session
         string name = Dialogs.Input("Rename file (keep the extension)", Path.GetFileName(path));
         if (name != Path.GetFileName(name) || !string.Equals(Path.GetExtension(name), Path.GetExtension(path), StringComparison.OrdinalIgnoreCase))
             throw new IOException("Enter a filename with the original extension.");
-        var target = track.FilePath[..(track.FilePath.LastIndexOf('/')+1)] + name;
+        var target = track.FilePath[..^Path.GetFileName(path).Length] + name;
         var destination = MappedFiles.Resolve(target, maps, allowMissing:true);
         if (Path.Exists(destination)) throw new IOException("That filename is already in use.");
         var move = new ArtistMove(track, path, destination, target, File.GetLastWriteTimeUtc(path));
@@ -58,6 +58,7 @@ sealed partial class Session
         bool scan = false;
         try
         {
+            await EnsureFileAccess(steps.Where(s => s.Change.Type is "Tags" or "Move").Select(s => s.Change.Track));
             foreach (var step in steps)
             {
                 if (api != Api) break;

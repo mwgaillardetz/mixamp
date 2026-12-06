@@ -18,8 +18,8 @@ static class ArtistOrganizer
     {
         if (track.Parts.Length != 1) throw new IOException("Multiple or missing media parts.");
         string album = string.IsNullOrWhiteSpace(track.Album) ? "Unknown Album" : track.Album;
-        string filename = track.FilePath.Split('/')[^1];
-        return $"{mapping.ServerRoot.TrimEnd('/')}/{Folder(artist)}/{Folder(album)}/{filename}";
+        string filename = mapping.Parts(track.FilePath)[^1];
+        return mapping.ServerPath(Folder(artist),Folder(album),filename);
     }
 
     public static ArtistMove Plan(Track track, Mapping[] maps, string artist)

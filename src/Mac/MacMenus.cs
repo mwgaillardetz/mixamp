@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using Mixamp.Core;
 using Photino.NET;
 
 namespace Mixamp;
@@ -94,7 +95,7 @@ internal static partial class MacTitleBar
         }
         var view = Get(ObjectArg(bar, sel_registerName("itemWithTitle:"), NativeString("View")), sel_registerName("submenu"));
         var themes = Get(ObjectArg(view, sel_registerName("itemWithTitle:"), NativeString("Themes")), sel_registerName("submenu"));
-        var choice = ObjectArg(themes, sel_registerName("indexOfItemWithTitle:"), NativeString("Velvet Mocha"));
+        var choice = ObjectArg(themes, sel_registerName("indexOfItemWithTitle:"), NativeString(ThemeCatalog.Clicktunes));
         if (themes == 0 || choice < 0) return false;
         SetObject(themes, sel_registerName("performActionForItemAtIndex:"), choice);
         return true;
