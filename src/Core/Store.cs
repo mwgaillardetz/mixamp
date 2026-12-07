@@ -485,6 +485,20 @@ public sealed class Store
         catch (Exception ex) when (ex is JsonException or SqliteException) { return null; }
     }
 
+    public void ClearLaunchSongs(Scope scope)
+    {
+        try
+        {
+            using var db=Open(settings);
+            using var clear=Sql(db,"""
+                DELETE FROM prefs WHERE scope='installation' AND k='launchSongs'
+                AND json_extract(CASE WHEN json_valid(v) THEN v END,'$.Scope')=$scope
+                """,("$scope",scope.Key));
+            clear.ExecuteNonQuery();
+        }
+        catch(SqliteException) { /* The startup snapshot is optional. */ }
+    }
+
     public void SaveLaunchSongs(Scope scope, string column, bool descending, SongPage page)
     {
         if (page.Tracks.Count > SongPage.Size) return;

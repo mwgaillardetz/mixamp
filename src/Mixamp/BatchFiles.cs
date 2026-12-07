@@ -19,15 +19,7 @@ sealed partial class Session
             if (command != "Delete tracks from server") await EnsureFileAccess(tracks);
             if (command == "Delete tracks from server")
             {
-                var api = Api;
-                var scope = Scope;
-                if (!owned)
-                {
-                    await account.AuthorizeDeletion(scope,default);
-                    if (Api != api || Scope != scope) throw new IOException("The library changed. Select the tracks again.");
-                    owned = true;
-                }
-                await DeleteTracks(tracks, api, scope);
+                await DeleteTracks(tracks, Api, Scope);
             }
             else if (command == "Rename file") await RenameFile(tracks.Single(), api: Api, scope: Scope);
             else await OrganizeTracks(tracks, Api, Scope);
@@ -37,6 +29,7 @@ sealed partial class Session
 
     async Task DeleteTracks(Track[] tracks, Plex api, Scope scope)
     {
+        DismissEdit();
         var deletion = new Deletion(api, scope, owned);
         var reviews = new List<DeletionReview>();
         foreach (var track in tracks)
@@ -58,17 +51,17 @@ sealed partial class Session
         }
         var mappings = JsonSerializer.Deserialize<Mapping[]>(Store.Get(scope.Key, "mappings") ?? "[]")!;
         int verifiedOnShare = 0;
-        int removed = 0;
+        var removed = new HashSet<string>();
         var details = new List<string>();
         foreach (var review in reviews)
         {
             if (Api != api) break;
             try
             {
-                Status = $"Deleting · {removed + 1:N0} / {reviews.Count:N0}";
+                Status = $"Deleting · {removed.Count + 1:N0} / {reviews.Count:N0}";
                 if (!await deletion.Commit(review))
                     throw new IOException("Plex still reports the track.");
-                removed++;
+                removed.Add(review.Track.Id);
                 if (mappings.Length > 0 && await Task.Run(() => review.Track.Parts.All(p =>
                 {
                     try { MappedFiles.Resolve(p.File, mappings); return false; }
@@ -92,20 +85,28 @@ sealed partial class Session
                 break;
             }
         }
-        if (Api == api)
+        if (removed.Count > 0 && Api == api)
         {
             try
             {
-                await Sync();
-                if (Section == "Playlists") await PlaylistRows();
+                await Library.RemoveDeletedTracks(removed);
+                Store.ClearLaunchSongs(scope);
+                TracksDeleted?.Invoke();
+                if (Api == api)
+                {
+                    if (Section == "Playlists") await PlaylistRows();
+                    else if (Section == "Songs") await Refresh();
+                }
             }
             catch (Exception ex) { details.Add("Library refresh · " + Message(ex)); }
         }
-        var summary = $"Plex confirmed deletion of {removed:N0} of {reviews.Count:N0} tracks.";
+        var summary = $"Plex confirmed deletion of {removed.Count:N0} of {reviews.Count:N0} tracks.";
         if (verifiedOnShare > 0) summary += $" Verified on the mapped share: {verifiedOnShare:N0}.";
         Status = summary;
         if (details.Count > 0) Dialogs.Review("Deletion results", summary, details, null);
     }
+
+    public event Action? TracksDeleted;
 
     async Task OrganizeTracks(Track[] tracks, Plex api, Scope scope)
     {
@@ -144,7 +145,7 @@ sealed partial class Session
         }
         var results = new List<string>();
         string batch = Guid.NewGuid().ToString();
-        var moved = new List<Track>();
+        var moved = new List<FileMove>();
         foreach (var plan in plans)
         {
             if (api != Api) break;
@@ -158,7 +159,7 @@ sealed partial class Session
                     throw new IOException("Track changed after review.");
                 var currentMaps = JsonSerializer.Deserialize<Mapping[]>(Store.Get(scope.Key, "mappings") ?? "[]")!;
                 await Task.Run(() => MoveWithUndo(plan, currentMaps, scope, batch, "Organize files by artist"));
-                moved.Add(fresh);
+                moved.Add(new(fresh,plan.ServerDestination));
                 results.Add($"Moved · {plan.Destination}");
             }
             catch (Exception ex) { results.Add($"{plan.Source}   ·   {Message(ex)}"); }
@@ -168,21 +169,10 @@ sealed partial class Session
         {
             try
             {
-                await api.Call($"/library/sections/{Plex.E(scope.Library)}/refresh");
-                Status = "Waiting for Plex to index the moved files…";
-                bool scanning = true;
-                for (int i = 0; i < 12 && scanning && api == Api; i++)
-                {
-                    await Task.Delay(1500);
-                    var sections = await api.Call("/library/sections");
-                    scanning = sections.Items("Directory").FirstOrDefault(n => n.Str("key") == scope.Library)?
-                        .Str("refreshing").ToLowerInvariant() is "1" or "true";
-                }
-                if (api == Api)
-                {
-                    await Sync();
-                }
-                scan = scanning ? " Plex is still indexing. Sync again when its scan finishes." : " Library refreshed.";
+                await MovedFiles.Scan(api,scope,moved.SelectMany(m=>new[]{m.Destination,m.Original.FilePath}),text=>Status=text);
+                var check=await MovedFiles.Verify(api,scope,moved);
+                await RefreshFileIndex(api,check);
+                scan=" "+check.Message;
             }
             catch (Exception ex) { scan = " Library refresh incomplete. " + Message(ex); }
         }

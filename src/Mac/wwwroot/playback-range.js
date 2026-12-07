@@ -4,6 +4,7 @@ class PlaybackRange {
     Object.assign(this,{key,count,exact,read,close});
     this.pages=new Map(pages);
     this.positions=new WeakMap();
+    this.deleted=new Set();
     this.cursor=0;
     this.order=null;
   }
@@ -43,7 +44,7 @@ class PlaybackRange {
       const end=this.order?index+1:offset+rows.length;
       for(let i=index;i<end;i++){
         const track=rows[i-offset];
-        if(track.id){this.positions.set(track,i);tracks.push(track);}
+        if(track.id && !this.deleted.has(track.id)){this.positions.set(track,i);tracks.push(track);}
         this.cursor++;
       }
     }

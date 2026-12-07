@@ -28,6 +28,7 @@ class Library:
         self.lock = threading.RLock()
         self.deleted, self.changes, self.playlists = set(), {}, {}
         self.last_scan = ""
+        self.scan_paths = []
         self.delete_requests = 0
         self.retry_attempts = 0
         self.redirect_hits = 0
@@ -115,13 +116,27 @@ def handler(lib):
                 return self.respond(200,dict(count=lib.delete_requests))
             if path == "/identity":
                 return self.respond(200, dict(machineIdentifier="mixamp-demo"))
+            media = re.fullmatch(r"/library/metadata/(\d+)/media/(\d+)", path)
+            if media and self.command == "DELETE" and getattr(lib.options, "moved_files", False):
+                i, media_id = map(int, media.groups())
+                tracks = lib.track(i)["Media"]
+                target = next((m for m in tracks if int(m["id"]) == media_id), None)
+                if target is None or any(p.get("exists") is not False for p in target["Part"]):
+                    return self.respond(403)
+                remaining = [m for m in tracks if m != target]
+                if remaining:
+                    lib.changes[i]["Media"] = remaining
+                else:
+                    lib.deleted.add(i)
+                return self.respond(200)
             if path == "/library/sections":
                 return self.respond(200, dict(Directory=[dict(type="artist", key="1", title="Demo · Listening room", Location=[dict(path="/demo")])]))
             if path == "/library/sections/1/refresh":
+                lib.scan_paths.append(q.get("path"))
                 lib.last_scan = q.get("path", "/demo")
                 return self.respond(200 if lib.last_scan == "/demo" or lib.last_scan.startswith("/demo/") else 400)
             if path == "/fixture/scan":
-                return self.respond(200, dict(path=lib.last_scan))
+                return self.respond(200, dict(path=lib.last_scan,paths=lib.scan_paths))
             if path == "/:/prefs":
                 return self.respond(200, dict(Setting=[dict(id="allowMediaDeletion", value=not lib.options.deny_writes)]))
             if path == "/:/timeline":

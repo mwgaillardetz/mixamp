@@ -155,7 +155,8 @@ input,select,textarea,dialog{color:var(--ink);background-color:var(--paper)}
 .glass .row.selected{background:var(--tint)}
 .glass #head{background:color-mix(in srgb,var(--side) 82%,transparent);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
 
-#reconnect[hidden]{display:none}
+#reviewBody .connectionRoute:not([hidden]){display:flex;align-items:center;gap:6px;margin-top:12px}
+#reviewBody .connectionRoute input{width:auto;margin:0}
 
 
 #album{min-width:0;padding:0 2px;border:0;background:transparent;color:inherit;font:inherit;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
@@ -195,7 +196,7 @@ input,select,textarea,dialog{color:var(--ink);background-color:var(--paper)}
 :root:not([data-theme="Bitstream 98"]) .deck #seek{height:10px}
 :root:not([data-theme="Bitstream 98"]) .deck #bars{height:18px}
 aside{width:156px;padding:12px 8px}
-.brand{font-size:calc(16px * var(--text-scale));gap:7px;margin:0 6px 14px}.brand img{width:22px;height:22px}
+.brand{font-size:calc(18px * var(--text-scale));gap:4px 8px;flex-wrap:wrap;margin:0 2px 14px}.brand img{width:48px;height:48px;flex:none}
 .navHeading,aside summary{font-size:calc(11px * var(--text-scale));font-weight:650;letter-spacing:.045em;color:var(--muted);margin:15px 4px 4px;padding:0}
 .nav,#lists button{padding:6px 8px;border-radius:4px}
 .nav:hover,#lists button:hover{background:var(--tint)}
@@ -252,37 +253,69 @@ footer #editActivity{position:relative;min-width:0;flex:1;margin-right:auto;colo
 #editSteps{position:absolute;z-index:4;bottom:100%;left:0;width:min(540px,85vw);max-height:36vh;overflow:auto;margin:0 0 5px;padding:8px 12px 8px 30px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink);overflow-wrap:anywhere}
 #editSteps li{padding:3px 0}
 
-:root[data-theme="Clicktunes"][data-font=theme]{font-family:Tahoma,"Lucida Grande",Arial,sans-serif}
+:root[data-theme~="Clicktunes"][data-font=theme]{font-family:Tahoma,"Lucida Grande",Arial,sans-serif}
 @media not (forced-colors:active){
-  [data-theme="Clicktunes"] header{
-    background:linear-gradient(var(--deckTop),#c1c2c4 50%,var(--deckBottom));
-    box-shadow:inset 0 1px #fff9
+  [data-theme="Clicktunes"]{
+    --ct-header:linear-gradient(var(--deckTop),#c1c2c4 50%,var(--deckBottom));
+    --ct-footer:linear-gradient(#cbccce,#949496);
+    --ct-lcd:linear-gradient(#f1f4e3,#dee2c7 52%,#fafae0);
+    --ct-lcd-line:#a4a59f;
+    --ct-lcd-ink:#3c4033;
+    --ct-key:linear-gradient(#f5f5f7,#f3f3f5 42%,#dfe0e2 58%,#b9bdc0);
+    --ct-key-line:#878c93;
+    --ct-glint:#fff9;
+    --ct-highlight:linear-gradient(#6ba5e4,var(--accent));
+    --ct-column:linear-gradient(#e4e4e4,#fdfdfb);
+    --ct-key-glint:white;
+    --ct-key-hover:#526170;
+    --ct-slider:#62646a;
+    --ct-rail:#aaaeb1;
   }
-  [data-theme="Clicktunes"] footer{background:linear-gradient(#cbccce,#949496);color:var(--ink)}
-  [data-theme="Clicktunes"] .deck{
-    border:1px solid #a4a59f;border-radius:6px;
-    background:linear-gradient(#f1f4e3,#dee2c7 52%,#fafae0);
-    box-shadow:inset 0 1px 2px #63664d25,0 1px #fff9
+  [data-theme="Clicktunes Dark"]{
+    --ct-header:linear-gradient(var(--deckTop),#363b43 50%,var(--deckBottom));
+    --ct-footer:linear-gradient(#383d45,#282c32);
+    --ct-lcd:linear-gradient(#363d33,#2b332c 52%,#343b30);
+    --ct-lcd-line:#50594b;
+    --ct-lcd-ink:#e1e8ca;
+    --ct-key:linear-gradient(#525861,#484e57 42%,#363b43 58%,#2c3037);
+    --ct-key-line:#707984;
+    --ct-glint:#ffffff26;
+    --ct-highlight:linear-gradient(#386ca0,#28517e);
+    --ct-column:linear-gradient(#343a42,#292e35);
+    --ct-key-glint:#ffffff35;
+    --ct-key-hover:#a4b2c3;
+    --ct-slider:#b8c3d1;
+    --ct-rail:#636c79;
   }
-  [data-theme="Clicktunes"] .deck :is(#now,#clock,#album,#by){color:#3c4033}
-  [data-theme="Clicktunes"] .transport button,[data-theme="Clicktunes"] #play{
-    color:var(--ink);border:1px solid #878c93;
-    background:linear-gradient(#f5f5f7,#f3f3f5 42%,#dfe0e2 58%,#b9bdc0);
-    box-shadow:inset 0 1px 1px white,0 1px 1px #fff9
+  [data-theme~="Clicktunes"] header{
+    background:var(--ct-header);
+    box-shadow:inset 0 1px var(--ct-glint)
   }
-  [data-theme="Clicktunes"] .transport button:hover{border-color:#526170}
-  [data-theme="Clicktunes"] .transport button:active{box-shadow:inset 0 1px 3px #535960}
-  [data-theme="Clicktunes"] header input[type=range]{--accent:#62646a;--muted:#aaaeb1}
-  [data-theme="Clicktunes"] #search{border-radius:999px;padding-inline:10px;box-shadow:inset 0 1px 2px #59616a30}
-  [data-theme="Clicktunes"] #head{background:linear-gradient(#e4e4e4,#fdfdfb)}
-  :root[data-theme="Clicktunes"] #head button{border-radius:0;border:solid var(--line);border-width:0 1px 1px 0}
-  [data-theme="Clicktunes"] .row:nth-child(even){background:var(--stripe)}
-  [data-theme="Clicktunes"] .row :is([data-field=album],[data-field=artist],[data-field=artistDisplay]){color:inherit}
-  [data-theme="Clicktunes"] .row.selected,[data-theme="Clicktunes"] aside :is(.nav,#lists button).active{
-    background:linear-gradient(#6ba5e4,var(--accent));color:white;text-shadow:0 1px 1px #1c477a
+  [data-theme~="Clicktunes"] footer{background:var(--ct-footer);color:var(--ink)}
+  [data-theme~="Clicktunes"] .deck{
+    border:1px solid var(--ct-lcd-line);border-radius:6px;
+    background:var(--ct-lcd);
+    box-shadow:inset 0 1px 2px #63664d25,0 1px var(--ct-glint)
   }
-  [data-theme="Clicktunes"] .row.selected span{color:inherit}
-  [data-theme="Clicktunes"] .row.selected.current::after{background:currentColor}
+  [data-theme~="Clicktunes"] .deck :is(#now,#clock,#album,#by){color:var(--ct-lcd-ink)}
+  [data-theme~="Clicktunes"] .transport button,[data-theme~="Clicktunes"] #play{
+    color:var(--ink);border:1px solid var(--ct-key-line);
+    background:var(--ct-key);
+    box-shadow:inset 0 1px 1px var(--ct-key-glint),0 1px 1px var(--ct-glint)
+  }
+  [data-theme~="Clicktunes"] .transport button:hover{border-color:var(--ct-key-hover)}
+  [data-theme~="Clicktunes"] .transport button:active{box-shadow:inset 0 1px 3px #535960}
+  [data-theme~="Clicktunes"] header input[type=range]{--accent:var(--ct-slider);--muted:var(--ct-rail)}
+  [data-theme~="Clicktunes"] #search{border-radius:999px;padding-inline:10px;box-shadow:inset 0 1px 2px #59616a30}
+  [data-theme~="Clicktunes"] #head{background:var(--ct-column)}
+  :root[data-theme~="Clicktunes"] #head button{border-radius:0;border:solid var(--line);border-width:0 1px 1px 0}
+  [data-theme~="Clicktunes"] .row:nth-child(even){background:var(--stripe)}
+  [data-theme~="Clicktunes"] .row :is([data-field=album],[data-field=artist],[data-field=artistDisplay]){color:inherit}
+  [data-theme~="Clicktunes"] .row.selected,[data-theme~="Clicktunes"] aside :is(.nav,#lists button).active{
+    background:var(--ct-highlight);color:white;text-shadow:0 1px 1px #1c477a
+  }
+  [data-theme~="Clicktunes"] .row.selected span{color:inherit}
+  [data-theme~="Clicktunes"] .row.selected.current::after{background:currentColor}
 }
 
 /* Leave the window surface visible around each pane so the curve is visible

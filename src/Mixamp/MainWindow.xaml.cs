@@ -87,7 +87,7 @@ public partial class MainWindow : Window
                 m.Items.Add(Item(c));
             return m;
         }
-        Menu("_Library", "Connect", "Connect remotely…", "Downloads", "Download playlist", "Download selected tracks", "Remove downloaded playlist…", "Demo", "Cancel", "Sync", "Import music…", "Choose import folder…", "File access settings…", "Local clip");
+        Menu("_Library", "Connect to Plex…", "Downloads", "Download playlist", "Download selected tracks", "Remove downloaded playlist…", "Cancel", "Sync", "Import music…", "Choose import folder…", "File access settings…", "Local clip");
         Menu(
             "_Edit",
             "Undo",
@@ -326,6 +326,10 @@ public partial class MainWindow : Window
             if(e.PropertyName is nameof(vm.Status) or nameof(vm.Playing) or nameof(vm.Current))RefreshLimeControls();
         };
         SizeChanged += (_, _) => AlbumPanel.Height = Math.Clamp(ActualHeight * .32 + 42, 104, 322);
+        vm.TracksDeleted += () => {
+            memberRequest?.Cancel();memberRequest=null;members=null;memberFailed=false;
+            RefreshPlayerList();
+        };
         vm.Queue.CollectionChanged += (_, _) => {
             if (AlbumPanel.IsVisible && QueueTab.IsChecked == true && !queueRefreshPending)
             {
@@ -720,19 +724,22 @@ public partial class MainWindow : Window
                 dict[k] = SystemColors.WindowTextBrush;
             dict["Accent"] = SystemColors.HighlightBrush;
         }
-        bool clicktunes = theme == ThemeCatalog.Clicktunes && !SystemParameters.HighContrast;
-        dict["PlayerDisplay"] = clicktunes ? FindResource("ClicktunesLcd") :
+        bool clicktunes = (theme is ThemeCatalog.Clicktunes or ThemeCatalog.ClicktunesDark) && !SystemParameters.HighContrast;
+        bool darkTunes = clicktunes && theme == ThemeCatalog.ClicktunesDark;
+        LinearGradientBrush Gradient(string top,string bottom) => new(Paint(top).Color,Paint(bottom).Color,90);
+        dict["PlayerDisplay"] = clicktunes ? FindResource(darkTunes ? "ClicktunesDarkLcd" : "ClicktunesLcd") :
             dict[theme is "Bitstream 98" or "LimeWireframe" ? "Paper" : "Side"];
-        dict["ColumnFace"] = clicktunes ? new LinearGradientBrush(Paint("#E4E4E4").Color,Paint("#FDFDFB").Color,90) : dict["Side"];
-        dict["FooterFace"] = clicktunes ? new LinearGradientBrush(Paint("#CBCCCE").Color,Paint("#949496").Color,90) : dict["Side"];
+        if (darkTunes) dict["ClicktunesLcdText"] = Paint("#E1E8CA");
+        dict["ColumnFace"] = clicktunes ? Gradient(darkTunes ? "#343A42" : "#E4E4E4",darkTunes ? "#292E35" : "#FDFDFB") : dict["Side"];
+        dict["FooterFace"] = clicktunes ? Gradient(darkTunes ? "#383D45" : "#CBCCCE",darkTunes ? "#282C32" : "#949496") : dict["Side"];
         dict["FooterText"] = dict[clicktunes ? "Ink" : "Muted"];
-        dict["NavSelection"] = clicktunes ? new LinearGradientBrush(Paint("#6BA5E4").Color,Paint(p.Accent).Color,90) : dict["Tint"];
-        dict["NavSelectionText"] = dict[clicktunes ? "Paper" : "Ink"];
+        dict["NavSelection"] = clicktunes ? Gradient(darkTunes ? "#386CA0" : "#6BA5E4",darkTunes ? "#28517E" : p.Accent) : dict["Tint"];
+        dict["NavSelectionText"] = dict[clicktunes && !darkTunes ? "Paper" : "Ink"];
         Songs.Resources[SystemColors.HighlightBrushKey] = dict["NavSelection"];
         Application.Current.Resources["ScrollRail"] = dict["Side"];
         Application.Current.Resources["ScrollGrip"] = dict["Muted"];
         Application.Current.Resources["ScrollHighlight"] = dict["Accent"];
-        Songs.Resources[SystemColors.HighlightTextBrushKey] = dict[clicktunes ? "Paper" : "Ink"];
+        Songs.Resources[SystemColors.HighlightTextBrushKey] = dict["NavSelectionText"];
         Resources.MergedDictionaries.Clear();
         Resources.MergedDictionaries.Add(dict);
         bool amp = theme == "Bitstream 98" && !SystemParameters.HighContrast;
@@ -787,7 +794,8 @@ public partial class MainWindow : Window
         PlayerScreen.BorderThickness = new Thickness(amp || lime ? 2 : 1);
         PlayerScreen.SetResourceReference(Border.BorderBrushProperty, amp ? "Canvas" : "Line");
         PlayerDeck.Padding = lime ? new Thickness(12,0,12,0) : amp ? new Thickness(8,4,8,6) : new Thickness(12,9,12,9);
-        TrackDisplay.SetResourceReference(TextBlock.ForegroundProperty, amp ? "Accent" : "Ink");
+        TrackDisplay.SetResourceReference(TextBlock.ForegroundProperty, darkTunes ? "ClicktunesLcdText" : amp ? "Accent" : "Ink");
+        TimeDisplay.SetResourceReference(TextBlock.ForegroundProperty, darkTunes ? "ClicktunesLcdText" : "Accent");
         TimeDisplay.FontSize = amp ? 32 : 18;
         DockPanel.SetDock(TimeDisplay, amp ? Dock.Left : Dock.Right);
         TimeDisplay.Margin = amp ? new Thickness(0,0,12,0) : new Thickness(0);
@@ -795,7 +803,7 @@ public partial class MainWindow : Window
         {
             bool play = Equals(button.CommandParameter,"Toggle");
             button.Style = (Style)FindResource(amp ? "MetalKey" : play ? "PlayKey" : "TransportKey");
-            if (clicktunes) button.SetResourceReference(Control.BackgroundProperty,"ClicktunesKey");
+            if (clicktunes) button.SetResourceReference(Control.BackgroundProperty,darkTunes ? "ClicktunesDarkKey" : "ClicktunesKey");
             else button.ClearValue(Control.BackgroundProperty);
             var icon = (System.Windows.Shapes.Path)button.Content;
             if (amp) icon.Fill = Paint("#212331");
@@ -813,7 +821,7 @@ public partial class MainWindow : Window
         FontFamily = fontKey switch {
             "barlow" => new FontFamily(new Uri("pack://application:,,,/"), "./Fonts/Library/#Barlow"),
             "atkinson" => new FontFamily(new Uri("pack://application:,,,/"), "./Fonts/Library/#Atkinson Hyperlegible Next"),
-            "theme" => new FontFamily(theme == "Phosphor FM" ? "Consolas" : classic || theme == ThemeCatalog.Clicktunes ? "Tahoma" : "Segoe UI"),
+            "theme" => new FontFamily(theme == "Phosphor FM" ? "Consolas" : classic || theme is ThemeCatalog.Clicktunes or ThemeCatalog.ClicktunesDark ? "Tahoma" : "Segoe UI"),
             _ => Ubuntu
         };
         Menus.FontFamily = FontFamily;

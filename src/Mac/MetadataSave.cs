@@ -10,7 +10,6 @@ sealed partial class MacLibrary
         readonly Queue<string> steps = new();
         public string Id { get; } = id;
         public TrackMetadata Metadata { get; } = metadata;
-        public string? Artist { get; set; }
         public Dictionary<string,string> Paths { get; } = new();
         public int Files { get; private set; }
         public int Moved { get; private set; }
@@ -50,21 +49,27 @@ sealed partial class MacLibrary
                 EnsureFolders(editor.Tracks);
                 activity.Report("Checking source files and destination folders…");
             }
-            if (files) await SaveFileTags(editor.Tracks,patch,activity);
-            else await editor.Save(store,patch,writeTags:tags == null ? null :
-                (track,batch,move) => WriteFileTags(track,tags,batch,move,activity),progress:activity.Report);
-
-            var message = tags == null ? $"Saved Plex metadata for {editor.Count} {(editor.Count == 1 ? "track" : "tracks")}." : activity.FileResult;
-            bool pending = false;
-            if (tags != null && tags.TryGetValue("ALBUMARTIST",out var artist))
+            MoveCheck? check=null;
+            try
             {
-                activity.Report($"Checking whether Plex shows Artist “{artist}”…");
-                activity.Artist = artist;
-                var check = await editor.VerifyArtist(artist,activity.Paths);
-                message += " " + check.Message;
-                pending = !check.Confirmed;
+                if (files) await SaveFileTags(editor.Tracks,patch,activity);
+                else await editor.Save(store,patch,writeTags:tags == null ? null :
+                    (track,batch,move) => WriteFileTags(track,tags,batch,move,activity),progress:activity.Report);
             }
-            return new { message, pending, steps=activity.Steps() };
+            finally
+            {
+                var artist=tags?.GetValueOrDefault("ALBUMARTIST");
+                if (activity.Moved>0 || artist!=null && activity.Files>0)
+                {
+                    activity.Report("Checking the destination and the old Plex entry…");
+                    check = await editor.VerifyArtist(artist,activity.Paths,report:activity.Report);
+                    await browse!.Library.UpdateArtistIndex(check.Updated);
+                    activity.Report(check.Message);
+                }
+            }
+            var message = tags == null ? $"Saved Plex metadata for {editor.Count} {(editor.Count == 1 ? "track" : "tracks")}." : activity.FileResult;
+            if(check!=null)message+=" "+check.Message;
+            return new { message, pending=check?.Confirmed==false, indexed=check!=null, updated=check?.Updated, steps=activity.Steps() };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or HttpRequestException or OperationCanceledException or TagLib.CorruptFileException or TagLib.UnsupportedFormatException)
         {

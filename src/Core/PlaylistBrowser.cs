@@ -24,7 +24,10 @@ public sealed class PlaylistBrowser(Library library,string id)
     int scanned;
     bool finished;
 
-    public async Task<SongPage> Read(int offset,string query="",string sort="",bool descending=false,CancellationToken ct=default)
+    public Task<SongPage> Read(int offset,string query="",string sort="",bool descending=false,CancellationToken ct=default) =>
+        library.ReadVisiblePage($"playlist/{id}/{sort}/{descending}/{query}",offset,start=>ReadRaw(start,query,sort,descending,ct));
+
+    async Task<SongPage> ReadRaw(int offset,string query,string sort,bool descending,CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(offset);
         await gate.WaitAsync(ct).ConfigureAwait(false);

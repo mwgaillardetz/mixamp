@@ -104,14 +104,14 @@ public sealed partial class Library(Plex api, Scope scope)
     public async Task<AlbumSong[]> ReadAlbumSongs(string albumId, CancellationToken ct)
     {
         var tracks = await WholeAlbum("/library/metadata/" + Plex.E(albumId) + "/children", albumId, ct);
-        return tracks.OrderBy(t => t.Disc).ThenBy(t => t.Number)
+        return tracks.Where(t=>!IsDeleted(t.Id)).OrderBy(t => t.Disc).ThenBy(t => t.Number)
             .Select(t => new AlbumSong(t.Id, t.Title, t.Disc, t.Number, t.Length)).ToArray();
     }
 
     public async Task<Track[]> ReadAlbumQueue(string albumId, CancellationToken ct)
     {
         var tracks = await WholeAlbum("/library/metadata/" + Plex.E(albumId) + "/children", albumId, ct, includeMedia:true);
-        return tracks.OrderBy(t => t.Disc).ThenBy(t => t.Number).ToArray();
+        return tracks.Where(t=>!IsDeleted(t.Id)).OrderBy(t => t.Disc).ThenBy(t => t.Number).ToArray();
     }
 
     async Task<List<Track>> WholeAlbum(string path, string? displayAlbum = null, CancellationToken ct = default, bool includeMedia = false)

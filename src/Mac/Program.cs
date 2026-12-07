@@ -21,7 +21,7 @@ internal static class Program
         bool checkWindow = args is ["--check-window", _];
         string profile = fixture || checkWindow ? args[1] : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
             "Library","Application Support","Mixamp");
-        using var library = new MacLibrary(profile,allowKeychainPrompt:!fixture && !checkWindow);
+        using var library = new MacLibrary(profile,allowKeychainPrompt:!fixture && !checkWindow,fixtureHost:fixture);
         string root = Path.Combine(AppContext.BaseDirectory,"wwwroot");
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
         {

@@ -33,18 +33,22 @@ sealed partial class MacLibrary : IDisposable
     JsonNode[] servers = [], sections = [];
     string user = "", machine = "";
     bool owner, candidateOwner, candidateOwned;
+    Action? rememberConnection;
+    bool? selectedRoute;
     sealed record StreamPart(string Name, AudioRelay Relay);
     volatile StreamPart? remote;
     sealed record Cover(string Id, Plex Server, string Key, bool Expanded = false);
     volatile Cover? cover, albumCover, detailCover;
     string planId = "";
-    Func<Task>? pending;
+    Func<Task<object>>? pending;
     List<RadioOption> radioStations = [];
     List<RadioChoice> radioChoices = [];
     RadioOption? selectedRadio;
     Library Library => new(api ?? throw new IOException("Connect to Plex first."), scope);
-    public MacLibrary(string directory,bool allowKeychainPrompt)
+    readonly bool fixtureHost;
+    public MacLibrary(string directory,bool allowKeychainPrompt,bool fixtureHost)
     {
+        this.fixtureHost=fixtureHost;
         store = new Store(directory,useCatalog:false);
         keychain = new(store);
         profileKeychain = new(store, "plexProfileKeychainAccount");
@@ -85,17 +89,18 @@ sealed partial class MacLibrary : IDisposable
 
     async Task SelectServer(string id,CancellationToken ct,bool? remoteOnly=null)
     {
-        var server = servers.Single(s => s.Str("clientIdentifier") == id);
+        var server = servers.FirstOrDefault(s => s.Str("clientIdentifier") == id) ?? throw new IOException("The saved Plex server is unavailable.");
         candidate?.Dispose();
         candidate = await account.Connect(server,ct,remoteOnly);
+        selectedRoute = remoteOnly;
         machine = id;
-        candidateOwned = server["owned"]?.GetValue<bool>()==true;
+        candidateOwned = server.Str("owned").ToLowerInvariant() is "true" or "1";
         candidateOwner = server["canDelete"]?.GetValue<bool>() == true;
         sections = (await candidate.Call("/library/sections",ct:ct)).Items("Directory").Where(l => l.Str("type") == "artist").ToArray();
     }
     void SelectLibrary(string id)
     {
-        var section = sections.Single(s => s.Str("key") == id);
+        var section = sections.FirstOrDefault(s => s.Str("key") == id) ?? throw new IOException("The music library is unavailable.");
         libraryTitle = section.Str("title");
         var importRoots = MusicImport.Roots(section);
         api?.Dispose(); api = candidate; candidate = null;
@@ -106,12 +111,18 @@ sealed partial class MacLibrary : IDisposable
         browse=session;
         editor = null; lastEdit = null; pending = null; remote?.Relay.Dispose(); remote = null; cover = null; albumCover = null; detailCover = null;
         radioStations.Clear(); radioChoices.Clear(); selectedRadio = null;
+        rememberConnection?.Invoke();
+        rememberConnection=null;
+        if(selectedRoute is bool route)account.SaveRoute(machine,route);
+        selectedRoute=null;
+        store.Set(scope.Key,"libraryTitle",libraryTitle);
         store.Set("installation","lastScope",JsonSerializer.Serialize(scope));
     }
     async Task Demo(CancellationToken ct)
     {
         candidate?.Dispose();
         candidate = new Plex(new Uri("http://127.0.0.1:32491"),account.Identifier,"fixture-only");
+        selectedRoute=null;rememberConnection=null;
         if ((await candidate.Call("/identity",ct:ct)).Str("machineIdentifier") != "mixamp-demo") throw new IOException("Demo server unavailable.");
         sections = (await candidate.Call("/library/sections",ct:ct)).Items("Directory").ToArray();
         machine = "mixamp-demo"; user = "demo"; candidateOwned = candidateOwner = true; SelectLibrary("1");
@@ -226,7 +237,7 @@ sealed partial class MacLibrary : IDisposable
         await gate.WaitAsync(ct);
         try
         {
-            if(r.Action is "library" or "demo" or "reconnect")await cast.Control("stop");
+            if(r.Action=="library" || r.Action=="demo" && fixtureHost)await cast.Control("stop");
             switch(r.Action)
             {
                 case "castStart":
@@ -240,22 +251,28 @@ sealed partial class MacLibrary : IDisposable
                     if (scope.Account == "demo" && scope.Server == "mixamp-demo") await Demo(ct);
                     else
                     {
-                        (string AccountId, JsonNode[] Servers) discovery;
-                        try { discovery = await account.Discover(ct,r.Action=="reconnect"); }
-                        catch (PlexSignInRequired) when (r.Action=="resume") { return new { needsSignIn=true }; }
-                        if (r.Action == "resume" && discovery.AccountId != scope.Account) return new { needsSignIn=true };
-                        user = discovery.AccountId; servers = discovery.Servers;
-                        await SelectServer(scope.Server,ct); SelectLibrary(scope.Library);
+                        PlexDiscovery discovery;
+                        try { discovery = await account.DiscoverSaved(scope,r.Action=="reconnect",ct); }
+                        catch(PlexSignInRequired) when(r.Action=="resume") { return new { needsSignIn=true }; }
+                        user=discovery.AccountId;servers=discovery.Servers;rememberConnection=discovery.Remember;
+                        await SelectServer(scope.Server,ct,r.Action=="reconnect" ? r.Value=="remote" : null);
+                        if(!sections.Any(s=>s.Str("key")==scope.Library))throw new IOException("The saved music library is unavailable.");
+                        if(r.Action=="reconnect")await cast.Control("stop");
+                        SelectLibrary(scope.Library);
                     }
                     return new { warning=keychain.SaveWarning ?? profileKeychain.SaveWarning, canDelete=owner, libraryTitle, scope=scope.Key };
                 case "connect":
-                    owner = false; pending = null; candidateOwner = false; servers = []; sections = [];
-                    (user,servers) = await account.Discover(ct,freshLogin:r.Value=="fresh");
-                    return servers.Select(s => new { id=s.Str("clientIdentifier"), name=s.Str("name") });
+                    var found=await account.Discover(ct,freshLogin:r.Value=="fresh");
+                    user=found.AccountId;servers=found.Servers;sections=[];rememberConnection=found.Remember;
+                    return servers.Select(s => new { id=s.Str("clientIdentifier"), name=s.Str("name"), remote=account.RemoteOnly(s.Str("clientIdentifier")) });
+                case "endConnect":
+                    candidate?.Dispose();candidate=null;rememberConnection=null;selectedRoute=null;servers=[];sections=[];return true;
+                case "connectionInfo":
+                    return new {saved=scope.Library.Length>0, name=store.Get(scope.Key,"libraryTitle")??libraryTitle, remote=account.RemoteOnly(scope.Server)};
                 case "server":
                     await SelectServer(r.Id,ct,r.Value=="remote"); return sections.Select(s => new { id=s.Str("key"), name=s.Str("title") });
                 case "library": SelectLibrary(r.Id); return new { warning=keychain.SaveWarning ?? profileKeychain.SaveWarning, canDelete=owner, libraryTitle, scope=scope.Key };
-                case "demo": await Demo(ct); return new { canDelete=owner, libraryTitle, scope=scope.Key };
+                case "demo" when fixtureHost: await Demo(ct); return new { canDelete=owner, libraryTitle, scope=scope.Key };
                 case "shuffleCollection":
                     return await Library.ShuffleCollection(store,r.Value,r.Id,ct);
                 case "shuffleQueue":
@@ -278,11 +295,6 @@ sealed partial class MacLibrary : IDisposable
                     editorId = Guid.NewGuid().ToString();
                     return new { id=editorId, fields=editor.Fields,
                         fileTags=editor.Tracks.All(t=>t.Parts.Length==1 && TagEditor.Supported(t.FilePath)) };
-                case "checkEditedArtist":
-                    var edit = lastEdit;
-                    if (edit?.Artist == null || edit.Id != r.Id) throw new IOException("This edit is no longer active. Sync the library.");
-                    var check = await edit.Metadata.VerifyArtist(edit.Artist,edit.Paths,wait:false);
-                    return new { message=edit.FileResult+" "+check.Message, pending=!check.Confirmed, steps=edit.Steps() };
                 case "saveMetadata": return await SaveEdit(r,files:false);
                 case "sonic":
                     var similar = await Library.StartRadio(new("sonic","","Sonic radio"),[r.Id],null);
@@ -330,8 +342,9 @@ sealed partial class MacLibrary : IDisposable
                 case "readCue": return await Library.PlaybackCue(store,await Fresh(r.Id));
                 case "editFile":
                     var edited=await Fresh(r.Id);
-                    await SaveFileTags([edited],new(){{r.Value,r.Extra}});
-                    return true;
+                    var fileEditor=await TrackMetadata.Open(api!,scope,[edited.Id]);
+                    editor=fileEditor;editorId=Guid.NewGuid().ToString();
+                    return await SaveEdit(new Request("saveFileMetadata",editorId,JsonSerializer.Serialize(new Dictionary<string,string>{{r.Value,r.Extra}})),files:true);
                 case "saveFileMetadata": return await SaveEdit(r,files:true);
                 case "title":
                     var song=await Fresh(r.Id); var title=Required(r.Value);
@@ -363,7 +376,7 @@ sealed partial class MacLibrary : IDisposable
                 case "history": return new { undo=store.HistoryName(scope,false), redo=store.HistoryName(scope,true) };
                 case "apply":
                     if (pending == null || r.Id != planId) throw new IOException("Review this action again.");
-                    var action=pending; pending=null; await action(); return true;
+                    var action=pending; pending=null; return await action();
                 case "undo":
                 case "redo": return ReviewHistory(r.Action == "redo");
                 default: throw new IOException("Unknown action.");
@@ -371,14 +384,14 @@ sealed partial class MacLibrary : IDisposable
         }
         finally { gate.Release(); }
     }
-    async Task SaveFileTags(IEnumerable<Track> tracks, Dictionary<string,string> tags,EditActivity? activity=null)
+    async Task SaveFileTags(IEnumerable<Track> tracks, Dictionary<string,string> tags,EditActivity activity)
     {
         if (tags.Count == 0) return;
-        if (activity == null) EnsureFolders(tracks);
         var moves = ArtistRelocation.Plan(store,scope,tracks,tags.GetValueOrDefault("ARTIST"),tags.GetValueOrDefault("ALBUMARTIST"));
         var batch = Guid.NewGuid().ToString();
         int written = 0;
-        bool moved = false, failed = false;
+        var scan = new List<string>();
+        bool failed = false;
         try
         {
             foreach (var original in tracks)
@@ -389,17 +402,16 @@ sealed partial class MacLibrary : IDisposable
                     throw new IOException("Recording changed. Reopen Edit.");
                 var move = moves.GetValueOrDefault(fresh.Id);
                 await WriteFileTags(fresh,tags,batch,move,activity);
-                moved |= move != null || tags.ContainsKey("ALBUMARTIST");
+                if(move!=null || tags.ContainsKey("ALBUMARTIST"))scan.AddRange([move?.To ?? fresh.FilePath,fresh.FilePath]);
                 written++;
             }
         }
         catch (Exception ex) { failed = true; throw new IOException($"{written} files updated. {ex.Message}",ex); }
         finally
         {
-            if (moved)
+            if (scan.Count>0)
             {
-                activity?.Report("Asking Plex to scan the music library…");
-                try { await Rescan(); }
+                try { await MovedFiles.Scan(api!,scope,scan,activity.Report); }
                 catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException)
                 {
                     string message = "Could not request the Plex scan. Run Scan Library Files in Plex. "+ex.Message;
@@ -462,7 +474,7 @@ sealed partial class MacLibrary : IDisposable
         if (t.LibraryId != scope.Library) throw new IOException("Select a track in the connected library.");
         return t;
     }
-    object Plan(string title, List<string> lines,Func<Task> action)
+    object Plan(string title, List<string> lines,Func<Task<object>> action)
     {
         planId=Guid.NewGuid().ToString("N"); pending=action;
         return new {id=planId,title,lines};
@@ -484,12 +496,28 @@ sealed partial class MacLibrary : IDisposable
         if(r.Id=="delete")
         {
             if(api==null) throw new IOException("Connect to Plex first.");
-            if(!owner) { await account.AuthorizeDeletion(scope,ct); owner=true; }
             var deletion=new Deletion(api,scope,owner);
             List<DeletionReview> reviews=[];
             foreach(var id in ids) reviews.Add(await deletion.Review(id));
             return Plan("Permanently delete the selected tracks and their files?",reviews.SelectMany(d=>d.Track.Parts.Select(p=>p.File)).ToList(),async()=>{
-                foreach(var d in reviews) if(!await deletion.Commit(d)) throw new IOException("Plex still reports the track.");
+                var deleted=new HashSet<string>();
+                string? error=null;
+                foreach(var d in reviews)
+                {
+                    try
+                    {
+                        if(!await deletion.Commit(d))throw new IOException("Plex still reports the track.");
+                        deleted.Add(d.Track.Id);
+                    }
+                    catch(Exception ex) when(ex is IOException or HttpRequestException or OperationCanceledException)
+                    {
+                        error=$"Couldn’t confirm deletion of “{d.Track.Title}”. {ex.Message}";
+                        break;
+                    }
+                }
+                await browse!.Library.RemoveDeletedTracks(deleted);
+                if(deleted.Count>0)store.ClearLaunchSongs(scope);
+                return new {deleted,error};
             });
         }
         if(r.Id is not ("rename" or "organize")) throw new ArgumentException();
@@ -525,6 +553,8 @@ sealed partial class MacLibrary : IDisposable
         if(moves.Count==0) throw new IOException("Files already have the requested paths.");
         return Plan(r.Id=="rename"?"Rename file":"Organize by artist",moves.Select(m=>m.Source+" → "+m.Target).ToList(),async()=>{
             string batch=Guid.NewGuid().ToString();
+            var committed=new List<FileMove>();
+            MoveCheck? check=null;
             try
             {
                 foreach(var m in moves)
@@ -538,12 +568,22 @@ sealed partial class MacLibrary : IDisposable
                     var entry=store.Remember(scope,batch,r.Id=="rename"?"Rename file":"Organize by artist",new(m.Track,"Move",m.Track.FilePath,m.To,hash,hash,m.Source,m.Target));
                     try { File.Move(m.Source,m.Target,false); }
                     catch { if(File.Exists(m.Source))store.Forget(scope,entry); throw; }
+                    committed.Add(new(m.Track,m.To));
                 }
             }
-            finally { await Rescan(); }
+            finally
+            {
+                if(committed.Count>0)
+                {
+                    await MovedFiles.Scan(api!,scope,committed.SelectMany(m=>new[]{m.Destination,m.Original.FilePath}));
+                    check=await MovedFiles.Verify(api!,scope,committed);
+                    await browse!.Library.UpdateArtistIndex(check.Updated);
+                }
+            }
+            if(check?.Confirmed==false)throw new IOException($"Moved {committed.Count} file(s). "+check.Message);
+            return true;
         });
     }
-    Task Rescan() => api!.Call("/library/sections/"+Plex.E(scope.Library)+"/refresh");
     object ReviewHistory(bool redo)
     {
         var steps=store.LastChanges(scope, redo);
@@ -551,54 +591,68 @@ sealed partial class MacLibrary : IDisposable
         if(steps.Count==0) throw new IOException($"No changes to {action.ToLowerInvariant()}.");
         return Plan(action+" "+steps[0].Name,steps.Select(s=>s.Change.Type=="Move"?s.Change.To+" → "+s.Change.From:s.Change.Track.Title).ToList(),async()=>{
             EnsureFolders(steps.Where(s => s.Change.Type is "Move" or "Tags").Select(s => s.Change.Track));
-            foreach(var s in steps)
+            var scan=new List<string>();
+            var moves=new List<FileMove>();
+            try
             {
-                var c=s.Change;
-                if(c.Type=="Move")
+                foreach(var s in steps)
                 {
-                    string original=Local(c.From),moved=Local(c.To);
-                    if(original!=c.SourcePath||moved!=c.TargetPath) throw new IOException("Mount mapping changed.");
-                    if(File.Exists(moved))
+                    var c=s.Change;
+                    if(c.Type=="Move")
                     {
-                        if(Path.Exists(original)||Replacement.Digest(moved)!=c.After) throw new IOException("The moved file changed or its original path is occupied.");
-                        Directory.CreateDirectory(Path.GetDirectoryName(original)!); File.Move(moved,original,false);
+                        string original=Local(c.From),moved=Local(c.To);
+                        if(original!=c.SourcePath||moved!=c.TargetPath) throw new IOException("Mount mapping changed.");
+                        if(File.Exists(moved))
+                        {
+                            if(Path.Exists(original)||Replacement.Digest(moved)!=c.After) throw new IOException("The moved file changed or its original path is occupied.");
+                            Directory.CreateDirectory(Path.GetDirectoryName(original)!); File.Move(moved,original,false);
+                        }
+                        else if(Replacement.Digest(original)!=c.Before) throw new IOException("Cannot verify original file.");
                     }
-                    else if(Replacement.Digest(original)!=c.Before) throw new IOException("Cannot verify original file.");
-                }
-                else if(c.Type=="Cue")
-                {
-                    var previous=JsonSerializer.Deserialize<Cue>(c.Before)!;
-                    var next=JsonSerializer.Deserialize<Cue>(c.After)!;
-                    var actual=await Library.PlaybackCue(store,c.Track);
-                    if(actual!=previous && actual!=next)throw new IOException("Playback range changed after this edit.");
-                    store.SaveCue(scope,c.Track,previous);
-                }
-                else if(c.Type=="Tags")
-                {
-                    var original=Local(c.From);
-                    if(original!=c.SourcePath || Path.GetDirectoryName(c.To)!=Path.GetDirectoryName(original) || new FileInfo(c.To).LinkTarget!=null)
-                        throw new IOException("Backup mapping changed.");
-                    var hash=Replacement.Digest(original);
-                    if(hash!=c.Before)
+                    else if(c.Type=="Cue")
                     {
-                        if(hash!=c.After||Replacement.Digest(c.To)!=c.Before)throw new IOException("File or backup changed after editing.");
-                        var opposite=c.Reverse().To;
-                        if(Path.GetDirectoryName(opposite)!=Path.GetDirectoryName(original)||Path.Exists(opposite)||new FileInfo(opposite).LinkTarget!=null)
-                            throw new IOException("The history backup path is occupied.");
-                        File.Replace(c.To,original,opposite);
+                        var previous=JsonSerializer.Deserialize<Cue>(c.Before)!;
+                        var next=JsonSerializer.Deserialize<Cue>(c.After)!;
+                        var actual=await Library.PlaybackCue(store,c.Track);
+                        if(actual!=previous && actual!=next)throw new IOException("Playback range changed after this edit.");
+                        store.SaveCue(scope,c.Track,previous);
                     }
+                    else if(c.Type=="Tags")
+                    {
+                        var original=Local(c.From);
+                        if(original!=c.SourcePath || Path.GetDirectoryName(c.To)!=Path.GetDirectoryName(original) || new FileInfo(c.To).LinkTarget!=null)
+                            throw new IOException("Backup mapping changed.");
+                        var hash=Replacement.Digest(original);
+                        if(hash!=c.Before)
+                        {
+                            if(hash!=c.After||Replacement.Digest(c.To)!=c.Before)throw new IOException("File or backup changed after editing.");
+                            var opposite=c.Reverse().To;
+                            if(Path.GetDirectoryName(opposite)!=Path.GetDirectoryName(original)||Path.Exists(opposite)||new FileInfo(opposite).LinkTarget!=null)
+                                throw new IOException("The history backup path is occupied.");
+                            File.Replace(c.To,original,opposite);
+                        }
+                    }
+                    else if(c.Type=="Metadata") await TrackMetadata.Restore(api!,scope,c);
+                    else if(c.Type=="Title")
+                    {
+                        var t=await Fresh(c.Track.Id);
+                        if(t.Identity!=c.Track.Identity||t.Title!=c.Before&&t.Title!=c.After) throw new IOException("Track changed after this edit.");
+                        if(t.Title!=c.Before)await api!.SetFields(scope.Library,t,new(){["title"]=c.Before});
+                    }
+                    else throw new IOException("Unknown undo operation.");
+                    if(c.Type=="Tags")scan.Add(c.From);
+                    if(c.Type=="Move"){scan.AddRange([c.From,c.To]);moves.Add(FileMove.Reversing(c));}
+                    store.CompleteChange(scope,s,redo);
                 }
-                else if(c.Type=="Metadata") await TrackMetadata.Restore(api!,scope,c);
-                else if(c.Type=="Title")
-                {
-                    var t=await Fresh(c.Track.Id);
-                    if(t.Identity!=c.Track.Identity||t.Title!=c.Before&&t.Title!=c.After) throw new IOException("Track changed after this edit.");
-                    if(t.Title!=c.Before)await api!.SetFields(scope.Library,t,new(){["title"]=c.Before});
-                }
-                else throw new IOException("Unknown undo operation.");
-                store.CompleteChange(scope,s,redo);
             }
-            if(steps.Any(s=>s.Change.Type is "Move" or "Tags")) await Rescan();
+            finally { await MovedFiles.Scan(api!,scope,scan); }
+            if(moves.Count>0)
+            {
+                var check=await MovedFiles.Verify(api!,scope,moves);
+                await browse!.Library.UpdateArtistIndex(check.Updated);
+                if(!check.Confirmed)throw new IOException("Files restored. "+check.Message);
+            }
+            return true;
         });
     }
     public async Task Audio(string name,HttpContext context)

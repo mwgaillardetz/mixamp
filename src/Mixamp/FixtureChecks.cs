@@ -13,7 +13,7 @@ public partial class MainWindow
         {
             if (phase == "seed")
             {
-                await vm.Run("Demo");
+                await vm.ConnectFixture();
                 raw.Add(new { syncMs = clock.Elapsed.TotalMilliseconds });
             }
             else
@@ -90,7 +90,7 @@ public partial class MainWindow
                 if (phase.StartsWith("scroll-", StringComparison.Ordinal))
                 {
                     Apply(phase == "scroll-amp" ? "Bitstream 98" : "Silver Halide");
-                    var syncing = vm.Run("Demo");
+                    var syncing = vm.ConnectFixture();
                     while (vm.Status != "Syncing music library…" && !syncing.IsCompleted)
                         await Task.Delay(20);
                     await Task.Delay(250);
@@ -270,7 +270,7 @@ public partial class MainWindow
         try
         {
             Directory.CreateDirectory(destination);
-            await vm.Run("Demo");
+            await vm.ConnectFixture();
             if (Songs.Items.Count == 0)
                 throw new IOException("No demo rows realized.");
             if(vm.SortColumn!=nameof(Track.Artist) || vm.Descending ||

@@ -267,16 +267,25 @@ const fontChoices={ubuntu:"Ubuntu",barlow:"Barlow",atkinson:"Atkinson Hyperlegib
 function applyFont(key){
   document.documentElement.dataset.font=Object.hasOwn(fontChoices,key)?key:"ubuntu";
 }
-function ask(title,{value,choices,lines,confirmLabel="Continue"}={}){
+function ask(title,{value,choices,lines,connection=false,confirmLabel="Continue"}={}){
   const dlg=$("review"),body=$("reviewBody"); body.replaceChildren();dlg.querySelector("h2").textContent=title;
-  let control;
+  let control,remote;
+  if(choices && lines?.length){const note=document.createElement("p");note.textContent=lines.join("\n");body.append(note);}
   if(choices){if(!choices.length)throw Error("No entries available.");control=document.createElement("select");
     for(const c of choices)control.add(new Option(c.name,c.id));body.append(control);}
   else if(value!==undefined){control=document.createElement("input");control.value=value;body.append(control);}
   else body.textContent=(lines||[]).join("\n\n");
+  if(connection){
+    const label=document.createElement("label");label.className="connectionRoute";
+    control.setAttribute("aria-label",title);
+    remote=document.createElement("input");remote.type="checkbox";
+    label.append(remote,"Remote only");body.append(label);
+    const update=()=>{const route=choices[control.selectedIndex].remote;label.hidden=route===undefined;remote.checked=route===true;};
+    control.onchange=update;update();
+  }
   $("confirm").textContent=confirmLabel;dlg.showModal();control?.focus();if(control?.select)control.select();
   return new Promise((resolve,reject)=>{
-    const close=ok=>{dlg.oncancel=null;dlg.close();$("confirm").textContent="Continue";ok?resolve(control?control.value:true):reject(Error("Canceled"));};
+    const close=ok=>{dlg.oncancel=null;dlg.close();$("confirm").textContent="Continue";ok?resolve(connection?{id:control.value,remote:remote.checked}:control?control.value:true):reject(Error("Canceled"));};
     $("confirm").onclick=()=>close(true);$("cancel").onclick=()=>close(false);dlg.oncancel=e=>{e.preventDefault();close(false);};
     if(control)control.onkeydown=e=>{if(e.key==="Enter")close(true);};
   });
@@ -714,12 +723,19 @@ async function refreshAlbum(track){
   }catch(error){if(request===albumRequest)status.textContent="Couldn’t load the artwork. Close and reopen to retry.";}
 }
 $("cover").onclick=$("album").onclick=()=>{albumExpanded=!albumExpanded;refreshAlbum(albumTrack);};
+let openingTrack=null;
+function clearLocalPlayer(){
+  audio.pause();audio.removeAttribute("src");audio.load();playing=null;clipEnd=null;
+  $("now").textContent=$("now").title="Ready to play";$("by").textContent=$("by").title="";
+  showCover(null);refreshAlbum(null);updateTransport(false);showPosition(0,0);
+  if(navigator.mediaSession)navigator.mediaSession.metadata=null;
+}
 async function start(track){
   if(castDevice)await castControl("stop");
   const seq=++sequence;
   opening?.abort();
   const controller=new AbortController(),signal=controller.signal;
-  opening=controller;
+  opening=controller;openingTrack=track;
   audio.pause();audio.removeAttribute("src");audio.load();playing=null;clipEnd=null;
   seekPreview=false;showPosition(0,0);
   $("now").textContent=$("now").title=track.title;
@@ -737,7 +753,7 @@ async function start(track){
     if(!track.offlineScope && !connected)throw Error("Open Downloads to play saved music offline.");
     const data=await call(track.offlineScope?"prepareDownload":"prepare",{id:track.id,extra:track.offlineScope||""},signal);
     signal.throwIfAborted();
-    playing=data.track;clipEnd=data.cue.end==null?null:data.cue.end/1000;
+    playing=track.offlineScope?{...data.track,offlineScope:track.offlineScope}:data.track;clipEnd=data.cue.end==null?null:data.cue.end/1000;
     audio.onloadedmetadata=()=>{
       if(seq!==sequence)return;
       if(data.cue.start!=null)audio.currentTime=data.cue.start/1000;
@@ -760,11 +776,9 @@ async function start(track){
   catch(e){
     if(seq!==sequence)return;
     controller.abort();
-    audio.pause();audio.removeAttribute("src");audio.load();playing=null;clipEnd=null;
-    $("now").textContent=$("now").title="Ready to play";$("by").textContent=$("by").title="";
-    showCover(null);refreshAlbum(null);updateTransport(false);
+    clearLocalPlayer();
     throw signal.reason==="timeout"?Error("Plex took too long to start this track. Press Play to retry."):e;
-  }finally{clearTimeout(timer);if(opening===controller)opening=null;}
+  }finally{clearTimeout(timer);if(opening===controller){opening=null;openingTrack=null;}}
 }
 let shuffleOn=false, shuffleBusy=false, playbackRange=null, naturalQueue=null;
 let queueStep=Promise.resolve();
@@ -1287,36 +1301,65 @@ async function review(action){
   if(action==="organize"){value=await ask("Artist folders",{choices:[{id:"album",name:"Album artist"},{id:"track",name:"Track artist"},{id:"custom",name:"One artist folder"}]});
     if(value==="custom")extra=await ask("Artist folder name",{value:items[0].artistDisplay});}
   if(action==="delete")return deleteFromLibrary(ids);
-  await apply(await call("review",{id:action,ids,value,extra}));
+  const plan=await call("review",{id:action,ids,value,extra});
+  await ask(plan.title,{lines:plan.lines});
+  try{await call("apply",{id:plan.id});}finally{await refreshEditedTracks(false);}
 }
 async function deleteFromLibrary(ids){
-  const plan=await call("review",{id:"delete",ids});
-  await ask(plan.title,{lines:plan.lines,confirmLabel:"Delete from library"});
-  await call("apply",{id:plan.id});
-  $("status").textContent=ids.length===1?"Deleted 1 track from the Plex library.":"Deleted "+ids.length+" tracks from the Plex library.";
-  await refreshEditedTracks();
+  if(trackOperationBusy){$("editNotice").hidden=false;return;}
+  trackOperationBusy=true;
+  const scope=downloadScope;
+  try{
+    const plan=await call("review",{id:"delete",ids});
+    await ask(plan.title,{lines:plan.lines,confirmLabel:"Delete from library"});
+    const label=ids.length===1?"Deleting the selected track…":"Deleting "+ids.length+" selected tracks…";
+    beginTrackReport(label);
+    const result=await call("apply",{id:plan.id});
+    if(scope!==downloadScope)return;
+    const deleted=new Set(result.deleted);
+    const summary="Deleted "+deleted.size+(deleted.size===1?" track":" tracks")+" from the Plex library.";
+    if(deleted.size){
+      if(collectionTotal!==null)collectionTotal=Math.max(0,collectionTotal-deleted.size);
+      const keep=t=>t.offlineScope || !deleted.has(t.id);
+      const at=queue.slice(0,queueAt+1).filter(keep).length-1;
+      if(naturalQueue)naturalQueue=naturalQueue.filter(keep);
+      if(playbackRange)for(const id of deleted)playbackRange.deleted.add(id);
+      memberRequest?.abort();memberRequest=null;
+      if(members)members=members.filter(keep);
+      if((playing && !keep(playing)) || (openingTrack && !keep(openingTrack))){
+        ++sequence;opening?.abort();clearLocalPlayer();
+      }
+      replaceQueue(queue.filter(keep),at);
+      await refreshPlayerList();
+      if(ranged()){
+        const scroll=grid.scrollTop,view=radioView;
+        await refreshEditedTracks(false);
+        if(view===radioView)grid.scrollTop=scroll;
+      }
+    }
+    const message=result.error?summary+" "+result.error:summary;
+    showEditActivity(message,[...plan.lines,message]);
+    $("editActivity").open=!!result.error;
+  }catch(error){
+    if(error.message!=="Canceled"){
+      const message="Delete · "+error.message;
+      beginTrackReport(message);
+    }
+  }finally{trackOperationBusy=false;}
 }
 async function historyAction(action){await apply(await call(action));}
-let savingMetadata=false, lastEditId="";
+let trackOperationBusy=false;
 $("dismissEdit").onclick=()=>{
   $("editActivity").open=false;
   $("editNotice").hidden=true;
   grid.focus();
 };
 
-$("checkEdit").onclick=run(async()=>{
-  const id=lastEditId,button=$("checkEdit");
-  button.disabled=true;
-  try{
-    const result=await call("checkEditedArtist",{id});
-    if(id!==lastEditId)return;
-    showEditActivity(result.message,[...result.steps,result.message]);
-    button.hidden=!result.pending;
-    if(!result.pending)await refreshEditedTracks();
-  }catch(error){
-    if(id===lastEditId)showEditActivity("Couldn’t check Plex. "+error.message,[error.message]);
-  }finally{button.disabled=false;}
-});
+function beginTrackReport(message){
+  $("status").textContent="";
+  $("editNotice").hidden=false;$("editActivity").open=false;
+  showEditActivity(message,[message]);
+}
 
 function showEditActivity(summary,steps){
   const panel=$("editActivity");
@@ -1326,8 +1369,18 @@ function showEditActivity(summary,steps){
   }));
 }
 
-async function refreshEditedTracks(){
-  await call("refreshSongs");
+async function refreshEditedTracks(invalidate=true,updated){
+  if(updated){
+    if(playing && !playing.offlineScope && updated[playing.id]){
+      playing=updated[playing.id];refreshAlbum(playing);
+      if(!castDevice){$("now").textContent=$("now").title=playing.title;$("by").textContent=$("by").title=playing.artistDisplay;}
+    }
+    for(let i=0;i<queue.length;i++){
+      const t=queue[i],replacement=updated[t.id];
+      if(replacement && !t.offlineScope)queue[i]={...replacement,queueItem:t.queueItem,playlistItem:t.playlistItem};
+    }
+  }
+  if(invalidate)await call("refreshSongs");
   if(listId){
     const previous=playlistView,version=radioView;
     const fresh=await call("openPlaylist",{id:listId});
@@ -1339,12 +1392,12 @@ async function refreshEditedTracks(){
 }
 
 async function saveTrackEdit(action,id,patch,label){
-  $("editNotice").hidden=false;
-  savingMetadata=true;lastEditId=id;$("checkEdit").hidden=true;
+  if(trackOperationBusy)return;
+  trackOperationBusy=true;
   const start="Saving "+label+"…";
   const panel=$("editActivity");
-  panel.open=false;showEditActivity(start,[start]);
-  let timer,watching=true,steps=[];
+  beginTrackReport(start);
+  let timer,watching=true,steps=[],indexed=false,updated;
   async function poll(){
     try{
       const progress=await call("editProgress",{id});
@@ -1362,19 +1415,21 @@ async function saveTrackEdit(action,id,patch,label){
     }finally{
       watching=false;clearTimeout(timer);
     }
+    indexed=result.indexed;updated=result.updated;
     showEditActivity(result.message,[...result.steps,result.message]);
-    $("checkEdit").hidden=!result.pending;
+    if(result.pending)panel.open=true;
   }catch(error){
     try{steps=await call("editProgress",{id});}catch{ /* Keep the last received steps. */ }
     const summary="Couldn’t finish saving "+label+". "+error.message;
     showEditActivity(summary,[...steps,summary]);panel.open=true;
-  }finally{savingMetadata=false;}
-  try{await refreshEditedTracks();}
+  }
+  try{await refreshEditedTracks(!indexed,updated);}
   catch(error){$("status").textContent="Couldn’t refresh the track list. "+error.message;}
+  finally{trackOperationBusy=false;}
 }
 
 async function editMetadata(){
-  if(savingMetadata){$("editNotice").hidden=false;$("editActivity").open=true;return;}
+  if(trackOperationBusy){$("editNotice").hidden=false;$("editActivity").open=true;return;}
   const tracks=[...new Map((await chosen()).map(t=>[t.id,t])).values()];
   if(tracks.length>1)await ask(`Edit ${tracks.length} tracks?`,{lines:[`Any field you change will apply to all ${tracks.length} tracks.`]});
   const data=await call("metadata",{ids:tracks.map(t=>t.id)});
@@ -1481,7 +1536,7 @@ $("inspect").onclick=()=>setDetailsOpen($("inspector").hidden);
 function edits(){return [["Undo",()=>historyAction("undo")],["Redo",()=>historyAction("redo")],["Edit…",editMetadata],["Rename track title",async()=>{const t=await one();await call("title",{id:t.id,value:await ask("Track title",{value:t.title})});await reload();}],
   ["Edit file tags",async()=>{const t=await one();const tags={TITLE:"title",ARTIST:"artistDisplay",ALBUM:"album",ALBUMARTIST:"artist",GENRE:"genre"};
     const key=await ask("File tag",{choices:Object.keys(tags).map(k=>({id:k,name:k}))});
-    const value=await ask("Edit "+key.toLowerCase(),{value:t[tags[key]]||""});await call("editFile",{id:t.id,value:key,extra:value});await reload();}],
+    const value=await ask("Edit "+key.toLowerCase(),{value:t[tags[key]]||""});const editor=await call("metadata",{ids:[t.id]});await saveTrackEdit("saveFileMetadata",editor.id,{[key]:value},"“"+t.title+"”");}],
   ["Edit playback range",editRange],
   ["Rename file",()=>review("rename")],["Organize files by artist",()=>review("organize")],["Delete from library…",()=>review("delete")],
   ...(listId?[["Remove from playlist",async()=>{for(const t of await chosen())await call("removeEntry",{id:listId,value:t.playlistItem});await playlist({id:listId,name:section});}]]:[])];}
@@ -1512,68 +1567,47 @@ $("edit").onclick=run(async e=>{
 });
 tool("eq",()=>[...["Auto","Flat","Warm","Clarity","Punch"].map(m=>[(m===eqMode?"✓ ":"")+m,async()=>{eqMode=m;await call("setting",{id:"eq",value:m});await setTone();}]),["Custom…",customEq]]);
 let connecting=false;
-async function addPlexLibrary(fresh=false,remote=false){
+async function connectToPlex(reason=""){
   if(connecting)return;
-  connecting=true;$("addLibrary").disabled=true;
+  connecting=true;$("connectPlex").disabled=true;
   try{
-    $("status").textContent="Connecting to Plex… Complete sign-in in your browser if prompted.";
-    const servers=await call("connect",{value:fresh===true?"fresh":""});
-    if(!servers.length)throw Error("This Plex account has no available servers.");
-    $("status").textContent="Choose your Plex server.";
-    const id=await ask("Choose your Plex server",{choices:servers});
-    $("status").textContent="Finding music libraries…";
-    const libraries=await call("server",{id,value:remote?"remote":"auto"});
-    if(!libraries.length)throw Error("This server has no music libraries available to your account.");
-    const library=await ask("Choose your music library",{choices:libraries});
-    $("status").textContent="Loading your music library…";
-    const result=await call("library",{id:library});setSource(result);clearCastDevice();$("reconnect").hidden=true;await reload();
-    if(result.warning)$("status").textContent=result.warning;
+    if(reconnecting)await reconnecting;
+    const saved=await call("connectionInfo");
+    let result;
+    if(saved.saved){
+      const choice=await ask("Connect to Plex",{connection:true,lines:reason?[reason]:[],choices:[
+        {id:"open",name:saved.name?"Open "+saved.name:"Open saved library",remote:saved.remote},
+        {id:"change",name:"Change library…"}, {id:"switch",name:"Switch account…"}
+      ]});
+      if(choice.id==="open"){
+        $("status").textContent="Opening your saved Plex library…";
+        result=await call("reconnect",{value:choice.remote?"remote":"auto"});
+      }else result=await choosePlexLibrary(choice.id==="switch");
+    }else result=await choosePlexLibrary(false);
+    if(!result)throw Error("The saved library is unavailable.");
+    setSource(result);clearCastDevice();await reload();
+    $("status").textContent=result.warning || "Connected to "+result.libraryTitle+".";
   }catch(error){
     if(error.message!=="Canceled")throw error;
-    $("status").textContent="Library selection canceled.";
+    $("status").textContent="Connection canceled.";
   }finally{
-    connecting=false;$("addLibrary").disabled=false;
+    try{await call("endConnect");}
+    finally{connecting=false;$("connectPlex").disabled=false;}
   }
 }
-async function guideReconnect(reason=""){
-  if(connecting || connected)return;
-  connecting=true;
-  $("reconnect").hidden=false;
-  $("reconnect").disabled=$("addLibrary").disabled=true;
-  try{
-    for(;;){
-      if(reason){
-        connectionMessage="";updateBrowseActivity();
-        const next=await ask(reason,{choices:[
-          {id:"retry",name:"Retry the saved library"},
-          {id:"choose",name:"Sign in and choose a library"}
-        ]});
-        if(next==="choose"){
-          connecting=false;
-          await addPlexLibrary(true);
-          return;
-        }
-      }else{
-        await ask("Reconnect to Plex",{lines:["Continue to reopen your saved music library. Plex may ask you to sign in or choose your Home profile."]});
-      }
-      connectionMessage="Reconnecting to Plex…";updateBrowseActivity();
-
-      let result;
-      try{result=await call("reconnect");}
-      catch(error){reason=error.message;continue;}
-      if(!result){reason="The saved library is unavailable.";continue;}
-      setSource(result);clearCastDevice();
-      $("reconnect").hidden=true;await reload();
-      if(result.warning)$("status").textContent=result.warning;
-      return;
-    }
-  }finally{
-    if(!connected)connectionMessage="Reconnect to browse your Plex library.";
-    updateBrowseActivity();connecting=false;$("reconnect").disabled=$("addLibrary").disabled=false;
-  }
+async function choosePlexLibrary(switchAccount){
+  $("status").textContent="Connecting to Plex… Complete sign-in in your browser if prompted.";
+  const servers=await call("connect",{value:switchAccount?"fresh":""});
+  if(!servers.length)throw Error("This Plex account has no available servers.");
+  const server=await ask("Choose your Plex server",{choices:servers,connection:true});
+  $("status").textContent="Finding music libraries…";
+  const libraries=await call("server",{id:server.id,value:server.remote?"remote":"auto"});
+  if(!libraries.length)throw Error("This server has no music libraries available to your account.");
+  const id=libraries.length===1?libraries[0].id:await ask("Choose your music library",{choices:libraries});
+  $("status").textContent="Loading your music library…";
+  return call("library",{id});
 }
-$("reconnect").onclick=run(()=>guideReconnect());
-$("addLibrary").onclick=run(addPlexLibrary);
+$("connectPlex").onclick=run(()=>connectToPlex());
 let importing=false;
 async function importMusic(folderOnly=false){
   if(importing)return;
@@ -1591,10 +1625,9 @@ async function importMusic(folderOnly=false){
   }finally{importing=false;$("importMusic").disabled=!connected;}
 }
 $("importMusic").onclick=run(()=>importMusic());
-tool("library",()=>[["Add Plex Library",addPlexLibrary],["Connect remotely…",()=>addPlexLibrary(false,true)],["Downloads",()=>openDownloads()],["Download selected tracks",()=>downloadMusic()],["Import music…",()=>importMusic()],["Choose import folder…",()=>importMusic(true)],["Sign in with Plex…",()=>addPlexLibrary(true)],["Sync",async()=>{if(!connected)throw Error("Connect to Plex first.");await reload();}],
+tool("library",()=>[["Connect to Plex…",()=>connectToPlex()],["Downloads",()=>openDownloads()],["Download selected tracks",()=>downloadMusic()],["Import music…",()=>importMusic()],["Choose import folder…",()=>importMusic(true)],["Sync",async()=>{if(!connected)throw Error("Connect to Plex first.");await reload();}],
   ["File access settings…",()=>call("fileAccessSettings")],
-  ["New playlist",newList],
-  ["Demo",async()=>{setSource(await call("demo"));clearCastDevice();$("reconnect").hidden=true;await reload();}]]);
+  ["New playlist",newList]]);
 const textSizes=["85","100","115","130"];
 let textSize="100";
 function applyTextSize(value){
@@ -1754,12 +1787,11 @@ run(async()=>{const config=await call("config");themes=config.themes;glassWanted
   }).catch(error=>{needsReconnect=true;reason=restore.signal.aborted?"Plex is taking longer than expected to reconnect.":error.message;});
   try{await reconnecting;}finally{clearTimeout(timeout);reconnecting=null;connectionMessage="";updateBrowseActivity();}
   if(needsReconnect && config.hasDownloads){
-    $("reconnect").hidden=false;
     if(inSongs())await openDownloads();
     $("status").textContent="Plex is offline. Downloaded music is available.";
     return;
   }
-  if(needsReconnect){await guideReconnect(reason);return;}
+  if(needsReconnect){await connectToPlex(reason||"Sign in to reopen your saved library.");return;}
   if(connected && inSongs()){
     const cachedSelection=[...selection].map(i=>[i,trackAt(i)?.id]);
     const generation=songRequest;

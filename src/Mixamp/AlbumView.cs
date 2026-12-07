@@ -159,14 +159,14 @@ public partial class MainWindow
         {
             if (members == null)
             {
-                if (memberRequest != null || memberFailed || vm.Api is not {} api) return;
+                if (memberRequest != null || memberFailed || vm.Api == null) return;
                 PlayerRows.ItemsSource = null;
                 PlayerListMessage.Text = "Loading album tracks…";
                 using var request = new CancellationTokenSource();
                 memberRequest = request;
                 try
                 {
-                    var songs = await new Library(api, vm.Scope).ReadAlbumSongs(key.PlayingAlbumId, request.Token);
+                    var songs = await vm.Library.ReadAlbumSongs(key.PlayingAlbumId, request.Token);
                     if (memberRequest != request) return;
                     members = songs;
                 }

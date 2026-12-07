@@ -8,12 +8,16 @@ public sealed record PlayerTheme(string Name, string Description, ThemePalette P
 public static class ThemeCatalog
 {
     public const string Clicktunes = "Clicktunes";
+    public const string ClicktunesDark = "Clicktunes Dark";
 
     public static IReadOnlyList<PlayerTheme> All { get; } =
     [
         new(Clicktunes, "XP-era iTunes · silver controls, blue-gray library stripes and a cream LCD", new(
             "#EEEEEF", "#DBDFE8", "#FFFFFF", "#F3F6FB", "#202124", "#4C5159",
             "#1467B7", "#C3D7EB", "#B4B6BA", "#EFEFF1", "#A1A2A6")),
+        new(ClicktunesDark, "Graphite controls, slate library stripes and a dim olive LCD", new(
+            "#24272C", "#272D35", "#1A1D22", "#22272F", "#EEF1F5", "#B6BFCB",
+            "#89BAF2", "#334B65", "#48505B", "#454A52", "#292D33")),
         new("Silver Halide", "Brushed silver with cool teal detailing", new(
             "#F4F5F3", "#E7EAE8", "#FAFBFA", "#EFF2F1", "#162A30", "#52646A",
             "#16696B", "#CEDDD9", "#CAD1CE", "#F8F9F8", "#CDD3D0")),

@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using System.Collections.Concurrent;
 
 namespace Mixamp.Core;
 
@@ -31,6 +32,11 @@ public sealed partial class Library
         if(column.Equals("artist",StringComparison.OrdinalIgnoreCase) || column.Equals("artistDisplay",StringComparison.OrdinalIgnoreCase))
             return await ArtistPage(path.Replace($"sort={field}:{(descending?"desc":"asc")}","sort=id"),offset,
                 column.Equals("artistDisplay",StringComparison.OrdinalIgnoreCase),descending,ct).ConfigureAwait(false);
+        return await ReadVisiblePage(path,offset,start=>ReadSongsPage(path,column,start,ct)).ConfigureAwait(false);
+    }
+
+    async Task<SongPage> ReadSongsPage(string path,string column,int offset,CancellationToken ct)
+    {
         List<Track> tracks=[];
         int? total=null;
         while(tracks.Count<SongPage.Size)
@@ -61,13 +67,112 @@ public sealed partial class Library
         public readonly string Path=path;
         public readonly int Version=version;
         public readonly DateTime Built=DateTime.UtcNow;
+        public bool JustEdited;
         public readonly List<ArtistRow> Rows=rows;
         public readonly Dictionary<(bool Performer,bool Descending),string[]> Orders=[];
+
+        public void Remove(IReadOnlySet<string> deleted)
+        {
+            JustEdited=true;
+            if(Rows.RemoveAll(row=>deleted.Contains(row.Id))==0)return;
+            foreach(var key in Orders.Keys.ToArray())
+                Orders[key]=Orders[key].Where(id=>!deleted.Contains(id)).ToArray();
+        }
     }
     ArtistIndex? libraryArtists, filteredArtists;
+    // A metadata DELETE can be confirmed before every Plex listing drops its row.
+    readonly ConcurrentDictionary<string,byte> deletedIds=new();
+    readonly ConcurrentDictionary<string,ConcurrentDictionary<int,byte>> stalePages=new();
+    internal bool IsDeleted(string id)=>deletedIds.ContainsKey(id);
+
+    internal async Task<SongPage> ReadVisiblePage(string view,int offset,Func<int,Task<SongPage>> read)
+    {
+        if(deletedIds.IsEmpty)
+        {
+            var initial=await read(offset).ConfigureAwait(false);
+            if(deletedIds.IsEmpty || !initial.Tracks.Any(t=>IsDeleted(t.Id)))return initial;
+        }
+        stalePages.TryGetValue(view,out var stale);
+        int CountDeleted(int start,SongPage page)
+        {
+            int count=page.Tracks.Count(t=>IsDeleted(t.Id));
+            if(count>0)
+            {
+                stale??=stalePages.GetOrAdd(view,_=>new());
+                stale.TryAdd(start,0);
+            }
+            else stale?.TryRemove(start,out _);
+            return count;
+        }
+
+        // Deleted rows shift visible offsets. Recheck only pages that previously
+        // contained such rows, so scrolling far down never scans the intervening library.
+        int skipped=0;
+        if(stale!=null)
+            foreach(var start in stale.Keys.Order())
+            {
+                if((long)start+SongPage.Size>(long)offset+skipped)break;
+                skipped+=CountDeleted(start,await read(start).ConfigureAwait(false));
+            }
+        int rawOffset=checked(offset+skipped);
+        int position=rawOffset-rawOffset%SongPage.Size;
+        int skipInPage=rawOffset-position;
+        List<Track> rows=[];
+        while(true)
+        {
+            var page=await read(position).ConfigureAwait(false);
+            skipped+=CountDeleted(position,page);
+            rows.AddRange(page.Tracks.Where(t=>!IsDeleted(t.Id)).Skip(skipInPage).Take(SongPage.Size-rows.Count));
+            if(!page.More)
+            {
+                int total=Math.Max(0,(page.Total ?? checked(position+page.Tracks.Count))-skipped);
+                return new(rows,total,(long)offset+rows.Count<total);
+            }
+            if(rows.Count==SongPage.Size)
+                return new(rows,stale is {IsEmpty:false} ? null : page.Total,true);
+            if(page.Tracks.Count!=SongPage.Size)throw new IOException("Plex returned an incomplete track list.");
+            skipInPage=Math.Max(0,skipInPage-page.Tracks.Count(t=>!IsDeleted(t.Id)));
+            position=checked(position+page.Tracks.Count);
+        }
+    }
     int artistVersion;
     public event Action<int,int?>? ArtistIndexProgress;
     public void InvalidateArtistIndex() => Interlocked.Increment(ref artistVersion);
+
+    public async Task RemoveDeletedTracks(IReadOnlySet<string> deleted)
+    {
+        if(deleted.Count==0)return;
+        await artistGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            foreach(var id in deleted)deletedIds.TryAdd(id,0);
+            libraryArtists?.Remove(deleted);
+            filteredArtists?.Remove(deleted);
+        }
+        finally { artistGate.Release(); }
+    }
+
+    public async Task UpdateArtistIndex(IReadOnlyDictionary<string,Track> changes)
+    {
+        if(changes.Count==0)return;
+        await artistGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            filteredArtists=null;
+            // Plex can assign a new rating key while moving a track. An older list
+            // response must not restore the retired key after the replacement is deleted.
+            foreach(var (id,replacement) in changes)
+                if(id!=replacement.Id)deletedIds.TryAdd(id,0);
+            if(libraryArtists is not {} index)return;
+            var ids=changes.Keys.Concat(changes.Values.Select(t=>t.Id)).ToHashSet();
+            index.Rows.RemoveAll(row=>ids.Contains(row.Id));
+            foreach(var t in changes.Values.DistinctBy(t=>t.Id).Where(t=>!IsDeleted(t.Id)))
+                index.Rows.Add(new(t.Id,t.AlbumArtistSortKey,t.TrackArtistSortKey,t.Album,t.Disc,t.Number,t.Title));
+            index.Orders.Clear();
+            index.JustEdited=true;
+        }
+        finally {artistGate.Release();}
+    }
 
     async Task<List<ArtistRow>> ReadArtistIndex(string path,CancellationToken ct)
     {
@@ -145,13 +250,15 @@ public sealed partial class Library
             var index=unfiltered?libraryArtists:filteredArtists;
             int version=Volatile.Read(ref artistVersion);
             if(index==null || index.Path!=path || index.Version!=version ||
-                offset==0 && DateTime.UtcNow-index.Built>TimeSpan.FromMinutes(5))
+                offset==0 && !index.JustEdited && DateTime.UtcNow-index.Built>TimeSpan.FromMinutes(5))
             {
                 var rows=await ReadArtistIndex(path,ct).ConfigureAwait(false);
+                if(!deletedIds.IsEmpty)rows.RemoveAll(row=>IsDeleted(row.Id));
                 ct.ThrowIfCancellationRequested();
                 index=new(path,version,rows);
                 if(unfiltered)libraryArtists=index;else filteredArtists=index;
             }
+            if(offset==0)index.JustEdited=false;
             if(!index.Orders.TryGetValue((performer,descending),out var cached))
             {
                 cached=await Task.Run(()=>{
@@ -174,7 +281,19 @@ public sealed partial class Library
             var byId=page.Items("Metadata").Select(Track.Read).ToDictionary(t=>t.Id);
             foreach(var id in chunk)
             {
-                if(!byId.TryGetValue(id,out var track) || track.LibraryId.Length>0 && track.LibraryId!=scope.Library)
+                if(!byId.TryGetValue(id,out var track))
+                {
+                    // A viewport read can overlap a confirmed deletion. A missing row in
+                    // this response alone is insufficient to discard the whole artist index.
+                    try { await api.Fresh(id,ct).ConfigureAwait(false); }
+                    catch(HttpRequestException ex) when(ex.StatusCode==System.Net.HttpStatusCode.NotFound)
+                    {
+                        await RemoveDeletedTracks(new HashSet<string>{id}).ConfigureAwait(false);
+                        throw new IOException("A track was removed. Refresh Songs.");
+                    }
+                    throw new IOException("Plex returned an incomplete page. Refresh Songs.");
+                }
+                if(track.LibraryId.Length>0 && track.LibraryId!=scope.Library)
                 {
                     InvalidateArtistIndex();
                     throw new IOException("The library changed. Refresh Songs.");

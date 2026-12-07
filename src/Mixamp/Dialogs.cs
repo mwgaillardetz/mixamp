@@ -26,7 +26,9 @@ static class Dialogs
         return w;
     }
 
-    public static int Choose(string title, string[] labels)
+    public static int Choose(string title,string[] labels) => ChooseConnection(title,labels,null).Index;
+
+    public static (int Index,bool Remote) ChooseConnection(string title,string[] labels,bool?[]? routes,string? message=null)
     {
         if (labels.Length == 0)
             throw new IOException("No " + title.ToLowerInvariant() + " available.");
@@ -38,7 +40,23 @@ static class Dialogs
             MaxHeight = 350,
             MinHeight = 72,
         };
+        if(!string.IsNullOrEmpty(message))
+            panel.Children.Add(new TextBlock {Text=message,TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,0,0,8)});
         panel.Children.Add(list);
+        CheckBox? remote=null;
+        if(routes!=null)
+        {
+            remote=new CheckBox {Content="Remote only",Margin=new Thickness(0,8,0,0)};
+            panel.Children.Add(remote);
+            void UpdateRoute()
+            {
+                bool? route=list.SelectedIndex<0 ? null : routes[list.SelectedIndex];
+                remote.Visibility=route.HasValue?Visibility.Visible:Visibility.Collapsed;
+                remote.IsChecked=route==true;
+            }
+            list.SelectionChanged+=(_,_)=>UpdateRoute();
+            UpdateRoute();
+        }
         var ok = new Button
         {
             Content = "Choose",
@@ -51,7 +69,7 @@ static class Dialogs
         list.MouseDoubleClick += (s, e) => w.DialogResult = true;
         if (w.ShowDialog() != true)
             throw new OperationCanceledException();
-        return list.SelectedIndex;
+        return (list.SelectedIndex,remote?.IsChecked==true);
     }
 
     public static bool Review(string title, string summary, IEnumerable<string> entries, string? action)

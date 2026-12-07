@@ -38,7 +38,6 @@ try {
     } finally { Pop-Location }
     dotnet publish src/Mixamp -c Release -r win-x64 --self-contained true --no-restore -o $payload
     Copy-Item README.md,THIRD-PARTY-NOTICES.md,notices,docs -Destination $folder -Recurse -Force
-    Copy-Item tools/mock_plex.py -Destination $folder
     foreach ($name in 'Mixamp.exe','coreclr.dll','hostfxr.dll','PresentationFramework.dll','e_sqlite3.dll','TagLibSharp.dll','Microsoft.Windows.SDK.NET.dll','WinRT.Runtime.dll','wpfgfx_cor3.dll') {
         if (!(Test-Path (Join-Path $payload $name))) { throw "Package is missing $name" }
     }
@@ -61,6 +60,7 @@ try {
     try {
         foreach ($file in Get-ChildItem -LiteralPath $folder -Recurse -File -Force) {
             $relative = [IO.Path]::GetRelativePath($folder, $file.FullName).Replace('\','/')
+            if ($relative -eq 'mock_plex.py') { continue } # Older build folders may still contain the fixture.
             [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.FullName, "Mixamp/$relative")
         }
     } finally { $archive.Dispose() }

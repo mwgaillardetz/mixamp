@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json.Nodes;
 
 namespace Mixamp.Core;
 
@@ -6,24 +7,28 @@ public record DeletionReview(string Server, string Library, Track Track);
 
 public sealed class Deletion(Plex api, Scope scope, bool owner)
 {
+    public static bool CanDeleteTracks(JsonNode profile, JsonNode server) =>
+        profile.Str("id").Length > 0 && profile.Str("restricted").ToLowerInvariant() is not ("1" or "true") &&
+        (profile.Str("home").ToLowerInvariant() is "0" or "false" || profile.Str("homeAdmin").ToLowerInvariant() is "1" or "true") &&
+        server.Str("owned").ToLowerInvariant() is "1" or "true";
+
     public async Task<DeletionReview> Review(string id)
     {
         if (!owner)
-            throw new IOException("The server owner must authorize file deletion.");
+            throw new IOException("Track deletion requires the server owner account. In a Plex Home, select its admin profile under Connect to Plex… → Switch account.");
         var root = await api.Call("/");
-        if (
-            root.Str("machineIdentifier") != scope.Server
-            || root.Str("allowMediaDeletion").ToLowerInvariant() is not ("true" or "1")
-        )
-            throw new IOException(
-                "The server does not advertise media deletion for this connection."
-            );
+        if (root.Str("machineIdentifier") != scope.Server)
+            throw new IOException("The connected Plex server changed. Open the library again.");
+        const string disabled = "Enable Allow media deletion in the Plex server’s Library settings to delete tracks.";
+        if (root.Str("allowMediaDeletion").ToLowerInvariant() is "false" or "0")
+            throw new IOException(disabled);
         var prefs = await api.Call("/:/prefs");
         var setting = prefs
             .Items("Setting")
             .FirstOrDefault(s => s.Str("id") == "allowMediaDeletion");
-        if (setting == null || setting.Str("value").ToLowerInvariant() is not ("true" or "1"))
-            throw new IOException("Plex must explicitly enable media deletion.");
+        if (setting == null)throw new IOException("Plex did not return the Allow media deletion setting for this connection.");
+        if (setting.Str("value").ToLowerInvariant() is not ("true" or "1"))
+            throw new IOException(disabled);
         var response = await api.Call("/library/metadata/" + Plex.E(id));
         var metadata = response.Items("Metadata").Single();
         var t = Track.Read(metadata);

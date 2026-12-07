@@ -29,6 +29,19 @@ try
 {
     var scope = new Scope("account", "fixture", "1");
     var store = new Store(dir.FullName);
+    var homeOwner = new JsonObject { ["id"]=23, ["home"]=true, ["homeAdmin"]=true, ["protected"]=false, ["restricted"]=false };
+    var ownedServer = new JsonObject { ["owned"]=true };
+    Check(Deletion.CanDeleteTracks(homeOwner,ownedServer),"recognize the signed-in server owner without a Home PIN");
+    Check(!Deletion.CanDeleteTracks(homeOwner,new JsonObject { ["owned"]=false }),"deny deletion on a shared server for the same profile");
+    Check(!Deletion.CanDeleteTracks(new JsonObject { ["id"]=24, ["restricted"]=true },ownedServer),"deny deletion for a managed Home profile");
+    var member = new JsonObject { ["id"]=25, ["username"]="Matt", ["home"]=true, ["homeAdmin"]=false, ["restricted"]=false };
+    Check(!Deletion.CanDeleteTracks(member,ownedServer),"deny a full Home member even if the server is owned");
+    member.Remove("homeAdmin");
+    Check(!Deletion.CanDeleteTracks(member,ownedServer),"require a verified admin role for Home members");
+    member["homeAdmin"]="1";
+    member["username"]="Renamed profile";
+    Check(Deletion.CanDeleteTracks(member,ownedServer),"renaming the Home admin preserves deletion access");
+    Check(Deletion.CanDeleteTracks(new JsonObject { ["id"]=26, ["home"]=false },ownedServer),"allow a standalone server owner");
     Check(ThemeCatalog.Resolve(null).Name==ThemeCatalog.Clicktunes && ThemeCatalog.Resolve("Silver Halide").Name=="Silver Halide","default to Clicktunes and preserve saved themes");
     Check(VisualizerStyles.Read(store,"bars") == VisualizerStyles.Pixels, "default to the clock-side spectrum");
     store.Set("installation","bars","off");
@@ -285,7 +298,35 @@ try
                 "isolated fixture identity"
             );
             var lib = new Library(mock, demo);
-            if (scenario == "faults")
+            if (scenario=="moved-files")
+            {
+                var old=await mock.Fresh("1");
+                string dest="/demo/New/Album/song.wav";
+                int scans=0;
+                lib.ArtistIndexProgress+=(_,_)=>scans++;
+                await lib.Songs(0,"artist",false,"");
+                int before=scans;
+                await MovedFiles.Scan(mock,demo,[dest,old.FilePath,dest]);
+                var dirs=(await mock.Call("/fixture/scan")).Items("paths").Select(n=>n.ToString());
+                Check(dirs.SequenceEqual(new[]{"/demo/New/Album","/demo/Old/Album"}),"scan only the two Plex folders once each");
+                var progress=new List<string>();
+                var result=await MovedFiles.Verify(mock,demo,[new(old,dest)],"New",report:progress.Add);
+                Check(progress.Any(p=>p.Contains("has not yet indexed Artist")),"automatically wait for artist metadata after retiring the unavailable entry");
+                Check(result.Confirmed && result.Updated[old.Id].Id=="2","confirm new rating key and retire missing source");
+                await lib.UpdateArtistIndex(result.Updated);
+                var visible=await lib.Songs(0,"artist",false,"");
+                Check(scans==before && !visible.Tracks.Any(t=>t.Id=="1") && visible.Tracks.Count(t=>t.Id=="2")==1 &&
+                    visible.Tracks.Any(t=>t.Id=="3"),"update the existing artist index and preserve another recording with the same title");
+                var repeat=await MovedFiles.Verify(mock,demo,[new(old,dest)],wait:false);
+                Check(repeat.Confirmed,"repeat the check after Plex has removed the obsolete rating key");
+                var live=await mock.Fresh("4");
+                var refused=await MovedFiles.Verify(mock,demo,[new(live,dest)],wait:false);
+                Check(!refused.Confirmed && (await mock.Fresh("4")).FilePath==live.FilePath,"keep an available original when paths or titles overlap");
+                var joined=await mock.Fresh("5");
+                var split=await MovedFiles.Verify(mock,demo,[new(joined with {Parts=[joined.Parts[0]]},joined.Parts[1].File)],wait:false);
+                Check(split.Confirmed && (await mock.Fresh("5")).Parts.Length==1,"remove only the missing media version when Plex keeps the rating key");
+            }
+            else if (scenario == "faults")
             {
                 var sentinel = Make(9999);
                 store.Page(demo, [sentinel], "old");
@@ -688,7 +729,35 @@ try
         catch (IOException ex) when (ex.Message.Contains("server owner")) { }
         Check((await api.Call("/fixture/deletes")).Num("count") == submitted,
             "shared user cannot submit a server deletion");
+        const string deletedTitle="After the Rain";
+        var artistOrder=await library.Songs(0,"artist",false,"");
+        var filteredOrder=await library.Songs(0,"artistDisplay",true,deletedTitle);
+        Check(filteredOrder.Tracks.Any(t=>t.Id=="4"),"deleted track starts in the cached search");
+        int deletionIndexReads=0;
+        library.ArtistIndexProgress+=(_,_)=>deletionIndexReads++;
         Check(await deletion.Commit(review), "delete once and reconcile through metadata reread");
+        await library.RemoveDeletedTracks(new HashSet<string>{"4"});
+        var filteredAfter=await library.Songs(0,"artistDisplay",true,deletedTitle);
+        var allAfter=await library.Songs(0,"artist",false,"");
+        Check(deletionIndexReads==0 && allAfter.Total==artistOrder.Total-1 && filteredAfter.Total==filteredOrder.Total-1 &&
+            filteredAfter.Tracks.Select(t=>t.Id).SequenceEqual(filteredOrder.Tracks.Where(t=>t.Id!="4").Select(t=>t.Id)) &&
+            !allAfter.Tracks.Any(t=>t.Id=="4"),"retire only the deleted ID in both artist indexes without reading either index again");
+        var delayedListing=new Library(api,scope);
+        var firstThree=new List<Track>();
+        for(int i=0;i<3;i++)
+            firstThree.AddRange((await delayedListing.Songs(i*SongPage.Size,"title",false,"")).Tracks);
+        var retired=firstThree.Where((_,i)=>i==0 || i==SongPage.Size || i==SongPage.Size+1).Select(t=>t.Id).ToHashSet();
+        await delayedListing.RemoveDeletedTracks(retired);
+        var visibleFirst=await delayedListing.Songs(0,"title",false,"");
+        var visibleNext=await delayedListing.Songs(SongPage.Size,"title",false,"");
+        Check(visibleFirst.Tracks.Concat(visibleNext.Tracks).Select(t=>t.Id).SequenceEqual(
+            firstThree.Where(t=>!retired.Contains(t.Id)).Take(2*SongPage.Size).Select(t=>t.Id)),
+            "stale Plex pages cannot restore a deleted track or skip its neighbor");
+        store.SaveLaunchSongs(scope,"title",false,visibleFirst);
+        store.ClearLaunchSongs(scope with {Library="other"});
+        Check(store.ReadLaunchSongs(scope,"title",false)!=null,"deletion leaves another library’s launch snapshot alone");
+        store.ClearLaunchSongs(scope);
+        Check(store.ReadLaunchSongs(scope,"title",false)==null,"a stale launch page cannot restore a deleted row");
         Check(
             (await api.Call("/fixture/deletes")).Num("count") == submitted + 1,
             "exactly one deletion request after lost acknowledgement"

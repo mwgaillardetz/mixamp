@@ -64,7 +64,7 @@ sealed partial class Session : INotifyPropertyChanged
     public Plex? Api { get; private set; }
     public Scope Scope { get; private set; } = new("", "", "");
     Library? library;
-    Library Library => library ?? throw new IOException("Connect to a library first.");
+    internal Library Library => library ?? throw new IOException("Connect to a library first.");
     string[] importRoots = [];
     readonly IPlayback audio;
     readonly CastSession cast=new();
@@ -85,7 +85,7 @@ sealed partial class Session : INotifyPropertyChanged
     int generation,
         readGeneration,
         index = -1;
-    string status = "Connect to Plex or open the loopback demo.",
+    string status = "Connect to Plex to open your music library.",
         searchText = "",
         section = "Songs",
         caption = "Your library",
@@ -137,7 +137,7 @@ sealed partial class Session : INotifyPropertyChanged
     public string EditStatus => editDismissed ? "" : editSteps.LastOrDefault() ?? "";
     internal void DismissEdit() { editDismissed=true; Changed(nameof(EditStatus)); }
     public string EditDetails => string.Join("\n",editSteps);
-    internal void BeginEditStatus(string message) { editDismissed=false; editSteps.Clear(); ReportEdit(message); }
+    internal void BeginEditStatus(string message) { Status=""; editDismissed=false; editSteps.Clear(); ReportEdit(message); }
     internal void ReportEdit(string message)
     {
         var dispatcher=Application.Current.Dispatcher;
@@ -308,7 +308,7 @@ sealed partial class Session : INotifyPropertyChanged
                     "New playlist" => Api != null,
                     "Shuffle" or "Library Shuffle" => Api != null && (cmd=="Library Shuffle" || Section!="Up Next" || Queue.Count>0),
                     "Shuffle artist" or "Sonically similar radio" => Api != null && Selected != null && Selection().Length == 1,
-                    "Edit…" => Api != null && Selected != null,
+                    "Edit…" => !batchBusy && Api != null && Selected != null,
                     "Add to playlist" => Api != null && Selected != null,
                     "Song Info"
                     or "Play"
@@ -449,11 +449,9 @@ sealed partial class Session : INotifyPropertyChanged
         {
             Status=Message(ex);
             if(Api==null && Downloads.HasTracks){downloadedPlaylist="";OpenDownloads(false);Status="Plex is offline. Downloaded music is available.";return;}
-            if(Api==null && saved.Account!="demo" && MessageBox.Show(
-                Status+"\n\nReconnect and choose your Plex profile and library?", "Reconnect to Plex",
-                MessageBoxButton.YesNo, MessageBoxImage.Question)==MessageBoxResult.Yes)
+            if(Api==null && saved.Account!="demo")
             {
-                try { await Connect(false); }
+                try { await OpenPlex(Status); }
                 catch (OperationCanceledException) { }
                 catch (Exception retry) { Status=Message(retry); }
             }
@@ -487,10 +485,35 @@ sealed partial class Session : INotifyPropertyChanged
         Repeat = state.Repeat;
     }
 
-    async Task Connect(bool demo, Scope? resume = null,bool remote=false)
+    internal Task ConnectFixture() => Connect(true);
+
+    bool choosingConnection;
+    async Task OpenPlex(string? message=null)
+    {
+        if(choosingConnection)return;
+        choosingConnection=true;
+        try
+        {
+            if(restoring is {IsCompleted:false})
+            {
+                try { await restoring; } catch(Exception ex) { message=Message(ex); }
+            }
+            if(Scope.Library.Length==0){await Connect(false);return;}
+            var label=Store.Get(Scope.Key,"caption") ?? LibraryName;
+            var choice=Dialogs.ChooseConnection("Connect to Plex",
+                [string.IsNullOrEmpty(label)?"Open saved library":"Open "+label,"Change library…","Switch account…"],
+                [account.RemoteOnly(Scope.Server),null,null],message);
+            if(choice.Index==0)
+                await Connect(Scope.Account=="demo" && Scope.Server=="mixamp-demo",Scope,choice.Remote,prompt:true);
+            else await Connect(false,fresh:choice.Index==2);
+        }
+        catch(OperationCanceledException){Status="Connection canceled.";}
+        finally {choosingConnection=false;}
+    }
+
+    async Task Connect(bool demo, Scope? resume = null,bool? remote=null,bool prompt=false,bool fresh=false)
     {
         connection.Cancel();
-        if(resume==null && startupRows!=null){startupRows=null;Show([]);}
         connection = new();
         var ct = connection.Token;
         LibraryProgress = resume == null ? "Connecting to library…" : "Reconnecting to library…";
@@ -501,6 +524,7 @@ sealed partial class Session : INotifyPropertyChanged
                 machine,
                 name;
             bool owner, canDelete;
+            Action? remember=null;
             if (demo)
             {
                 user = "demo";
@@ -518,33 +542,38 @@ sealed partial class Session : INotifyPropertyChanged
             else
             {
                 Status = "Waiting for Plex sign-in and server discovery…";
-                owned = false;
                 using var discoveryTimeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
-                if(resume!=null)discoveryTimeout.CancelAfter(TimeSpan.FromSeconds(8));
-                (string AccountId, System.Text.Json.Nodes.JsonNode[] Servers) discovery;
-                try { discovery=await account.Discover(discoveryTimeout.Token, interactive: resume == null); }
+                if(resume!=null && !prompt)discoveryTimeout.CancelAfter(TimeSpan.FromSeconds(8));
+                PlexDiscovery discovery;
+                try { discovery=resume==null ? await account.Discover(discoveryTimeout.Token,freshLogin:fresh)
+                    : await account.DiscoverSaved(resume,prompt,discoveryTimeout.Token); }
                 catch(OperationCanceledException) when(!ct.IsCancellationRequested && discoveryTimeout.IsCancellationRequested)
                 { throw new TimeoutException("Plex is taking longer than expected to reconnect."); }
                 user = discovery.AccountId;
-                var s = resume != null
-                    ? discovery.Servers.FirstOrDefault(s => user == resume.Account && s.Str("clientIdentifier") == resume.Server)
-                        ?? throw new IOException("The saved Plex server is unavailable.")
-                    : discovery.Servers[
-                    Dialogs.Choose(
-                        "Plex servers",
-                        discovery.Servers.Select(s => s.Str("name")).ToArray()
-                    )
-                ];
+                remember=discovery.Remember;
+                var servers=discovery.Servers;
+                JsonNode s;
+                if(resume!=null)
+                    s=servers.FirstOrDefault(server=>server.Str("clientIdentifier")==resume.Server)
+                        ?? throw new IOException("The saved Plex server is unavailable.");
+                else
+                {
+                    if(servers.Length==0)throw new IOException("This Plex account has no available servers.");
+                    var choice=Dialogs.ChooseConnection("Choose your Plex server",servers.Select(server=>server.Str("name")).ToArray(),
+                        servers.Select(server=>(bool?)account.RemoteOnly(server.Str("clientIdentifier"))).ToArray());
+                    s=servers[choice.Index];remote=choice.Remote;
+                }
                 machine = s.Str("clientIdentifier");
                 name = s.Str("name");
-                owner = s["owned"]?.GetValue<bool>() == true;
+                owner = s.Str("owned").ToLowerInvariant() is "true" or "1";
                 canDelete = s["canDelete"]?.GetValue<bool>() == true;
-                candidate = await account.Connect(s, ct,resume==null ? remote : null);
+                candidate = await account.Connect(s,ct,remote);
             }
             var sections = (await candidate.Call("/library/sections", ct: ct))
                 .Items("Directory")
                 .Where(d => d.Str("type") == "artist")
                 .ToArray();
+            if(sections.Length==0)throw new IOException("This server has no music libraries available to your account.");
             var lib = resume != null
                 ? sections.FirstOrDefault(l => l.Str("key") == resume.Library)
                     ?? throw new IOException("The saved music library is unavailable.")
@@ -558,6 +587,7 @@ sealed partial class Session : INotifyPropertyChanged
             ];
             ct.ThrowIfCancellationRequested();
             await cast.Control("stop");
+            if(resume==null && startupRows!=null){startupRows=null;Show([]);}
             SaveQueue();
             sync.Cancel();
             search.Cancel();
@@ -583,6 +613,8 @@ sealed partial class Session : INotifyPropertyChanged
             Playlists = [];
             Changed(nameof(Playlists));
             Caption = LibraryName + "  /  " + name;
+            remember?.Invoke();
+            if(remote.HasValue && !demo)account.SaveRoute(machine,remote.Value);
             Store.Set("installation", "lastScope", JsonSerializer.Serialize(Scope));
             Store.Set(Scope.Key, "caption", Caption);
             RestoreQueue();
@@ -595,6 +627,23 @@ sealed partial class Session : INotifyPropertyChanged
             candidate?.Dispose();
             if (connection.Token == ct) LibraryProgress = "";
         }
+    }
+
+    internal async Task RefreshFileIndex(Plex api, MoveCheck check)
+    {
+        if(Api!=api || library==null)return;
+        await library.UpdateArtistIndex(check.Updated);
+        if(Api!=api)return;
+        for(int i=0;i<Queue.Count;i++)
+            if(check.Updated.TryGetValue(Queue[i].Id,out var track))
+                Queue[i]=track with {QueueItem=Queue[i].QueueItem,PlaylistItem=Queue[i].PlaylistItem};
+        if(!playingDownload && Current is {} current && check.Updated.TryGetValue(current.Id,out var replacement))
+        {
+            Current=replacement with {QueueItem=current.QueueItem,PlaylistItem=current.PlaylistItem};
+            UpdatePlayer();
+        }
+        if(Section=="Playlists")await PlaylistRows();
+        else if(Section=="Songs")await Refresh();
     }
 
     async Task Sync()
@@ -1205,10 +1254,8 @@ sealed partial class Session : INotifyPropertyChanged
                 if (MessageBox.Show($"Remove {remove.Length} downloaded tracks from this device?", "Remove downloads", MessageBoxButton.OKCancel)==MessageBoxResult.OK)
                 { Downloads.Remove(remove); RefreshDownloadMarkers(); OpenDownloads(false); }
                 break;
-            case "Connect remotely…": await Connect(false,remote:true); break;
-            case "Connect":
-            case "Demo":
-                await Connect(cmd == "Demo");
+            case "Connect to Plex…":
+                await OpenPlex();
                 break;
             case "Cancel":
                 connection.Cancel();
@@ -1408,12 +1455,13 @@ sealed partial class Session : INotifyPropertyChanged
                 var metadata = await TrackMetadata.Open(metadataApi, metadataScope, editIds);
                 if (Api != metadataApi || Scope != metadataScope) break;
                 var changes = MetadataWindow.Edit(metadata, this);
-                if (changes != null)
+                if (changes != null && !batchBusy)
                 {
                     var tags = TrackMetadata.ArtistTags(changes);
                     var writer = new FileWriter(Store, metadataScope, metadataApi);
                     var paths = new Dictionary<string,string>();
                     int moved = 0;
+                    batchBusy=true;
                     BeginEditStatus(tags == null ? "Saving Plex metadata…" : "Checking access to the music folder…");
                     try
                     {
@@ -1424,17 +1472,21 @@ sealed partial class Session : INotifyPropertyChanged
                             paths[track.Id]=move?.To ?? track.FilePath;
                             if (move != null) moved++;
                         }
-                        await metadata.Save(Store,changes,tags == null ? null : WriteTags,ReportEdit);
-                        if (tags == null) ReportEdit($"Saved Plex metadata for {metadata.Count} track(s).");
-                        else
+                        try { await metadata.Save(Store,changes,tags == null ? null : WriteTags,ReportEdit); }
+                        finally
                         {
-                            ReportEdit($"Saved {paths.Count} file(s). Moved {moved}. Checking Artist in Plex…");
-                            var check=await metadata.VerifyArtist(tags["ALBUMARTIST"],paths);
-                            ReportEdit($"Saved {paths.Count} file(s). Moved {moved}. "+check.Message);
+                            if(tags!=null && paths.Count>0)
+                            {
+                                ReportEdit($"Saved {paths.Count} file(s). Moved {moved}. Checking the destination and the old Plex entry…");
+                                var check=await metadata.VerifyArtist(tags["ALBUMARTIST"],paths,ReportEdit);
+                                await RefreshFileIndex(metadataApi,check);
+                                ReportEdit($"Saved {paths.Count} file(s). Moved {moved}. "+check.Message);
+                            }
                         }
+                        if (tags == null) ReportEdit($"Saved Plex metadata for {metadata.Count} track(s).");
                     }
                     catch (Exception ex) { ReportEdit($"Couldn’t finish saving. {paths.Count} file(s) saved. {Message(ex)}"); throw; }
-                    finally { await Sync(); }
+                    finally { try { if(tags==null && Api==metadataApi)await Sync(); } finally { batchBusy=false; } }
                 }
                 break;
             case "Song Info":

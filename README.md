@@ -8,9 +8,9 @@ Unzip the download and open `Mixamp.exe` on Windows 11 or `Mixamp.app` on macOS 
 
 ## Connect your library
 
-On Mac, click **Add Plex Library** in the sidebar. On Windows, choose **Library → Connect**. Sign in through your browser, then pick your Plex server and music library. If you share a Plex Home, choose your profile after signing in.
+Choose **Library → Connect to Plex…**, or use the same button in the sidebar. The first time, sign in through your browser and choose your server. Pick a music library if the server has more than one. Plex Home users can choose their profile during sign-in.
 
-Away from home, choose **Library → Connect remotely…** and select your Plex server. Mixamp remembers that choice for the server. Use the regular connection option to go back to automatic routing. The server needs to be reachable through Plex Remote Access or Relay. [Plex remote connection guide](https://support.plex.tv/articles/216766168-accessing-a-server-through-relay/)
+Mixamp reopens your saved library on launch. Open **Connect to Plex…** again to reopen it manually, change libraries, or switch accounts. At home or away, Mixamp automatically tries the available connections. To use only remote connections, check **Remote only** when opening the saved library or choosing a server. Mixamp remembers this setting for that server. The server needs to be reachable through Plex Remote Access or Relay. [Plex remote connection guide](https://support.plex.tv/articles/216766168-accessing-a-server-through-relay/)
 
 ## Offline playback
 
@@ -35,11 +35,11 @@ Choose **Plex library** to change the title, **Track artist** (the performer cre
 
 For physical changes, Mixamp asks for the music share on first use. Enter its address (for example, `smb://nas/Music`) and use the system sign-in window to save your share login. Mixamp remembers the folder for that Plex library. Open **Library → File access settings…** to change the share or manage saved logins. On Mac you can also pick a local or already mounted folder.
 
-Choose **Audio file tags** on Mac or **Audio files** on Windows to write tags into MP3, FLAC, or M4A files. Changing **Track artist** there also moves the file. Mixamp asks Plex to scan after the move. If Plex keeps showing the old artist, check **Prefer local metadata** in your Plex music library settings and sync again.
+Choose **Audio file tags** on Mac or **Audio files** on Windows to write tags into MP3, FLAC, or M4A files. Changing **Track artist** there also moves the file. During the move, Mixamp asks Plex to scan the old and new folders. Once Plex shows the new file and confirms the old file is missing, Mixamp removes the old entry automatically. The details bar shows progress and any errors. If Plex keeps showing the old artist, check **Prefer local metadata** in your Plex music library settings and sync again.
 
 Use **Edit → Undo** or **Redo** for file edits, moves, and renames. To add music, click **Import…** in the library toolbar. Pick your files and, on first use, the folder that corresponds to your Plex music folder. Mixamp copies them into artist and album folders, skips existing filenames, and asks Plex to scan. Change the destination under **Library → Choose import folder…**.
 
-Permanent deletion requires the PIN-protected Plex Home admin who owns the server and has media deletion enabled in Plex.
+To delete a track and its file, open the library with the Plex account that owns the server and enable **Allow media deletion** in the server’s **Library** settings. If you use Plex Home, select its admin profile. Mixamp shows the file paths before you confirm.
 
 ## Player
 

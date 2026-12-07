@@ -83,54 +83,8 @@ public sealed class TrackMetadata
         return tags;
     }
 
-    public sealed record ArtistCheck(bool Confirmed,string Message);
-
-    public async Task<ArtistCheck> VerifyArtist(string name,IReadOnlyDictionary<string,string> paths,bool wait=true)
-    {
-        string artist = name.Trim();
-        var pending = paths.ToDictionary();
-        string Pending() => $"Plex has yet to confirm Artist “{artist}” for {pending.Count} of {paths.Count}.";
-        try
-        {
-            for (int attempt = 0; attempt < (wait ? 4 : 1) && pending.Count > 0; attempt++)
-            {
-                if (attempt > 0) await Task.Delay(attempt*1000);
-                foreach (var ids in pending.Keys.ToArray().Chunk(64))
-                {
-                    try
-                    {
-                        var page = await api.Call("/library/metadata/" + string.Join(",",ids.Select(Plex.E)));
-                        foreach (var t in page.Items("Metadata").Select(Track.Read))
-                            if (t.Artist == artist && pending.TryGetValue(t.Id,out var path) && t.FilePath == path)
-                                pending.Remove(t.Id);
-                    }
-                    catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.NotFound) { }
-                }
-            }
-            // A move can give the track a new Plex ID. Verify the indexed destination,
-            // even when another copy of the same song exists elsewhere in the library.
-            if (pending.Count > 0 && artist.Length > 0)
-            {
-                var byPath = pending.ToLookup(kv => kv.Value,kv => kv.Key);
-                for (int offset=0; pending.Count>0;)
-                {
-                    var page=await api.Call($"/library/sections/{Plex.E(scope.Library)}/all?type=10&artist.title={Plex.E(artist)}&X-Plex-Container-Start={offset}&X-Plex-Container-Size={SongPage.Size}",
-                        window:(offset,SongPage.Size));
-                    if (page["offset"]!=null && page.Num("offset")!=offset) break;
-                    var rows=page.Items("Metadata").ToArray();
-                    foreach(var track in rows.Select(Track.Read))
-                        if (track.Artist == artist)
-                            foreach (var id in byPath[track.FilePath]) pending.Remove(id);
-                    offset+=rows.Length;
-                    if (rows.Length==0 || page["totalSize"]==null || offset>=page.Num("totalSize")) break;
-                }
-            }
-        }
-        catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException)
-        { return new(false,Pending()+" The verification request failed. "+ex.Message); }
-        return pending.Count == 0 ? new(true,$"Plex confirmed Artist “{artist}”.") :
-            new(false,Pending()+" If the old artist persists after the scan, check Prefer local metadata in Plex.");
-    }
+    public Task<MoveCheck> VerifyArtist(string? name,IReadOnlyDictionary<string,string> paths,Action<string>? report=null) =>
+        MovedFiles.Verify(api,scope,Tracks.Where(t=>paths.ContainsKey(t.Id)).Select(t=>new FileMove(t,paths[t.Id])),name?.Trim(),report:report);
 
     static void Validate(string key, string value)
     {
@@ -179,7 +133,7 @@ public sealed class TrackMetadata
             throw new IOException("Editing Artist requires a mapped, single-file MP3, FLAC or M4A for each selected track.");
         var moves = writeTags == null ? new Dictionary<string,ArtistRelocation>() :
             await Task.Run(() => ArtistRelocation.Plan(store, scope, Tracks, patch.GetValueOrDefault("originalTitle"), artist));
-        bool scan = false;
+        var scan = new List<string>();
         int done = 0;
         bool failed = false;
         try
@@ -208,7 +162,7 @@ public sealed class TrackMetadata
                     if (writeTags != null)
                     {
                         await writeTags(now.Track,batch,move);
-                        scan |= move != null || artist != null;
+                        if(move!=null || artist!=null)scan.AddRange([move?.To ?? now.Track.FilePath,now.Track.FilePath]);
                         done++;
                     }
                     continue;
@@ -234,7 +188,7 @@ public sealed class TrackMetadata
                     try
                     {
                         await writeTags(now.Track,batch,move);
-                        scan |= move != null || artist != null;
+                        if(move!=null || artist!=null)scan.AddRange([move?.To ?? now.Track.FilePath,now.Track.FilePath]);
                     }
                     catch
                     {
@@ -249,10 +203,9 @@ public sealed class TrackMetadata
         catch (Exception ex) { failed = true; throw new IOException($"{done} tracks updated. {ex.Message}", ex); }
         finally
         {
-            if (scan)
+            if (scan.Count>0)
             {
-                progress?.Invoke("Asking Plex to scan the music library…");
-                try { await api.Call("/library/sections/" + Plex.E(scope.Library) + "/refresh"); }
+                try { await MovedFiles.Scan(api,scope,scan,progress); }
                 catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException)
                 {
                     string message = "Could not request the Plex scan. Run Scan Library Files in Plex. " + ex.Message;

@@ -39,8 +39,10 @@ sealed partial class Session
         if (Path.Exists(destination)) throw new IOException("That filename is already in use.");
         var move = new ArtistMove(track, path, destination, target, File.GetLastWriteTimeUtc(path));
         await Task.Run(() => MoveWithUndo(move, maps, scope, Guid.NewGuid().ToString(), "Rename file"));
-        Status = "File renamed. Undo is available in Edit.";
-        await api.Call($"/library/sections/{Plex.E(scope.Library)}/refresh");
+        await MovedFiles.Scan(api,scope,[target,track.FilePath],text=>Status=text);
+        var check=await MovedFiles.Verify(api,scope,[new(track,target)]);
+        await RefreshFileIndex(api,check);
+        Status="File renamed. "+check.Message;
     }
 
     async Task ReplayHistory(bool redo)
@@ -55,7 +57,8 @@ sealed partial class Session
             steps.Select(s => s.Change.Type == "Move" ? $"{s.Change.To} → {s.Change.From}" : s.Change.Track.Title), action)) return;
         batchBusy = true;
         int restored = 0;
-        bool scan = false;
+        var scan=new List<string>();
+        var moves=new List<FileMove>();
         try
         {
             await EnsureFileAccess(steps.Where(s => s.Change.Type is "Tags" or "Move").Select(s => s.Change.Track));
@@ -69,7 +72,8 @@ sealed partial class Session
                     case "Tags":
                         var maps = JsonSerializer.Deserialize<Mapping[]>(Store.Get(scope.Key, "mappings") ?? "[]")!;
                         await Task.Run(() => ArtistOrganizer.RestoreFile(c, maps));
-                        scan = true;
+                        scan.Add(c.From);
+                        if(c.Type=="Move"){scan.Add(c.To);moves.Add(FileMove.Reversing(c));}
                         break;
                     case "Metadata":
                         await TrackMetadata.Restore(api,scope,c);
@@ -105,9 +109,16 @@ sealed partial class Session
             batchBusy = false;
             if (api == Api)
             {
-                if (scan) await api.Call($"/library/sections/{Plex.E(scope.Library)}/refresh");
-                await Sync();
-                Status = $"{action} · {restored} of {steps.Count} changes.";
+                await MovedFiles.Scan(api,scope,scan);
+                string note="";
+                if(moves.Count>0)
+                {
+                    var check=await MovedFiles.Verify(api,scope,moves);
+                    await RefreshFileIndex(api,check);
+                    note=" "+check.Message;
+                }
+                else await Sync();
+                Status = $"{action} · {restored} of {steps.Count} changes."+note;
             }
         }
     }

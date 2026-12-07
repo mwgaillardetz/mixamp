@@ -415,33 +415,43 @@ sealed class Editor : Window
             paths[track.Id]=move?.To ?? track.FilePath;
             if (move != null) movedFiles++;
         }
-        if (target.SelectedIndex == 1)
+        MoveCheck? check=null;
+        try
         {
-            var batch = Guid.NewGuid().ToString();
-            var moves = await Task.Run(() => ArtistRelocation.Plan(store,scope,metadata.Tracks,tags.GetValueOrDefault("ARTIST"),tags.GetValueOrDefault("ALBUMARTIST")));
-            bool moved = false;
-            try
+            if (target.SelectedIndex == 1)
             {
-                foreach (var track in metadata.Tracks)
+                var batch = Guid.NewGuid().ToString();
+                var moves = await Task.Run(() => ArtistRelocation.Plan(store,scope,metadata.Tracks,tags.GetValueOrDefault("ARTIST"),tags.GetValueOrDefault("ALBUMARTIST")));
+                var scan=new List<string>();
+                try
                 {
-                    var move = moves.GetValueOrDefault(track.Id);
-                    await WriteTags(track,batch,move);
-                    moved |= move != null || tags.ContainsKey("ALBUMARTIST");
-                    if (move == null && !tags.ContainsKey("ALBUMARTIST")) await api.Call("/library/metadata/" + Plex.E(track.Id) + "/refresh",HttpMethod.Put);
+                    foreach (var track in metadata.Tracks)
+                    {
+                        var move = moves.GetValueOrDefault(track.Id);
+                        await WriteTags(track,batch,move);
+                        if(move!=null || tags.ContainsKey("ALBUMARTIST"))scan.AddRange([move?.To ?? track.FilePath,track.FilePath]);
+                        if (move == null && !tags.ContainsKey("ALBUMARTIST")) await api.Call("/library/metadata/" + Plex.E(track.Id) + "/refresh",HttpMethod.Put);
+                    }
                 }
+                finally { await MovedFiles.Scan(api,scope,scan,vm.ReportEdit); }
             }
-            finally { if (moved) await api.Call("/library/sections/" + Plex.E(scope.Library) + "/refresh"); }
+            else
+                await metadata.Save(store,plex,filePatch == null ? null : WriteTags,vm.ReportEdit);
         }
-        else
-            await metadata.Save(store,plex,filePatch == null ? null : WriteTags,vm.ReportEdit);
-        var summary = paths.Count == 0 ? "Saved Plex metadata." : $"Saved {paths.Count} file(s). Moved {movedFiles}.";
-        if (tags.TryGetValue("ALBUMARTIST",out var artist))
+        finally
         {
-            vm.ReportEdit(summary+" Checking Artist in Plex…");
-            summary += " "+(await metadata.VerifyArtist(artist,paths)).Message;
+            var artist=filePatch?.GetValueOrDefault("ALBUMARTIST");
+            if (movedFiles>0 || artist!=null && paths.Count>0)
+            {
+                vm.ReportEdit("Checking the destination and the old Plex entry…");
+                check=await metadata.VerifyArtist(artist,paths,vm.ReportEdit);
+                await vm.RefreshFileIndex(api,check);
+            }
         }
+        var summary = paths.Count == 0 ? "Saved Plex metadata." : $"Saved {paths.Count} file(s). Moved {movedFiles}.";
+        if(check!=null)summary+=" "+check.Message;
+        else await vm.Run("Sync");
         vm.ReportEdit(summary);
-        await vm.Run("Sync");
 
     }
 }
