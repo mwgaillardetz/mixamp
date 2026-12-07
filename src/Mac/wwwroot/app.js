@@ -9,6 +9,8 @@ const fields = [
 let columns = new Set(["title","artist","album","length"]), source=[], visible=[], lists=[], queue=[];
 let selection=new Set(), anchor=-1, cursor=-1, section="Songs", listId="", sort="artist", direction=1, playing=null, queueAt=-1;
 let connected=false, songCount=0, songRequest=0, scrollTimer, reconnecting, opening;
+const trackDragType="application/x-mixamp-tracks";
+let trackDrag;
 let rowHeight=24,headerHeight=28;
 let collectionTotal=null, exactCount=true;
 const songPageSize=128, songPages=new Map(), pendingSongs=new Map();
@@ -193,6 +195,7 @@ function renderLimeTracks(){
     if(!song)continue;
     const row=document.createElement("button"),name=document.createElement("span"),duration=document.createElement("small");
     row.dataset.index=i;row.title=song.title;name.textContent=song.title;duration.textContent=song.length;markDownloaded(name,song);
+    row.draggable=connected && !!song.id;
     row.classList.toggle("current",!!song.id && song.id===currentTrackId());
     row.append(name,duration);rows.append(row);
   }
@@ -325,6 +328,7 @@ function refreshView(){
 function ranged(){return inSongs() || !!listId;}
 function rowCount(){return ranged()?songCount:visible.length;}
 function resetRows(){
+  clearTrackDrag();
   selection.clear();anchor=cursor=-1;grid.scrollTop=0;$("spacer").style.height=rowCount()*rowHeight+"px";headers();render();
 }
 let downloadScope="", downloadView=0, downloadRequest, downloadedIds=new Set(), downloadRevision=0;
@@ -506,6 +510,7 @@ function render(){
   for(let i=start;i<end;i++){
     const t=trackAt(i),row=document.createElement("div");row.className="row"+(selection.has(i)?" selected":"");if(t)row.dataset.index=i;
     else{row.classList.add("pending");missing.add(i-i%songPageSize);frag.append(row);continue;}
+    row.draggable=connected && !!t.id;
     if(t.id && t.id===currentTrackId())row.classList.add("current");
     for(const [key] of shown){const cell=document.createElement("span");cell.dataset.field=key;cell.textContent=key==="artist"?t.albumArtistDisplay:key==="filePath"?(t.parts?.[0]?.file??""):(t[key]??"");if(key===(columns.has("title")?"title":shown[0][0]))markDownloaded(cell,t);row.append(cell);}
     frag.append(row);
@@ -557,10 +562,13 @@ grid.ondblclick=run(async e=>{const i=indexAt(e);if(i>=0){select(i,{});await sta
 grid.oncontextmenu=e=>{const i=indexAt(e);if(i<0)return;e.preventDefault();if(!selection.has(i))select(i,e);
   if(section==="Downloads" && !listId){popup([["Play",startSelection],["Add to queue",addQueue],["Remove download…",removeDownloads]],e.clientX,e.clientY);return;}
   popup([["Play",startSelection],["Download selected tracks",()=>downloadMusic()],["Shuffle artist",selection.size===1?()=>shuffle("artist"):null],["Sonically similar radio",selection.size===1?sonicRadio:null],["Add to queue",addQueue],["Add to playlist",addList],...edits()],e.clientX,e.clientY);};
-async function chosen(){
+function selectedEntries(){
+  return [...selection].sort((a,b)=>a-b).map(i=>trackAt(i)??i);
+}
+async function chosen(entries=selectedEntries()){
   const request=songRequest, tracks=[];
-  for(const i of [...selection].sort((a,b)=>a-b)){
-    const t=trackAt(i)??(await songPage(i-i%songPageSize))[i%songPageSize];
+  for(const entry of entries){
+    const t=typeof entry==="number"?(await songPage(entry-entry%songPageSize))[entry%songPageSize]:entry;
     if(t && !t.id)throw Error("This playlist entry is unavailable.");
     if(!t || request!==songRequest)throw Error("The library view changed. Select the tracks again.");
     tracks.push(t);
@@ -568,6 +576,39 @@ async function chosen(){
   if(!tracks.length)throw Error("Select tracks first.");
   return tracks;
 }
+function clearTrackDrag(){
+  trackDrag=undefined;
+  $("lists").querySelector(".playlistDrop")?.classList.remove("playlistDrop");
+}
+function startTrackDrag(e){
+  const row=e.target.closest("[draggable=true][data-index]");
+  if(!row || !connected){e.preventDefault();return;}
+  const index=Number(row.dataset.index);
+  if(!selection.has(index))select(index,{});
+  trackDrag={entries:selectedEntries(),token:crypto.randomUUID()};
+  e.dataTransfer.setData(trackDragType,trackDrag.token);
+  e.dataTransfer.effectAllowed="copy";
+}
+$("rows").ondragstart=$("limeTracks").ondragstart=startTrackDrag;
+document.addEventListener("dragend",clearTrackDrag);
+function isTrackDrag(e){return trackDrag && e.dataTransfer.types.includes(trackDragType);}
+$("folders").ondragenter=e=>{if(isTrackDrag(e))$("folders").open=true;};
+$("lists").ondragover=e=>{
+  const target=e.target.closest("button[data-drop]");
+  if(!target || !isTrackDrag(e))return;
+  e.preventDefault();e.dataTransfer.dropEffect="copy";target.classList.add("playlistDrop");
+};
+$("lists").ondragleave=e=>e.target.closest("button")?.classList.remove("playlistDrop");
+$("lists").ondrop=run(async e=>{
+  const target=e.target.closest("button[data-drop]");
+  if(!target || !isTrackDrag(e) || e.dataTransfer.getData(trackDragType)!==trackDrag.token)return;
+  e.preventDefault();
+  const {entries}=trackDrag;
+  clearTrackDrag();
+  const tracks=await chosen(entries);
+  if(tracks.some(t=>t.offlineScope && t.offlineScope!==downloadScope))throw Error("Select tracks from the connected library.");
+  await appendToPlaylist(target.dataset.id,tracks.map(t=>t.id));
+});
 async function one(){const t=await chosen();if(t.length!==1)throw Error("Select one track.");return t[0];}
 function initAudio(){
   const Audio=window.AudioContext||window.webkitAudioContext;
@@ -1122,12 +1163,21 @@ $("downloads").onclick=run(()=>openDownloads());
 $("downloadList").onchange=run(()=>openDownloads($("downloadList").value));
 $("downloadPlaylist").onclick=run(()=>downloadMusic({id:listId,name:section}));
 async function loadLists(){lists=await call("playlists");$("lists").replaceChildren();for(const p of lists){
-  const b=document.createElement("button");b.textContent=p.name;b.dataset.id=p.id;b.onclick=run(()=>playlist(p));b.oncontextmenu=e=>{e.preventDefault();e.stopPropagation();popup([["Download playlist",()=>downloadMusic(p)],["New playlist",newList],["Remove playlist",async()=>{await ask("Remove "+p.name+"?");await call("removeList",{id:p.id});await reload();}]],e.clientX,e.clientY);};$("lists").append(b);}}
+  const b=document.createElement("button");
+  if(!p.smart)b.dataset.drop="";
+  b.textContent=p.name;b.dataset.id=p.id;b.onclick=run(()=>playlist(p));b.oncontextmenu=e=>{e.preventDefault();e.stopPropagation();popup([["Download playlist",()=>downloadMusic(p)],["New playlist",newList],["Remove playlist",async()=>{await ask("Remove "+p.name+"?");await call("removeList",{id:p.id});await reload();}]],e.clientX,e.clientY);};$("lists").append(b);}}
 async function newList(){const value=await ask("New playlist",{value:""});await call("newList",{value});$("folders").open=true;await loadLists();}
 async function addList(){const ids=(await chosen()).map(t=>t.id);await loadLists();
   let id=await ask("Add to playlist",{choices:[...lists,{id:"new",name:"New playlist…"}]});
   if(id==="new"){const value=await ask("New playlist",{value:""});id=await call("newList",{value});await loadLists();}
-  await call("addList",{id,ids});$("status").textContent="Playlist updated";}
+  await appendToPlaylist(id,ids);}
+async function appendToPlaylist(id,ids){
+  const name=lists.find(p=>p.id===id)?.name??"playlist";
+  $("status").textContent="Adding to "+name+"…";
+  try{await call("addList",{id,ids});}
+  finally{if(listId===id)await refreshOpenPlaylist();}
+  $("status").textContent="Added "+ids.length+(ids.length===1?" track to ":" tracks to ")+name;
+}
 $("folders").oncontextmenu=e=>{e.preventDefault();popup([["New playlist",newList]],e.clientX,e.clientY);};
 $("songs").onclick=run(openSongs);$("queue").onclick=()=>show("Up Next",queue);
 let castDevice="", castTarget="", castInstance="";
@@ -1381,14 +1431,17 @@ async function refreshEditedTracks(invalidate=true,updated){
     }
   }
   if(invalidate)await call("refreshSongs");
-  if(listId){
-    const previous=playlistView,version=radioView;
-    const fresh=await call("openPlaylist",{id:listId});
-    if(version!==radioView){await call("closePlaylist",{id:fresh});return;}
-    playlistView=fresh;
-    if(previous)await call("closePlaylist",{id:previous});
-  }
+  if(listId)return refreshOpenPlaylist();
   if(ranged())await firstSongs();else await openSongs();
+}
+
+async function refreshOpenPlaylist(){
+  const version=radioView,fresh=await call("openPlaylist",{id:listId});
+  if(version!==radioView){await call("closePlaylist",{id:fresh});return;}
+  const previous=playlistView;
+  playlistView=fresh;
+  if(previous)await call("closePlaylist",{id:previous});
+  if(playlistView===fresh)await firstSongs();
 }
 
 async function saveTrackEdit(action,id,patch,label){

@@ -226,7 +226,7 @@ sealed partial class Session : INotifyPropertyChanged
             descending = direction == "desc";
         }
     }
-    public sealed record PlaylistEntry(string Id, string Name);
+    public sealed record PlaylistEntry(string Id, string Name, bool Smart = false);
     public IReadOnlyList<PlaylistEntry> Playlists { get; private set; } = [];
     public Func<Track,bool> IsRowSelected { get; set; } = _ => false;
     public string Now => cast.CurrentSong?.Title ?? Current?.Title ?? "Ready to play";
@@ -930,9 +930,10 @@ sealed partial class Session : INotifyPropertyChanged
 
     public Task Preview(Track t, Cue cue) => Start(t, preview: cue);
 
-    async Task<Track[]> SelectedTracks()
+    Task<Track[]> SelectedTracks() => ResolveTracks(Selection());
+
+    async Task<Track[]> ResolveTracks(Track[] tracks)
     {
-        var tracks=Selection();
         if(Api==null && restoring!=null && Section!="Downloads")await restoring;
         var rows=Rows;
         var generation=readGeneration;
@@ -1084,7 +1085,8 @@ sealed partial class Session : INotifyPropertyChanged
     {
         if (Api == null) return;
         var api = Api;
-        var entries = (await Library.Playlists()).Select(p => new PlaylistEntry(p.Str("ratingKey"), p.Str("title"))).ToList();
+        var entries = (await Library.Playlists()).Select(p => new PlaylistEntry(p.Str("ratingKey"), p.Str("title"),
+            p.Str("smart").ToLowerInvariant() is "1" or "true")).ToList();
         if (api != Api) return;
         Playlists = entries;
         Changed(nameof(Playlists));
@@ -1098,6 +1100,32 @@ sealed partial class Session : INotifyPropertyChanged
         searchText="";Changed(nameof(SearchText));
         Show([]);
         await PlaylistRows();
+    }
+
+    async Task<string?> WritePlaylistTracks(Plex? api, Library library, string? id, string name, Track[] tracks)
+    {
+        foreach (var track in tracks)
+        {
+            if (api != Api) throw new OperationCanceledException();
+            var result = await library.AddToPlaylist(id,name,track);
+            id ??= result.Items("Metadata").Single().Str("ratingKey");
+        }
+        return id;
+    }
+
+    public async Task AppendToPlaylist(PlaylistEntry entry, Track[] selection)
+    {
+        var api = Api;
+        var library = Library;
+        var tracks = await ResolveTracks(selection);
+        if (tracks.Any(t => t.Id.Length == 0)) throw new IOException("This track is unavailable.");
+        Status = $"Adding to {entry.Name}…";
+        try { await WritePlaylistTracks(api,library,entry.Id,entry.Name,tracks); }
+        finally
+        {
+            if (Api == api && Section == "Playlists" && playlistId == entry.Id) await PlaylistRows();
+        }
+        if (Api == api) Status = $"Added {tracks.Length:N0} {(tracks.Length == 1 ? "track" : "tracks")} to {entry.Name}";
     }
 
     public async Task DeletePlaylist(PlaylistEntry entry)
@@ -1299,12 +1327,7 @@ sealed partial class Session : INotifyPropertyChanged
                         if (string.IsNullOrWhiteSpace(name)) throw new IOException("Enter a playlist name.");
                     }
                 }
-                foreach (var t in tracks)
-                {
-                    if (Api != api) return;
-                    var r = await library.AddToPlaylist(dest, name, t);
-                    dest ??= r.Items("Metadata").Single().Str("ratingKey");
-                }
+                dest = await WritePlaylistTracks(api,library,dest,name,tracks);
                 if (Api != api) return;
                 await ReloadPlaylists();
                 if (Api == api) await OpenPlaylist(dest!);

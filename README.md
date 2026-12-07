@@ -22,7 +22,7 @@ Downloads use your Plex connection and save audio on this computer. A shared lib
 
 - Search by title, artist, or album. You can type words from more than one field in any order. Click a column header to sort. Sorting by **Artist** or **Track artist** groups each artist’s albums alphabetically and keeps the tracks in disc and track order. Right-click a header to choose columns, including **Track artist**, **Genre**, and **File path**.
 - Double-click a track to play it. Use the arrow keys to browse, **Enter** to play, and **Space** to pause or resume.
-- Select tracks and right-click **Add to playlist**. Open a playlist from the sidebar.
+- Drag a track onto a playlist in the sidebar to add it. To add several at once, select them with Shift or Ctrl (Command on Mac), then drag any selected track onto the playlist. You can also right-click and choose **Add to playlist**.
 - Right-click a track and choose **Sonically similar radio** to hear matches from Plex sonic analysis. Open **Radio** to pick a station or start a mix from several artists or albums.
 
 ## Edit tracks and files

@@ -251,11 +251,12 @@
    <Border x:Name="Rail" CornerRadius="14" Margin="0,0,5,0" SizeChanged="ClipPane" Background="{DynamicResource Side}" BorderBrush="{DynamicResource Line}" BorderThickness="1" Padding="10,15">
     <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="NavigationStack"><WrapPanel x:Name="SidebarBrand" Margin="2,0,0,14"><Image Source="mixtape.png" Width="48" Height="48" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" SnapsToDevicePixels="True"/><TextBlock Text="Mixamp" Margin="8,0,0,0" VerticalAlignment="Center" FontWeight="Bold" FontSize="18"/></WrapPanel><TextBlock Text="Library" Foreground="{DynamicResource Muted}" Margin="3,0,0,4"/><StackPanel x:Name="Sources"/>
      <TextBlock Text="Sources" Foreground="{DynamicResource Muted}" Margin="3,12,0,4"/><Button Content="Connect to Plex…" Command="{Binding Action}" CommandParameter="Connect to Plex…" Style="{StaticResource Navigation}"/>
-     <Expander x:Name="PlaylistFolder" Header="Playlists" Margin="2,10" Foreground="{DynamicResource Ink}">
+     <Expander x:Name="PlaylistFolder" Header="Playlists" Margin="2,10" Foreground="{DynamicResource Ink}" AllowDrop="True" DragOver="OverPlaylistFolder">
       <ListBox x:Name="PlaylistLinks" Margin="6,4,0,0" BorderThickness="0" Background="Transparent" Foreground="{DynamicResource Ink}" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
        <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem">
+        <Setter Property="BorderBrush" Value="Transparent"/>
         <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
-         <Border x:Name="link" Background="Transparent" CornerRadius="8" BorderBrush="Transparent" BorderThickness="1" Padding="8,4">
+         <Border x:Name="link" Background="Transparent" CornerRadius="8" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" Padding="8,4">
           <ContentPresenter/>
          </Border>
          <ControlTemplate.Triggers>

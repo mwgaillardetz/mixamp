@@ -228,7 +228,8 @@ sealed partial class MacLibrary : IDisposable
                 return await view.Read(r.Offset,r.Value,r.Extra,r.Descending,ct);
             }
             if (r.Action == "playlists")
-                return (await library.Playlists(ct)).Select(p => new { id=p.Str("ratingKey"), name=p.Str("title") });
+                return (await library.Playlists(ct)).Select(p => new { id=p.Str("ratingKey"), name=p.Str("title"),
+                    smart=p.Str("smart").ToLowerInvariant() is "1" or "true" });
             var page = await library.Songs(r.Offset,r.Id,r.Extra=="-1",r.Value,ct,r.SearchField);
             if (r.Offset == 0 && string.IsNullOrWhiteSpace(r.Value) && browse == session && !ct.IsCancellationRequested)
                 store.SaveLaunchSongs(session.Scope,r.Id,r.Extra=="-1",page);

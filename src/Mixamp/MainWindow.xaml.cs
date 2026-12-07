@@ -369,6 +369,9 @@ public partial class MainWindow : Window
             if (ItemsControl.ContainerFromElement(Songs,e.OriginalSource as DependencyObject) is DataGridRow row && !row.IsSelected)
                 Songs.SelectedItem = row.Item;
         };
+        Songs.PreviewMouseLeftButtonDown += BeginTrackGesture;
+        Songs.PreviewMouseMove += DragTracks;
+        Songs.PreviewMouseLeftButtonUp += FinishTrackClick;
         Songs.ContextMenu = new ContextMenu();
         foreach (
             var n in new[]
@@ -489,6 +492,7 @@ public partial class MainWindow : Window
         {
             var item = new ListBoxItem { Content = entry.Name, ToolTip = entry.Name,
                 Tag = entry.Id, Padding = new Thickness(6, 3, 2, 3), ContextMenu = new ContextMenu() };
+            if (!entry.Smart) EnablePlaylistDrop(item,entry);
             item.ContextMenu.Items.Add(new MenuItem { Header = "New playlist",
                 Command = vm.Action, CommandParameter = "New playlist" });
             var download = new MenuItem { Header = "Download playlist" };
