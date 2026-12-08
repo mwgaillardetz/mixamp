@@ -1,0 +1,32 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="Mixamp" Manufacturer="Matt Gaillardetz" Version="$(var.Version)"
+           UpgradeCode="E9D74358-EB30-4765-AE57-63049D93A688" Scope="perMachine">
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of Mixamp is already installed." />
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALTEXT" Value="Open Mixamp from the Windows Start menu to connect your music library." />
+    <MediaTemplate EmbedCab="yes" />
+    <Icon Id="MixampIcon" SourceFile="$(var.Icon)" />
+    <Property Id="ARPPRODUCTICON" Value="MixampIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/mwgaillardetz/mixamp" />
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Mixamp" />
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StartMenuShortcut" Guid="B45BF39A-4832-4563-A50F-BEC2A87A7F82">
+        <Shortcut Id="MixampShortcut" Name="Mixamp" Target="[INSTALLFOLDER]Mixamp.exe"
+                  WorkingDirectory="INSTALLFOLDER" Icon="MixampIcon" />
+        <RegistryValue Root="HKLM" Key="Software\Mixamp\Installer" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+    <Feature Id="Main" Title="Mixamp">
+      <ComponentGroupRef Id="Payload" />
+      <ComponentRef Id="StartMenuShortcut" />
+    </Feature>
+  </Package>
+  <Fragment>
+    <ComponentGroup Id="Payload" Directory="INSTALLFOLDER">
+      <Files Include="$(var.Payload)\**" />
+    </ComponentGroup>
+  </Fragment>
+</Wix>

@@ -37,7 +37,7 @@ try {
         & $compiler -m ziglang cc -target x86_64-windows-gnu -Os -s -municode "-Wl,--subsystem,windows" main.c icon.rc -o (Join-Path $folder 'Mixamp.exe')
     } finally { Pop-Location }
     dotnet publish src/Mixamp -c Release -r win-x64 --self-contained true --no-restore -o $payload
-    Copy-Item README.md,THIRD-PARTY-NOTICES.md,notices,docs -Destination $folder -Recurse -Force
+    Copy-Item LICENSE,README.md,THIRD-PARTY-NOTICES.md,notices,docs -Destination $folder -Recurse -Force
     foreach ($name in 'Mixamp.exe','coreclr.dll','hostfxr.dll','PresentationFramework.dll','e_sqlite3.dll','TagLibSharp.dll','Microsoft.Windows.SDK.NET.dll','WinRT.Runtime.dll','wpfgfx_cor3.dll') {
         if (!(Test-Path (Join-Path $payload $name))) { throw "Package is missing $name" }
     }
@@ -66,6 +66,10 @@ try {
     } finally { $archive.Dispose() }
     Move-Item $pendingZip $zip -Force
     Get-FileHash $zip
+    if ($IsWindows) {
+        & "$PSScriptRoot/package-msi.ps1" -PackageFolder $folder
+        & "$PSScriptRoot/test-msi.ps1" -PackageFolder $folder
+    }
 } finally {
     if ($server -and !$server.HasExited) { Stop-Process -Id $server.Id }
     if ($pendingZip -and (Test-Path -LiteralPath $pendingZip)) { Remove-Item -LiteralPath $pendingZip }

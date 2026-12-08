@@ -87,6 +87,20 @@ try
             ["A Tribe Called Quest","tHe Beatles","Frank Zappa","KISS","Therapy?"]),
         "show and sort by the track credit when the album artist is blank");
     var track = Make(1);
+    var discovered = ShareDiscovery.Candidates("/volume1/Music", [@"\\nas\Music", @"\\nas\Media"]).ToArray();
+    Check(discovered.Any(m => m.Share == @"\\nas\Music") && discovered.Any(m => m.Share == @"\\nas\Media\Music"),
+        "discover direct NAS exports and music nested below another share");
+    Check(ShareDiscovery.Candidates(@"Z:\Music", [@"\\nas\Media"]).Any(m => m.Share == @"\\nas\Media\Music"),
+        "discover a Plex drive-root library through a connected Windows share");
+    Check(!ShareDiscovery.Candidates("/music/../private", [@"\\nas\Media"]).Any(), "discovery rejects traversing server roots");
+    var discoveryFolder = Directory.CreateDirectory(Path.Combine(dir.FullName,"discovery"));
+    File.WriteAllBytes(Path.Combine(discoveryFolder.FullName,"1.flac"),new byte[12345]);
+    var discoveryMap = new Mapping("/demo",discoveryFolder.FullName);
+    Check(ShareDiscovery.Matches(discoveryMap,[track]), "discover only a folder containing the selected file at its Plex-reported size");
+    Check(!ShareDiscovery.Matches(discoveryMap,[track,Make(2)]), "discovery requires every selected file to match");
+    Check(!ShareDiscovery.Matches(discoveryMap,[]), "discovery cannot identify a folder without evidence");
+    File.WriteAllBytes(Path.Combine(discoveryFolder.FullName,"1.flac"),new byte[12]);
+    Check(!ShareDiscovery.Matches(discoveryMap,[track]), "discovery rejects same-name files with different sizes");
     var startupStore = new Store(Path.Combine(dir.FullName,"startup"),useCatalog:false);
     var firstRange = new SongPage(Enumerable.Range(0,128).Select(Make).ToList(),31000,true);
     startupStore.SaveLaunchSongs(scope,"Title",false,firstRange);
@@ -102,6 +116,10 @@ try
     startupStore.Set("installation","launchSongs","{bad");
     Check(startupStore.ReadLaunchSongs(scope,"Year",true)==null,"a damaged startup snapshot falls back to live browsing");
     var virtualRows = new Mixamp.SongRows();
+    var selectedRows = new Mixamp.SongRows();
+    selectedRows.Apply(0,new([track],1,false),0,_=>false);
+    selectedRows.Apply(0,new([track with { Title="Revalidated title" }],1,false),0,t=>ReferenceEquals(t,track));
+    Check(ReferenceEquals(selectedRows[0],track), "reconnecting preserves the selected cached row identity");
     virtualRows.Apply(0, new(Enumerable.Range(0, 128).Select(Make).ToList(), 31000, true), 0, _ => false);
     var finalPlaceholder = virtualRows[30999];
     Check(virtualRows.Count == 31000 && virtualRows.IndexOf(finalPlaceholder) == 30999,
@@ -522,6 +540,27 @@ try
         library.InvalidateArtistIndex();
         await library.Songs(0,"artist",false,"");
         Check(completedArtistScans==2,"sync rebuilds the artist index");
+        var firstLaunch = new Library(api,scope);
+        Check(!await firstLaunch.PrepareBrowse(store) && store.HasBrowseCache(scope), "first setup persists a complete browse index");
+        var returning = new Library(api,scope);
+        int returningScans = 0;
+        returning.ArtistIndexProgress += (_,_) => returningScans++;
+        Check(await returning.PrepareBrowse(store), "returning launch restores the saved artist index");
+        var cachedPage = await returning.Songs(0,"artist",false,"");
+        Check(returningScans == 0 && cachedPage.Total == fixtureCount, "returning artist browsing requires no full-library scan");
+        Check(!await returning.CheckBrowseChanges(), "unchanged metadata comparison retains the saved index");
+        var beforeChange = await api.Fresh("2");
+        try
+        {
+            await api.Call("/library/sections/1/all?type=10&id=2&title.value=Startup%20diff%20test",HttpMethod.Put);
+            Check(await returning.CheckBrowseChanges(), "background comparison detects metadata changes");
+            Check(!await returning.CheckBrowseChanges(), "applied differences are not reported again");
+        }
+        finally { await api.Call("/library/sections/1/all?type=10&id=2&title.value="+Plex.E(beforeChange.Title),HttpMethod.Put); }
+        var otherScope = scope with { Account = "another-profile" };
+        Check(!store.HasBrowseCache(otherScope), "startup indexes are isolated by account, server, and library");
+        store.SaveBrowseCache(scope,"invalid snapshot");
+        Check(!await new Library(api,scope).PrepareBrowse(store), "a corrupt startup index is rebuilt instead of crashing");
         var lastOffset=Math.Max(0,firstSongs.Total.Value-3);
         var lastSongs=await library.Songs(lastOffset,"title",false,"");
         Check(lastSongs.Tracks.Count==3 && !lastSongs.More,"scroll directly to the final three songs");

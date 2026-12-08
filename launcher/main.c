@@ -11,7 +11,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previous, PWSTR args, int show
     STARTUPINFOW startup = { sizeof(startup) };
     PROCESS_INFORMATION child = {0};
     if (!CreateProcessW(path, command, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &child)) {
-        MessageBoxW(NULL, L"Extract the complete ZIP, including the app folder.", L"Mixamp", MB_ICONERROR);
+        MessageBoxW(NULL, L"Mixamp could not start. Repair the installation, or extract the complete portable ZIP including the app folder.", L"Mixamp", MB_ICONERROR);
         return 1;
     }
     CloseHandle(child.hThread);

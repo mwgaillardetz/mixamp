@@ -133,7 +133,7 @@ public sealed class Visualizer : FrameworkElement
                     else path.LineTo(point, true, true);
                 }
             }
-            dc.DrawGeometry(null, new Pen(ink, 1.75), trace);
+            dc.DrawGeometry(null, new Pen(ink, 1.75) { LineJoin = PenLineJoin.Round }, trace);
         }
         else DrawBands(dc, ink, new Rect(RenderSize), BottomAligned ? MeterStyle : VisualizerStyles.Mirror);
     }
@@ -143,7 +143,9 @@ public sealed class Visualizer : FrameworkElement
         const int levels = 8;
         bool mirror = style == VisualizerStyles.Mirror;
         bool dots = style == VisualizerStyles.Dots;
-        int count = BottomAligned ? bands.Length : peaks.Length;
+        // Match the Mac's narrow columns instead of stretching 24 blocks across the player.
+        int count = BottomAligned ? Math.Clamp((int)(bounds.Width / 4), 2, bands.Length) : peaks.Length;
+        var dpi = VisualTreeHelper.GetDpi(this);
         double slot = bounds.Width / count;
         double step = bounds.Height / (mirror ? levels * 2 : levels);
         for (int level = 0; level < levels; level++)
@@ -152,7 +154,11 @@ public sealed class Visualizer : FrameworkElement
             double y = (mirror ? bounds.Top + bounds.Height / 2 : bounds.Bottom) - (level + 1) * step;
             for (int i = 0; i < count; i++)
             {
-                double amplitude = BottomAligned ? bands[i] : Math.Sqrt(peaks[(head + i) % count]);
+                double position = i * (bands.Length - 1.0) / (count - 1);
+                int band = (int)position;
+                double amplitude = BottomAligned
+                    ? bands[band] + (bands[Math.Min(band + 1, bands.Length - 1)] - bands[band]) * (position - band)
+                    : Math.Sqrt(peaks[(head + i) % count]);
                 if (Math.Round(amplitude * levels) <= level) continue;
                 double x = bounds.Left + i * slot;
                 if (Multicolor) ink = SpectrumColors[i * SpectrumColors.Length / count];
@@ -162,7 +168,11 @@ public sealed class Visualizer : FrameworkElement
                     dc.DrawEllipse(ink, null, new Point(x + slot / 2, y + step / 2), radius, radius);
                     continue;
                 }
-                var block = new Rect(x, y, slot * .78, step * .8);
+                double left = Math.Round(x * dpi.DpiScaleX) / dpi.DpiScaleX;
+                double top = Math.Round(y * dpi.DpiScaleY) / dpi.DpiScaleY;
+                double width = Math.Max(1 / dpi.DpiScaleX, Math.Round((x + slot * .78) * dpi.DpiScaleX) / dpi.DpiScaleX - left);
+                double height = Math.Max(1 / dpi.DpiScaleY, Math.Round(step * .8 * dpi.DpiScaleY) / dpi.DpiScaleY);
+                var block = new Rect(left, top, width, height);
                 dc.DrawRectangle(ink, null, block);
                 if (mirror)
                 {

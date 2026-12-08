@@ -160,6 +160,7 @@ sealed partial class Session : INotifyPropertyChanged
         get => section;
         private set
         {
+            if (!restoringPage) SavePageSearch();
             if(section!=value){
                 playlistRead?.Cancel();playlistBrowser=null;
                 search.Cancel();search=new();searchText="";Changed(nameof(SearchText));
@@ -167,6 +168,7 @@ sealed partial class Session : INotifyPropertyChanged
                 RangeStatus("");RefreshStatus("");
             }
             section = value;
+            RememberPage();
             BrowseStatusChanged();
             Changed();
             Changed(nameof(ViewTitle));
@@ -185,6 +187,7 @@ sealed partial class Session : INotifyPropertyChanged
         }
     }
     public string SearchField { get; set; } = "";
+    public string CurrentPlaylistId => Section == "Playlists" ? playlistId : "";
     public string CollectionCount { get; private set; } = "";
     public string ViewTitle => Section == "Playlists"
         ? Playlists.FirstOrDefault(p => p.Id == playlistId)?.Name ?? "Playlist"
@@ -289,8 +292,8 @@ sealed partial class Session : INotifyPropertyChanged
         Action = new Command(
             Run,
             s => Status = s,
-            cmd =>
-                cmd switch
+            cmd => (!initializing || cmd is "Cancel" or "Connect to Plex…") &&
+                (cmd switch
                 {
                     "Download selected tracks" => Selected!=null && Api!=null && Section!="Downloads",
                     "Download playlist" => Section=="Playlists" && Api!=null,
@@ -317,7 +320,7 @@ sealed partial class Session : INotifyPropertyChanged
                     or "Play Next" => Selected != null,
                     "Choose import folder…" or "Import music…" or "Sync" or "File access settings…" or "Radio" or "Playlists" => Api != null,
                     _ => true,
-                },
+                }),
             cmd => cast.DeviceName == null && external == null &&
                 (cmd == "Next" && index + 1 < Queue.Count || cmd == "Previous" && index > 0)
         );
@@ -425,6 +428,15 @@ sealed partial class Session : INotifyPropertyChanged
     bool startupDescending;
     int viewportFirst,viewportLast;
     Task? restoring;
+    bool initializing;
+    public bool IsInitializing => initializing;
+    public bool IsLibraryInteractive => !initializing;
+    void SetInitializing(bool value)
+    {
+        initializing = value;
+        Changed(nameof(IsInitializing)); Changed(nameof(IsLibraryInteractive));
+        CommandManager.InvalidateRequerySuggested();
+    }
     public Func<bool> PlaylistsExpanded { get; set; } = () => false;
 
     public async Task Resume()
@@ -516,6 +528,7 @@ sealed partial class Session : INotifyPropertyChanged
         connection.Cancel();
         connection = new();
         var ct = connection.Token;
+        SetInitializing(resume == null || !Store.HasBrowseCache(resume));
         LibraryProgress = resume == null ? "Connecting to library…" : "Reconnecting to library…";
         Plex? candidate = null;
         try
@@ -603,6 +616,7 @@ sealed partial class Session : INotifyPropertyChanged
             Scope = new(user, machine, lib.Str("key"));
             RefreshDownloadMarkers();
             library = new(Api,Scope);
+            var openedLibrary = library;
             LibraryName = lib.Str("title");
             importRoots = MusicImport.Roots(lib);
             serverName = name;
@@ -619,14 +633,34 @@ sealed partial class Session : INotifyPropertyChanged
             Store.Set(Scope.Key, "caption", Caption);
             RestoreQueue();
             Section = "Songs";
-            await Sync();
+            ClearNavigationHistory();
+            LibraryProgress = IsInitializing ? "Preparing your library for first use…" : "Opening saved library…";
+            bool cached = await library.PrepareBrowse(Store, ct);
+            await Refresh(ct);
+            if (retryRefresh) throw new IOException("The first page could not be loaded. Retry connecting to finish setup.");
+            SetInitializing(false);
+            if (cached) _ = CheckLibraryChanges(openedLibrary, ct);
             if(PlaylistsExpanded())await ReloadPlaylists();
         }
         finally
         {
             candidate?.Dispose();
-            if (connection.Token == ct) LibraryProgress = "";
+            if (connection.Token == ct) { LibraryProgress = ""; SetInitializing(false); }
         }
+    }
+
+    async Task CheckLibraryChanges(Library openedLibrary, CancellationToken ct)
+    {
+        try
+        {
+            if (await openedLibrary.CheckBrowseChanges(ct) && library == openedLibrary)
+            {
+                if (Section == "Songs" && Selected == null) await Refresh(ct);
+                else LibraryProgress = "Library changes found. Reopen Songs to refresh this view.";
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) { if (library == openedLibrary) LibraryProgress = "Saved library is ready. Change check failed: " + Message(ex); }
     }
 
     internal async Task RefreshFileIndex(Plex api, MoveCheck check)
@@ -648,9 +682,9 @@ sealed partial class Session : INotifyPropertyChanged
 
     async Task Sync()
     {
-        library?.InvalidateArtistIndex();
         sync.Cancel();
         sync = new();
+        if (library != null) await library.CheckBrowseChanges(sync.Token);
         await Refresh(sync.Token);
     }
 
@@ -1095,6 +1129,8 @@ sealed partial class Session : INotifyPropertyChanged
 
     public async Task OpenPlaylist(string id)
     {
+        if (restoring is { IsCompleted: false }) await restoring;
+        if (initializing) return;
         playlistId = id;playlistSort="";playlistDescending=false;
         Section = "Playlists";
         searchText="";Changed(nameof(SearchText));
@@ -1246,6 +1282,8 @@ sealed partial class Session : INotifyPropertyChanged
 
     public async Task Run(string cmd)
     {
+        if (initializing && cmd is not ("Cancel" or "Connect to Plex…")) return;
+        if (restoring is { IsCompleted: false } && cmd is not ("Cancel" or "Connect to Plex…")) await restoring;
         switch (cmd)
         {
             case "Google Cast…":
@@ -1333,10 +1371,21 @@ sealed partial class Session : INotifyPropertyChanged
                 if (Api == api) await OpenPlaylist(dest!);
                 break;
             case "Remove from playlist":
+            {
+                if (Section != "Playlists" || Selected == null || Selected.PlaylistItem == "")
+                    throw new IOException("Select a playlist entry.");
+                var id = playlistId;
+                var view = playlistBrowser;
+                var removalLibrary = Library;
+                var entries = (await SelectedTracks()).Select(t => t.PlaylistItem).Where(item => item != "").Distinct().ToArray();
+                if (view != playlistBrowser || Section != "Playlists") return;
+                foreach (var entry in entries) await removalLibrary.Remove(id, entry);
+                if (view == playlistBrowser && Section == "Playlists") await PlaylistRows();
+                break;
+            }
             case "Move up":
                 if (Section != "Playlists" || Selected == null || Selected.PlaylistItem == "")
                     throw new IOException("Select a playlist entry.");
-                if (cmd == "Move up")
                 {
                     if(playlistSort!="" || !string.IsNullOrWhiteSpace(SearchText))
                         throw new IOException("Reopen the playlist in its original order to move an entry.");
@@ -1354,8 +1403,6 @@ sealed partial class Session : INotifyPropertyChanged
                     }
                     await Library.Move(id,selected.PlaylistItem,after);
                 }
-                else
-                    await Library.Remove(playlistId, Selected.PlaylistItem);
                 await PlaylistRows();
                 break;
             case "Radio":

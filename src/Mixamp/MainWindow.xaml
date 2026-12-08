@@ -17,6 +17,9 @@
    <Setter Property="Background" Value="{DynamicResource Paper}"/><Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="BorderBrush" Value="{DynamicResource Line}"/><Setter Property="BorderThickness" Value="1"/><Setter Property="Padding" Value="12,6"/><Setter Property="Margin" Value="2"/><Setter Property="Template"><Setter.Value>
    <ControlTemplate TargetType="Button"><Border x:Name="rim" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="14" Padding="{TemplateBinding Padding}"><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter TargetName="rim" Property="Background" Value="{DynamicResource Tint}"/></Trigger><Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="rim" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger><Trigger Property="IsPressed" Value="True"><Setter TargetName="rim" Property="Opacity" Value=".7"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
   </Style>
+  <Style x:Key="BrowseButton" TargetType="Button" BasedOn="{StaticResource Key}">
+   <Style.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".35"/></Trigger></Style.Triggers>
+  </Style>
   <Style x:Key="Navigation" TargetType="Button">
    <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
@@ -60,7 +63,7 @@
   </Style>
   <Style TargetType="DataGridColumnHeader"><Setter Property="Background" Value="{DynamicResource ColumnFace}"/><Setter Property="Foreground" Value="{DynamicResource Muted}"/><Setter Property="Padding" Value="7,5"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="BorderThickness" Value="0,0,0,1"/><Setter Property="BorderBrush" Value="{DynamicResource Line}"/></Style>
  </Window.Resources>
- <DockPanel x:Name="Shell" Background="{DynamicResource Canvas}">
+ <Grid><DockPanel x:Name="Shell" Background="{DynamicResource Canvas}" IsEnabled="{Binding IsLibraryInteractive}">
   <Menu DockPanel.Dock="Top" x:Name="Menus" Background="{DynamicResource Side}" Foreground="{DynamicResource Ink}" Padding="4,1">
    <Menu.Resources><Style TargetType="MenuItem" BasedOn="{StaticResource PlayerMenuItem}"/></Menu.Resources>
   </Menu>
@@ -136,7 +139,6 @@
     <StackPanel Canvas.Left="327" Canvas.Top="242" Orientation="Horizontal">
      <StackPanel.Resources><Style TargetType="Button"><Setter Property="Background" Value="#9DD238"/><Setter Property="Foreground" Value="#142C00"/><Setter Property="FontSize" Value="11"/><Setter Property="Padding" Value="4,0"/><Setter Property="Height" Value="19"/></Style></StackPanel.Resources>
      <Button Content="‹ Browse" ToolTip="Playlists and radio" Click="ToggleLimeNav"/>
-     <Button x:Name="ModernButton" Content="Modern" ToolTip="Switch to modern layout" Click="ToggleLimeStyle"/>
      <Button Content="Library ›" ToolTip="Toggle library" Click="ToggleLimeShelf"/>
     </StackPanel>
     <Button x:Name="LimeMeterMode" Canvas.Left="351" Canvas.Top="70" Width="111" Height="19" Style="{StaticResource SkinButton}" ToolTip="Change visualizer"><TextBlock x:Name="LimeMeterLabel" Background="#AADD25" Foreground="Black" FontSize="10" TextAlignment="Center" Width="110"/></Button>
@@ -166,7 +168,7 @@
    </Canvas></Canvas></Grid></Viewbox>
   </Border>
   <Border x:Name="PlayerDeck" DockPanel.Dock="Top" Background="{DynamicResource Deck}" Padding="12,3" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,1">
-   <DockPanel><Button x:Name="TraditionalButton" DockPanel.Dock="Right" Margin="6,0" VerticalAlignment="Center" Visibility="Collapsed" Style="{StaticResource Key}" Click="ToggleLimeStyle" Content="Traditional"/>
+   <DockPanel>
    <Grid x:Name="DeckLayout"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
     <StackPanel x:Name="TransportKeys" Orientation="Horizontal" VerticalAlignment="Center">
      <Button Style="{StaticResource Key}" Command="{Binding Action}" CommandParameter="Previous" AutomationProperties.Name="Previous" ToolTip="Previous"><Path Fill="{DynamicResource Ink}" Data="M0,0 H2 V12 H0 Z M12,0 L3,6 L12,12 Z"/></Button>
@@ -239,6 +241,7 @@
     <StackPanel x:Name="VolumePanel" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
      <Path x:Name="VolumeGlyph" Data="M1,5 H4 L9,1 V15 L4,11 H1 Z M12,5 Q15,8 12,11 M15,2 Q21,8 15,14" Stroke="{DynamicResource Muted}" StrokeLineJoin="Round" StrokeThickness="1.4" VerticalAlignment="Center" Margin="0,0,6,0"/>
      <Slider x:Name="VolumeBar" AutomationProperties.Name="Volume" ToolTip="{Binding Volume,StringFormat=Volume {0:P0}}" Width="82" Height="24" Maximum="1" SmallChange=".05" LargeChange=".1" IsMoveToPointEnabled="True" Value="{Binding Volume}"/>
+     <Menu x:Name="CastControls" Background="Transparent" Foreground="{DynamicResource Ink}" Margin="6,0,0,0" VerticalAlignment="Center" AutomationProperties.Name="Cast controls"><Menu.Resources><Style TargetType="MenuItem" BasedOn="{StaticResource PlayerMenuItem}"/></Menu.Resources></Menu>
     </StackPanel>
    </Grid></DockPanel>
   </Border>
@@ -247,12 +250,12 @@
      <Button DockPanel.Dock="Right" Content="Dismiss" Click="DismissEdit" Margin="6,0,0,0" Padding="5,0" AutomationProperties.Name="Dismiss edit report"/>
      <TextBlock Text="{Binding EditStatus}" TextWrapping="Wrap" ToolTip="{Binding EditDetails}" AutomationProperties.LiveSetting="Polite"/>
     </DockPanel></StackPanel></DockPanel></Border>
-  <Grid x:Name="Body" Margin="7"><Grid.ColumnDefinitions><ColumnDefinition x:Name="RailWidth" Width="166" MinWidth="120" MaxWidth="460"/><ColumnDefinition Width="*" MinWidth="220"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+  <Grid x:Name="Body" Margin="7"><Grid.ColumnDefinitions><ColumnDefinition x:Name="RailWidth" Width="166" MinWidth="120" MaxWidth="460"/><ColumnDefinition Width="*" MinWidth="220"/><ColumnDefinition x:Name="DetailsWidth" Width="Auto"/></Grid.ColumnDefinitions>
    <Border x:Name="Rail" CornerRadius="14" Margin="0,0,5,0" SizeChanged="ClipPane" Background="{DynamicResource Side}" BorderBrush="{DynamicResource Line}" BorderThickness="1" Padding="10,15">
-    <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel x:Name="NavigationStack"><WrapPanel x:Name="SidebarBrand" Margin="2,0,0,14"><Image Source="mixtape.png" Width="48" Height="48" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" SnapsToDevicePixels="True"/><TextBlock Text="Mixamp" Margin="8,0,0,0" VerticalAlignment="Center" FontWeight="Bold" FontSize="18"/></WrapPanel><TextBlock Text="Library" Foreground="{DynamicResource Muted}" Margin="3,0,0,4"/><StackPanel x:Name="Sources"/>
+    <ScrollViewer x:Name="NavigationScroll" VerticalScrollBarVisibility="Auto"><StackPanel x:Name="NavigationStack"><WrapPanel x:Name="SidebarBrand" Margin="2,0,0,14"><Image Source="mixtape.png" Width="48" Height="48" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" SnapsToDevicePixels="True"/><TextBlock Text="Mixamp" Margin="8,0,0,0" VerticalAlignment="Center" FontWeight="Bold" FontSize="18"/></WrapPanel><TextBlock Text="Library" Foreground="{DynamicResource Muted}" Margin="3,0,0,4"/><StackPanel x:Name="Sources"/>
      <TextBlock Text="Sources" Foreground="{DynamicResource Muted}" Margin="3,12,0,4"/><Button Content="Connect to Plex…" Command="{Binding Action}" CommandParameter="Connect to Plex…" Style="{StaticResource Navigation}"/>
      <Expander x:Name="PlaylistFolder" Header="Playlists" Margin="2,10" Foreground="{DynamicResource Ink}" AllowDrop="True" DragOver="OverPlaylistFolder">
-      <ListBox x:Name="PlaylistLinks" Margin="6,4,0,0" BorderThickness="0" Background="Transparent" Foreground="{DynamicResource Ink}" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+      <ListBox x:Name="PlaylistLinks" PreviewMouseWheel="ScrollPlaylists" Margin="6,4,0,0" BorderThickness="0" Background="Transparent" Foreground="{DynamicResource Ink}" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
        <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem">
         <Setter Property="BorderBrush" Value="Transparent"/>
         <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
@@ -270,9 +273,13 @@
      </Expander>
     </StackPanel></ScrollViewer>
    </Border>
-   <GridSplitter x:Name="RailSplitter" Grid.Column="0" HorizontalAlignment="Right" VerticalAlignment="Stretch" Width="5" Background="Transparent" ResizeDirection="Columns" ResizeBehavior="CurrentAndNext" AutomationProperties.Name="Resize sidebar"/>
+   <GridSplitter x:Name="RailSplitter" Grid.Column="0" HorizontalAlignment="Right" VerticalAlignment="Stretch" Width="5" Background="{DynamicResource Line}" Cursor="SizeWE" ToolTip="Drag to resize navigation" ResizeDirection="Columns" ResizeBehavior="CurrentAndNext" AutomationProperties.Name="Resize navigation pane"/>
    <Border Grid.Column="1" CornerRadius="14" SizeChanged="ClipPane" Background="{DynamicResource Paper}" BorderBrush="{DynamicResource Line}" BorderThickness="1"><DockPanel>
     <ScrollViewer x:Name="LibraryToolsScroll" DockPanel.Dock="Top" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled">
+    <DockPanel><StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="14,8,14,0">
+     <Button x:Name="BrowseBack" Style="{StaticResource BrowseButton}" Click="BrowseBackward" IsEnabled="{Binding CanGoBack}" ToolTip="{Binding BackHint}" AutomationProperties.Name="Back to previous page" Padding="9,5" Margin="0,0,4,0"><Path Stroke="{DynamicResource Ink}" StrokeThickness="1.5" Data="M9,1 L3,7 9,13 M3,7 H16"/></Button>
+     <Button x:Name="BrowseForward" Style="{StaticResource BrowseButton}" Click="BrowseForwardClick" IsEnabled="{Binding CanGoForward}" ToolTip="{Binding ForwardHint}" AutomationProperties.Name="Forward to next page" Padding="9,5"><Path Stroke="{DynamicResource Ink}" StrokeThickness="1.5" Data="M9,1 L15,7 9,13 M2,7 H15"/></Button>
+    </StackPanel>
     <Grid x:Name="LibraryTools" Margin="14,13"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
      <StackPanel><Button x:Name="QueueBack" HorizontalAlignment="Left" Visibility="{Binding IsStationQueue,Converter={StaticResource VisibleWhenTrue}}" Content="‹  All stations" Command="{Binding Action}" CommandParameter="Radio" Style="{StaticResource Key}" ToolTip="All stations (Alt+Left)"/><TextBlock Text="{Binding ViewTitle}" FontWeight="SemiBold" FontSize="19"/><TextBlock Text="{Binding Rows.Count,StringFormat={}{0:N0} tracks}" Foreground="{DynamicResource Muted}" FontSize="11"/></StackPanel>
      <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal">
@@ -281,7 +288,7 @@
        <Button x:Name="DetailsButton" Style="{StaticResource Key}" ToolTip="Toggle track details" AutomationProperties.Name="Toggle track details" Click="ToggleDetails"><Path Stroke="{DynamicResource Ink}" StrokeThickness="1.6" Data="M1,2 H18 V16 H1 Z M11,2 V16 M14,6 H16 M14,9 H16"/></Button>
        <Button x:Name="ImportMusicButton" Style="{StaticResource Key}" ToolTip="Import music" AutomationProperties.Name="Import music" Command="{Binding Action}" CommandParameter="Import music…"><Path Stroke="{DynamicResource Ink}" StrokeThickness="1.6" Data="M9,1 V11 M5,7 L9,11 13,7 M2,11 V16 H16 V11"/></Button>
        <ComboBox x:Name="SearchField" SelectedIndex="0" SelectionChanged="ChangeSearchField" VerticalAlignment="Center" AutomationProperties.Name="Search field"><ComboBoxItem Tag="" Content="All fields"/><ComboBoxItem Tag="artist" Content="Artist"/><ComboBoxItem Tag="album" Content="Album"/><ComboBoxItem Tag="title" Content="Title"/></ComboBox><Label Target="{Binding ElementName=Search}" Foreground="{DynamicResource Muted}" VerticalAlignment="Center">Search</Label><TextBox x:Name="Search" Background="{DynamicResource Paper}" Foreground="{DynamicResource Ink}" BorderBrush="{DynamicResource Line}" MinWidth="88" MaxWidth="180" VerticalAlignment="Center" Padding="8,5" ToolTip="Search library (Ctrl+F)" AutomationProperties.Name="Search library" Text="{Binding SearchText,UpdateSourceTrigger=PropertyChanged}"/></StackPanel></StackPanel>
-    </Grid></ScrollViewer>
+    </Grid></DockPanel></ScrollViewer>
     <Border x:Name="VisualizerPanel" DockPanel.Dock="Bottom" Height="76" Margin="12,6" CornerRadius="4" Background="{DynamicResource Deck}" Visibility="Collapsed" ClipToBounds="True">
      <local:Visualizer x:Name="Levels" Margin="8,4" AutomationProperties.Name="Playback level history"/>
     </Border>
@@ -303,19 +310,12 @@
       <ListBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Name}" TextWrapping="Wrap" Padding="3,2"/></DataTemplate></ListBox.ItemTemplate>
      </ListBox></Grid>
     </DockPanel>
-    <DataGrid x:Name="Songs" ItemsSource="{Binding DisplayRows}" SelectedItem="{Binding Selected}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" HeadersVisibility="Column" SelectionMode="Extended" SelectionUnit="FullRow" EnableRowVirtualization="True" EnableColumnVirtualization="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Item" RowHeight="26" BorderThickness="0" GridLinesVisibility="None" Background="{DynamicResource Paper}" Foreground="{DynamicResource Ink}" RowBackground="{DynamicResource Paper}" AlternatingRowBackground="{DynamicResource Stripe}" MouseDoubleClick="DoubleClick" Sorting="SortGrid">
+    <DataGrid x:Name="Songs" ItemsSource="{Binding DisplayRows}" SelectedItem="{Binding Selected}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" HeadersVisibility="Column" SelectionMode="Extended" SelectionUnit="FullRow" EnableRowVirtualization="True" EnableColumnVirtualization="True" VirtualizingPanel.VirtualizationMode="Standard" VirtualizingPanel.ScrollUnit="Item" RowHeight="26" BorderThickness="0" GridLinesVisibility="None" Background="{DynamicResource Paper}" Foreground="{DynamicResource Ink}" RowBackground="{DynamicResource Paper}" AlternatingRowBackground="{DynamicResource Stripe}" MouseDoubleClick="DoubleClick" Sorting="SortGrid">
      <DataGrid.Columns>
       <DataGridTemplateColumn Header="Title" SortMemberPath="Title" Width="2*" MinWidth="140"><DataGridTemplateColumn.CellTemplate><DataTemplate>
        <DockPanel><TextBlock Width="14" Foreground="{DynamicResource Accent}" VerticalAlignment="Center"><TextBlock.Text><MultiBinding Converter="{StaticResource PlayingMarker}"><Binding Path="Id"/><Binding Path="DataContext.PlayingTrackId" RelativeSource="{RelativeSource AncestorType=DataGrid}"/></MultiBinding></TextBlock.Text></TextBlock>
        <Path Style="{StaticResource DownloadIcon}"/>
-       <TextBlock Text="{Binding Title}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
-        <TextBlock.Style><Style TargetType="TextBlock">
-         <Setter Property="FontWeight" Value="SemiBold"/>
-         <Style.Triggers><DataTrigger Binding="{Binding DataContext.Section,RelativeSource={RelativeSource AncestorType=DataGrid}}" Value="Playlists">
-          <Setter Property="FontWeight" Value="{Binding FontWeight,RelativeSource={RelativeSource AncestorType=DataGrid}}"/>
-         </DataTrigger></Style.Triggers>
-        </Style></TextBlock.Style>
-       </TextBlock></DockPanel>
+       <TextBlock Text="{Binding Title}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/></DockPanel>
       </DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
       <DataGridTextColumn Header="Track artist" SortMemberPath="TrackArtistSortKey" Visibility="Collapsed" Binding="{Binding ArtistDisplay}" Width="*" MinWidth="94"/>
       <DataGridTextColumn Header="Artist" SortMemberPath="AlbumArtistSortKey" Binding="{Binding AlbumArtistDisplay}" Width="*" MinWidth="90"/>
@@ -332,13 +332,23 @@
     </DataGrid>
     </Grid>
    </DockPanel></Border>
-   <Border Grid.Column="2" x:Name="Inspector" CornerRadius="14" SizeChanged="ClipPane" Margin="6,0,0,0" Width="200" Padding="14" Background="{DynamicResource Side}" BorderBrush="{DynamicResource Line}" BorderThickness="1" Visibility="Collapsed"><StackPanel TextElement.Foreground="{DynamicResource Ink}">
+   <Border Grid.Column="2" x:Name="Inspector" CornerRadius="14" SizeChanged="ClipPane" Margin="6,0,0,0" Padding="14" Background="{DynamicResource Side}" BorderBrush="{DynamicResource Line}" BorderThickness="1" Visibility="Collapsed"><ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel TextElement.Foreground="{DynamicResource Ink}">
     <TextBlock Text="Track details" Foreground="{DynamicResource Muted}" FontWeight="SemiBold" Margin="0,0,0,12"/><Image x:Name="DetailArt" MaxHeight="100" Stretch="Uniform"/>
     <TextBlock Text="{Binding Selected.Title}" TextWrapping="Wrap" FontSize="18" FontWeight="SemiBold"/><TextBlock Text="{Binding Selected.ArtistDisplay}" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,4"/>
     <TextBlock Text="{Binding Selected.Album}" Margin="0,8,0,2" TextWrapping="Wrap"/><TextBlock Text="{Binding Selected.Format}" Foreground="{DynamicResource Muted}"/>
     <TextBlock Text="{Binding Selected.FilePath}" TextWrapping="Wrap" Margin="0,8" ToolTip="{Binding Selected.FilePath}"/><TextBlock x:Name="DetailRange" TextWrapping="Wrap"/>
-   </StackPanel></Border>
+   </StackPanel></ScrollViewer></Border>
+   <GridSplitter x:Name="DetailsSplitter" Grid.Column="2" HorizontalAlignment="Left" VerticalAlignment="Stretch" Width="5" Background="{DynamicResource Line}" Cursor="SizeWE" ToolTip="Drag to resize track details" ResizeDirection="Columns" ResizeBehavior="PreviousAndCurrent" Visibility="{Binding Visibility,ElementName=Inspector}" AutomationProperties.Name="Resize track details pane"/>
    <DockPanel Grid.Column="2" x:Name="DockedQueue" Width="195" Background="{DynamicResource Side}" Visibility="Collapsed"><TextBlock DockPanel.Dock="Top" Text="Up Next" FontWeight="SemiBold" Margin="10"/><ListBox ItemsSource="{Binding Queue}" DisplayMemberPath="Title" Background="{DynamicResource Paper}" Foreground="{DynamicResource Ink}"/></DockPanel>
   </Grid>
  </DockPanel>
+ <Border Background="{DynamicResource Canvas}" Visibility="{Binding IsInitializing,Converter={StaticResource VisibleWhenTrue}}" Padding="32">
+  <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="460">
+   <TextBlock Text="Setting up your library" FontSize="22" FontWeight="SemiBold" Margin="0,0,0,12"/>
+   <TextBlock Text="{Binding LibraryProgress}" TextWrapping="Wrap" Margin="0,0,0,12"/>
+   <ProgressBar IsIndeterminate="True" Height="5" Margin="0,0,0,16"/>
+   <TextBlock Text="Library controls will be available when setup finishes. Future launches use your saved library." TextWrapping="Wrap"/>
+   <Button Content="Cancel setup" Command="{Binding Action}" CommandParameter="Cancel" HorizontalAlignment="Left" Margin="0,16,0,0" Padding="12,6"/>
+  </StackPanel>
+ </Border></Grid>
 </Window>

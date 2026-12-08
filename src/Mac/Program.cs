@@ -100,6 +100,7 @@ internal static class Program
                 return folder;
             };
             library.ArtistIndexProgress = (done,total) => window.SendWebMessage($"artist-index:{done}/{total}");
+            library.BrowseChanges = () => window.SendWebMessage("library-changes");
             library.ImportProgress = text => window.SendWebMessage("import-progress:" + text);
             bool menuTestStarted=false,glassTestStarted=false;
             window.RegisterWebMessageReceivedHandler((_,message) =>

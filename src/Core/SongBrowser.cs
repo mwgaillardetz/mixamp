@@ -80,6 +80,55 @@ public sealed partial class Library
         }
     }
     ArtistIndex? libraryArtists, filteredArtists;
+    int artistMutation;
+    Store? browseStore;
+    sealed record ArtistSnapshot(int Schema, List<ArtistRow> Rows);
+    string AllArtistsPath => $"/library/sections/{E(scope.Library)}/all?type=10&sort=id";
+
+    public async Task<bool> PrepareBrowse(Store store, CancellationToken ct = default)
+    {
+        browseStore = store;
+        var saved = await Task.Run(() => store.ReadBrowseCache<ArtistSnapshot>(scope), ct).ConfigureAwait(false);
+        await artistGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            bool cached = saved is { Schema: 1, Rows: not null } &&
+                saved.Rows.All(row => row != null && !string.IsNullOrEmpty(row.Id)) &&
+                saved.Rows.Select(row => row.Id).Distinct().Count() == saved.Rows.Count;
+            var rows = cached ? saved!.Rows! : await ReadArtistIndex(AllArtistsPath, ct).ConfigureAwait(false);
+            libraryArtists = new(AllArtistsPath, Volatile.Read(ref artistVersion), rows);
+            if (!cached) await Task.Run(() => store.SaveBrowseCache(scope, new ArtistSnapshot(1, rows)), ct).ConfigureAwait(false);
+            return cached;
+        }
+        finally { artistGate.Release(); }
+    }
+
+    // Compare a compact metadata manifest: full media is fetched only for visible tracks.
+    // Scan outside artistGate so cached browsing never waits behind this network request.
+    public async Task<bool> CheckBrowseChanges(CancellationToken ct = default)
+    {
+        int version = Volatile.Read(ref artistVersion);
+        int mutation = Volatile.Read(ref artistMutation);
+        var observed = libraryArtists;
+        var rows = await ReadArtistIndex(AllArtistsPath, ct).ConfigureAwait(false);
+        await artistGate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            if (version != artistVersion || mutation != artistMutation || observed != libraryArtists) return false;
+            rows.RemoveAll(row => IsDeleted(row.Id));
+            var prior = observed?.Rows.ToDictionary(row => row.Id);
+            // Filter membership may depend on fields outside the artist-sort manifest.
+            filteredArtists = null;
+            bool changed = prior == null || prior.Count != rows.Count || rows.Any(row => !prior.TryGetValue(row.Id, out var old) || old != row);
+            if (!changed) return false;
+            libraryArtists = new(AllArtistsPath, version, rows);
+            filteredArtists = null;
+            if (browseStore != null) await Task.Run(() => browseStore.SaveBrowseCache(scope, new ArtistSnapshot(1, rows)), ct).ConfigureAwait(false);
+            return true;
+        }
+        finally { artistGate.Release(); }
+    }
     // A metadata DELETE can be confirmed before every Plex listing drops its row.
     readonly ConcurrentDictionary<string,byte> deletedIds=new();
     readonly ConcurrentDictionary<string,ConcurrentDictionary<int,byte>> stalePages=new();
@@ -136,6 +185,13 @@ public sealed partial class Library
         }
     }
     int artistVersion;
+    async Task PersistArtistIndex()
+    {
+        if (browseStore == null || libraryArtists == null) return;
+        try { await Task.Run(() => browseStore.SaveBrowseCache(scope, new ArtistSnapshot(1,libraryArtists.Rows))).ConfigureAwait(false); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { /* Cache failure must not undo a confirmed server edit. */ }
+    }
     public event Action<int,int?>? ArtistIndexProgress;
     public void InvalidateArtistIndex() => Interlocked.Increment(ref artistVersion);
 
@@ -145,9 +201,11 @@ public sealed partial class Library
         await artistGate.WaitAsync().ConfigureAwait(false);
         try
         {
+            artistMutation++;
             foreach(var id in deleted)deletedIds.TryAdd(id,0);
             libraryArtists?.Remove(deleted);
             filteredArtists?.Remove(deleted);
+            await PersistArtistIndex().ConfigureAwait(false);
         }
         finally { artistGate.Release(); }
     }
@@ -158,6 +216,7 @@ public sealed partial class Library
         await artistGate.WaitAsync().ConfigureAwait(false);
         try
         {
+            artistMutation++;
             filteredArtists=null;
             // Plex can assign a new rating key while moving a track. An older list
             // response must not restore the retired key after the replacement is deleted.
@@ -170,6 +229,7 @@ public sealed partial class Library
                 index.Rows.Add(new(t.Id,t.AlbumArtistSortKey,t.TrackArtistSortKey,t.Album,t.Disc,t.Number,t.Title));
             index.Orders.Clear();
             index.JustEdited=true;
+            await PersistArtistIndex().ConfigureAwait(false);
         }
         finally {artistGate.Release();}
     }
@@ -240,7 +300,7 @@ public sealed partial class Library
         return rows;
     }
 
-    async Task<SongPage> ArtistPage(string path,int offset,bool performer,bool descending,CancellationToken ct)
+    async Task<SongPage> ArtistPage(string path,int offset,bool performer,bool descending,CancellationToken ct,int repairAttempts=1)
     {
         string[] ids;
         await artistGate.WaitAsync(ct).ConfigureAwait(false);
@@ -250,13 +310,15 @@ public sealed partial class Library
             var index=unfiltered?libraryArtists:filteredArtists;
             int version=Volatile.Read(ref artistVersion);
             if(index==null || index.Path!=path || index.Version!=version ||
-                offset==0 && !index.JustEdited && DateTime.UtcNow-index.Built>TimeSpan.FromMinutes(5))
+                (!unfiltered || browseStore==null) && offset==0 && !index.JustEdited && DateTime.UtcNow-index.Built>TimeSpan.FromMinutes(5))
             {
                 var rows=await ReadArtistIndex(path,ct).ConfigureAwait(false);
                 if(!deletedIds.IsEmpty)rows.RemoveAll(row=>IsDeleted(row.Id));
                 ct.ThrowIfCancellationRequested();
                 index=new(path,version,rows);
                 if(unfiltered)libraryArtists=index;else filteredArtists=index;
+                if(unfiltered && browseStore!=null)
+                    await Task.Run(() => browseStore.SaveBrowseCache(scope, new ArtistSnapshot(1,rows)), ct).ConfigureAwait(false);
             }
             if(offset==0)index.JustEdited=false;
             if(!index.Orders.TryGetValue((performer,descending),out var cached))
@@ -289,6 +351,7 @@ public sealed partial class Library
                     catch(HttpRequestException ex) when(ex.StatusCode==System.Net.HttpStatusCode.NotFound)
                     {
                         await RemoveDeletedTracks(new HashSet<string>{id}).ConfigureAwait(false);
+                        if (repairAttempts > 0) return await ArtistPage(path,offset,performer,descending,ct,repairAttempts-1).ConfigureAwait(false);
                         throw new IOException("A track was removed. Refresh Songs.");
                     }
                     throw new IOException("Plex returned an incomplete page. Refresh Songs.");

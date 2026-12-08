@@ -36,6 +36,9 @@ sealed class SongRows : IList, IReadOnlyList<Track>, INotifyCollectionChanged
         for(int i=offset;i<end && i<count;i++)
         {
             var before=this[i];
+            // A reconnect can revalidate a cached page while its row is selected or edited.
+            // Keep that row's identity until the user changes selection/view.
+            if (before is not Placeholder && before.Id == page.Tracks[i-offset].Id && selected(before)) continue;
             loaded[i]=page.Tracks[i-offset];
             if(!resized)NotifyReplace(i,before,loaded[i]);
         }

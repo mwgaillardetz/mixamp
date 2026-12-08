@@ -10,6 +10,25 @@ public sealed class Store
         settings;
 
     public string DownloadFolder { get; }
+    string BrowseCachePath(Scope scope) => Path.Combine(Path.GetDirectoryName(settings)!, "browse-cache",
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(scope.Key))) + ".json");
+    public bool HasBrowseCache(Scope scope) => File.Exists(BrowseCachePath(scope));
+    public T? ReadBrowseCache<T>(Scope scope)
+    {
+        try { return JsonSerializer.Deserialize<T>(File.ReadAllBytes(BrowseCachePath(scope))); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return default; }
+    }
+    public void SaveBrowseCache<T>(Scope scope, T snapshot)
+    {
+        string path = BrowseCachePath(scope), temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllBytes(temporary, JsonSerializer.SerializeToUtf8Bytes(snapshot));
+            File.Move(temporary, path, overwrite:true);
+        }
+        finally { if (File.Exists(temporary)) File.Delete(temporary); }
+    }
 
     public Store(string directory, bool useCatalog = true)
     {

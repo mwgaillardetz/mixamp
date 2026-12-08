@@ -134,6 +134,8 @@ public partial class MainWindow : Window
         castMenu.ToolTip="Cast to a device";
         System.Windows.Automation.AutomationProperties.SetName(castMenu,"Cast to a device");
         AccessKeyManager.Register("C",castMenu);
+        Menus.Items.Remove(castMenu);
+        CastControls.Items.Add(castMenu);
         var repeat = new MenuItem { Header = "Repeat track", IsCheckable = true };
         repeat.Click += (s, e) => vm.Repeat = repeat.IsChecked;
         ((MenuItem)Menus.Items[2]).Items.Add(repeat);
@@ -291,10 +293,12 @@ public partial class MainWindow : Window
         };
         var dock = new MenuItem { Header = "Toggle queue panel" };
         appearance.Items.Add(dock);
-        dock.Click += (s, e) =>
+        dock.Click += (s, e) => {
+            Inspector.Visibility = Visibility.Collapsed;
             DockedQueue.Visibility = DockedQueue.IsVisible
                 ? Visibility.Collapsed
                 : Visibility.Visible;
+        };
         foreach (var n in new[] { "Songs", "Radio", "Downloads", "Up Next" })
         {
             var b = new Button
@@ -311,11 +315,25 @@ public partial class MainWindow : Window
         }
         if (int.TryParse(vm.Store.Get("installation", "sidebarWidth"), out int savedWidth))
             RailWidth.Width = new GridLength(Math.Clamp(savedWidth, 120, 460));
-        RailSplitter.DragCompleted += (_, _) => vm.Store.Set("installation", "sidebarWidth",
-            ((int)RailWidth.ActualWidth).ToString());
+        void SaveSidebarWidth() => vm.Store.Set("installation", "sidebarWidth", ((int)RailWidth.ActualWidth).ToString());
+        RailSplitter.DragCompleted += (_, _) => SaveSidebarWidth();
+        RailSplitter.KeyUp += (_, _) => SaveSidebarWidth();
+        if (int.TryParse(vm.Store.Get("installation", "detailsWidth"), out int savedDetails))
+            detailsPaneWidth = Math.Clamp(savedDetails, 180, 460);
+        Inspector.IsVisibleChanged += (_, _) => {
+            DetailsWidth.MinWidth = Inspector.IsVisible ? 180 : 0;
+            DetailsWidth.MaxWidth = Inspector.IsVisible ? 460 : double.PositiveInfinity;
+            DetailsWidth.Width = Inspector.IsVisible ? new GridLength(detailsPaneWidth) : GridLength.Auto;
+        };
+        void SaveDetailsWidth() {
+            detailsPaneWidth = Math.Clamp(DetailsWidth.ActualWidth, 180, 460);
+            vm.Store.Set("installation", "detailsWidth", ((int)detailsPaneWidth).ToString());
+        }
+        DetailsSplitter.DragCompleted += (_, _) => SaveDetailsWidth();
+        DetailsSplitter.KeyUp += (_, _) => SaveDetailsWidth();
         PlaylistLinks.SelectionChanged += async (_, _) =>
         {
-            if (PlaylistLinks.SelectedItem is ListBoxItem { Tag: string id })
+            if (PlaylistLinks.SelectedItem is ListBoxItem { Tag: string id } && id != vm.CurrentPlaylistId)
                 await PlaylistAction(() => vm.OpenPlaylist(id));
         };
         PlaylistFolder.ContextMenu = new ContextMenu();
@@ -340,6 +358,8 @@ public partial class MainWindow : Window
         Closed += (_, _) => { albumRequest?.Cancel(); memberRequest?.Cancel(); };
         vm.PropertyChanged += (_, e) =>
         {
+            if (e.PropertyName == nameof(vm.SearchField))
+                SearchField.SelectedItem = SearchField.Items.Cast<ComboBoxItem>().First(item => Equals(item.Tag, vm.SearchField));
             if(headPlayer!=null && limeNavOpen && e.PropertyName==nameof(vm.Section) && vm.Section!="Radio")
             {limeShelfOpen=true;LayoutLimeDrawers();}
             if(e.PropertyName==nameof(vm.Selected))RefreshDetails();
@@ -348,8 +368,8 @@ public partial class MainWindow : Window
             if (e.PropertyName == nameof(vm.Section))
                 foreach (Button link in Sources.Children)
                     link.FontWeight = Equals(link.Content, vm.Section) ? FontWeights.SemiBold : FontWeights.Normal;
-            if (e.PropertyName == nameof(vm.Section) && vm.Section != "Playlists")
-                PlaylistLinks.SelectedIndex = -1;
+            if (e.PropertyName == nameof(vm.Section))
+                PlaylistLinks.SelectedItem = PlaylistLinks.Items.Cast<ListBoxItem>().FirstOrDefault(item => Equals(item.Tag, vm.CurrentPlaylistId));
             if (e.PropertyName is nameof(vm.Section) or nameof(vm.Stations)) DisplayRadio();
             if (e.PropertyName == nameof(vm.Section) && vm.IsStationQueue)
                 Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(() =>
@@ -395,7 +415,6 @@ public partial class MainWindow : Window
             }
         )
             Songs.ContextMenu.Items.Add(Item(n));
-        ContentRendered += (_,_) => { if(LimeShell.IsVisible && vm.Store.Get("installation","limeStyle")!="modern")OpenLimeHead(); };
         Closed += (_,_) => { var head=headPlayer;headPlayer=null;head?.Close(); };
         Apply(vm.Store.Get("installation", "theme"));
         try
@@ -503,6 +522,7 @@ public partial class MainWindow : Window
             item.ContextMenu.Items.Add(remove);
             PlaylistLinks.Items.Add(item);
         }
+        PlaylistLinks.SelectedItem = PlaylistLinks.Items.Cast<ListBoxItem>().FirstOrDefault(item => Equals(item.Tag, vm.CurrentPlaylistId));
     }
 
     static SolidColorBrush Paint(string hex) => new((Color)ColorConverter.ConvertFromString(hex));
@@ -531,12 +551,18 @@ public partial class MainWindow : Window
     bool limeNavOpen, limeShelfOpen;
     int bodyIndex;
     double previousBrowseWidth;
-    readonly ColumnDefinition foldedRail=new(){Width=new GridLength(0)};
-    void ToggleLimeStyle(object sender,RoutedEventArgs e)
+    void ScrollPlaylists(object sender, System.Windows.Input.MouseWheelEventArgs e)
     {
-        vm.Store.Set("installation","limeStyle",headPlayer==null?"traditional":"modern");
-        Apply("LimeWireframe");
+        // The nested ListBox otherwise consumes wheel events even when it cannot scroll.
+        e.Handled = true;
+        NavigationScroll.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta)
+            { RoutedEvent = System.Windows.Input.Mouse.MouseWheelEvent, Source = NavigationScroll });
     }
+
+    async void BrowseBackward(object sender, RoutedEventArgs e) => await PlaylistAction(() => vm.NavigateHistory(false));
+    async void BrowseForwardClick(object sender, RoutedEventArgs e) => await PlaylistAction(() => vm.NavigateHistory(true));
+
+    readonly ColumnDefinition foldedRail=new(){Width=new GridLength(0)};
     void ToggleLimeNav(object sender,RoutedEventArgs e){limeNavOpen=!limeNavOpen;LayoutLimeDrawers();}
     void ToggleLimeShelf(object sender,RoutedEventArgs e){limeShelfOpen=!limeShelfOpen;LayoutLimeDrawers();}
     double gripStartX,gripStartWidth,gripScale;
@@ -740,33 +766,22 @@ public partial class MainWindow : Window
         dict["NavSelection"] = clicktunes ? Gradient(darkTunes ? "#386CA0" : "#6BA5E4",darkTunes ? "#28517E" : p.Accent) : dict["Tint"];
         dict["NavSelectionText"] = dict[clicktunes && !darkTunes ? "Paper" : "Ink"];
         Songs.Resources[SystemColors.HighlightBrushKey] = dict["NavSelection"];
+        Songs.Resources[SystemColors.InactiveSelectionHighlightBrushKey] = dict["NavSelection"];
         Application.Current.Resources["ScrollRail"] = dict["Side"];
         Application.Current.Resources["ScrollGrip"] = dict["Muted"];
         Application.Current.Resources["ScrollHighlight"] = dict["Accent"];
         Songs.Resources[SystemColors.HighlightTextBrushKey] = dict["NavSelectionText"];
+        Songs.Resources[SystemColors.InactiveSelectionHighlightTextBrushKey] = dict["NavSelectionText"];
         Resources.MergedDictionaries.Clear();
         Resources.MergedDictionaries.Add(dict);
         bool amp = theme == "Bitstream 98" && !SystemParameters.HighContrast;
-        bool modern=theme=="LimeWireframe" && vm.Store.Get("installation","limeStyle")=="modern";
-        bool lime = theme == "LimeWireframe" && !modern && !SystemParameters.HighContrast;
-        DetailsButton.Visibility=theme=="LimeWireframe"?Visibility.Collapsed:Visibility.Visible;
-        if(theme=="LimeWireframe" && Inspector.Visibility==Visibility.Visible)
-        {
-            Inspector.Visibility=Visibility.Collapsed;
-            RefreshDetails();
-        }
-        if(modern && !SystemParameters.HighContrast)
+        // Windows uses the standard library layout for LimeWireframe, including saved traditional preferences.
+        DetailsButton.Visibility = Visibility.Visible;
+        if (theme == "LimeWireframe" && !SystemParameters.HighContrast)
             dict["Deck"]=new LinearGradientBrush(Paint(p.Side).Color,Paint(p.Canvas).Color,90);
-        TraditionalButton.Visibility=modern?Visibility.Visible:Visibility.Collapsed;
-        if (!lime && headPlayer!=null)RestoreLimeLibrary();
-        LimeShell.Visibility = lime ? Visibility.Visible : Visibility.Collapsed;
-        TransportKeys.Visibility = VolumePanel.Visibility = SeekBar.Visibility = lime ? Visibility.Collapsed : Visibility.Visible;
-        NowBars.Visibility = lime || NowBars.MeterStyle == VisualizerStyles.Off ? Visibility.Collapsed : Visibility.Visible;
-        if (lime)
-        {
-            RefreshLimeControls();
-            if(IsLoaded)OpenLimeHead();
-        }
+        LimeShell.Visibility = Visibility.Collapsed;
+        TransportKeys.Visibility = VolumePanel.Visibility = SeekBar.Visibility = Visibility.Visible;
+        NowBars.Visibility = NowBars.MeterStyle == VisualizerStyles.Off ? Visibility.Collapsed : Visibility.Visible;
         ClassicTitle.Visibility = amp ? Visibility.Visible : Visibility.Collapsed;
         SidebarBrand.Visibility = amp ? Visibility.Collapsed : Visibility.Visible;
         ApplyFont();
@@ -794,10 +809,10 @@ public partial class MainWindow : Window
             Grid.SetColumnSpan(SeekBar,2);
             SeekBar.Margin = new Thickness(0);
         }
-        PlayerScreen.CornerRadius = new CornerRadius(amp ? 0 : lime ? 18 : clicktunes ? 6 : 12);
-        PlayerScreen.BorderThickness = new Thickness(amp || lime ? 2 : 1);
+        PlayerScreen.CornerRadius = new CornerRadius(amp ? 0 : clicktunes ? 6 : 12);
+        PlayerScreen.BorderThickness = new Thickness(amp ? 2 : 1);
         PlayerScreen.SetResourceReference(Border.BorderBrushProperty, amp ? "Canvas" : "Line");
-        PlayerDeck.Padding = lime ? new Thickness(12,0,12,0) : amp ? new Thickness(8,4,8,6) : new Thickness(12,9,12,9);
+        PlayerDeck.Padding = amp ? new Thickness(8,4,8,6) : new Thickness(12,9,12,9);
         TrackDisplay.SetResourceReference(TextBlock.ForegroundProperty, darkTunes ? "ClicktunesLcdText" : amp ? "Accent" : "Ink");
         TimeDisplay.SetResourceReference(TextBlock.ForegroundProperty, darkTunes ? "ClicktunesLcdText" : "Accent");
         TimeDisplay.FontSize = amp ? 32 : 18;
@@ -888,7 +903,13 @@ public partial class MainWindow : Window
     void Keys(object s, KeyEventArgs e)
     {
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
-        if (Menus.IsKeyboardFocusWithin || ((AlbumToggle.IsKeyboardFocused || CoverToggle.IsKeyboardFocused || AlbumPanel.IsKeyboardFocusWithin) && key is Key.Space or Key.Enter)) return;
+        if (Menus.IsKeyboardFocusWithin || CastControls.IsKeyboardFocusWithin || ((AlbumToggle.IsKeyboardFocused || CoverToggle.IsKeyboardFocused || AlbumPanel.IsKeyboardFocusWithin) && key is Key.Space or Key.Enter)) return;
+        if (Keyboard.Modifiers == ModifierKeys.Alt && key is Key.Left or Key.Right)
+        {
+            e.Handled = true;
+            if (!e.IsRepeat) { if (key == Key.Left) BrowseBackward(s, e); else BrowseForwardClick(s, e); }
+            return;
+        }
         if ((key == Key.Escape && Keyboard.Modifiers == ModifierKeys.None ||
             key == Key.Left && Keyboard.Modifiers == ModifierKeys.Alt) &&
             (vm.IsStationQueue || vm.Section == "Radio" && radioOption != null))
@@ -921,6 +942,7 @@ public partial class MainWindow : Window
             Key.Y when Keyboard.Modifiers == ModifierKeys.Control => "Redo",
             Key.Z when Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) => "Redo",
             Key.I when Keyboard.Modifiers == ModifierKeys.Control => "Song Info",
+            Key.Delete when Songs.IsKeyboardFocusWithin && vm.Section == "Playlists" => "Remove from playlist",
             Key.Delete when Songs.IsKeyboardFocusWithin => "Delete tracks from server",
             Key.Enter when Songs.IsKeyboardFocusWithin => "Play",
             Key.Space when Keyboard.Modifiers == ModifierKeys.None => "Toggle",

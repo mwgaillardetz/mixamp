@@ -260,7 +260,7 @@ public partial class MainWindow
             var first = (MenuItem)menu.Items[0];
             if (popup?.Child is not Border border || !popup.IsOpen ||
                 !Equals(border.Background,FindResource("Paper")) || !Equals(first.Foreground,FindResource("Ink")))
-                throw new IOException("The open menu did not follow " + theme);
+                throw new IOException($"The open menu did not follow {theme}: {menu.Header}, popup={popup?.IsOpen}, child={popup?.Child?.GetType().Name}, background={Equals((popup?.Child as Border)?.Background,FindResource("Paper"))}, foreground={Equals(first.Foreground,FindResource("Ink"))}");
         }
         finally { menu.IsSubmenuOpen = false; }
     }
@@ -270,9 +270,73 @@ public partial class MainWindow
         try
         {
             Directory.CreateDirectory(destination);
-            await vm.ConnectFixture();
+            var firstSetup = vm.ConnectFixture();
+            if (!vm.IsInitializing || vm.Action.CanExecute("Songs"))
+                throw new IOException("First setup must disable library commands until ready.");
+            await firstSetup;
+            if (vm.IsInitializing || !vm.IsLibraryInteractive)
+                throw new IOException("Completed setup did not enable the library.");
+            var reopening = vm.Resume();
+            if (vm.IsInitializing) throw new IOException("A cached restart should not lock library browsing.");
+            for (int attempt = 0; attempt < 8 && Songs.Items.Count > 0; attempt++)
+            {
+                Songs.SelectedIndex = attempt % 2 == 0 ? 0 : Songs.Items.Count - 1;
+                Songs.ScrollIntoView(Songs.SelectedItem);
+                await Dispatcher.InvokeAsync(() => {}, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            }
+            await reopening;
+            Songs.SelectedIndex = 0;
+            Songs.ScrollIntoView(Songs.SelectedItem);
+            if (System.Windows.Controls.VirtualizingPanel.GetVirtualizationMode(Songs) != System.Windows.Controls.VirtualizationMode.Standard)
+                throw new IOException("Track rows must not recycle while paged data is replaced.");
+            if (!ReferenceEquals(Songs.FindResource(SystemColors.HighlightBrushKey), Songs.FindResource(SystemColors.InactiveSelectionHighlightBrushKey)))
+                throw new IOException("The track selection highlight must remain visible while focus is elsewhere.");
             if (Songs.Items.Count == 0)
                 throw new IOException("No demo rows realized.");
+            Songs.UpdateLayout();
+            foreach (var weight in new[] { FontWeights.Normal, FontWeights.Bold })
+            {
+                FontWeight = weight;
+                UpdateLayout();
+                var titles = VisualChildren<TextBlock>(Songs).Where(t =>
+                    System.Windows.Data.BindingOperations.GetBinding(t, TextBlock.TextProperty)?.Path.Path == nameof(Track.Title)).ToArray();
+                if (titles.Length == 0 || titles.Any(t => t.FontWeight != weight))
+                    throw new IOException("Track titles must inherit the same weight as the other columns.");
+            }
+            FontWeight = FontWeights.Normal;
+            NavigationScroll.Height = 100;
+            UpdateLayout();
+            PlaylistLinks.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, -120)
+                { RoutedEvent = System.Windows.Input.Mouse.PreviewMouseWheelEvent });
+            UpdateLayout();
+            if (NavigationScroll.VerticalOffset <= 0)
+                throw new IOException("Mouse wheel over playlists did not scroll navigation.");
+            PlaylistLinks.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, 120)
+                { RoutedEvent = System.Windows.Input.Mouse.PreviewMouseWheelEvent });
+            UpdateLayout();
+            if (NavigationScroll.VerticalOffset != 0)
+                throw new IOException("Mouse wheel over playlists did not scroll back up.");
+            NavigationScroll.Height = double.NaN;
+            ToggleDetails(this, new RoutedEventArgs());
+            UpdateLayout();
+            double originalDetailsWidth = DetailsWidth.ActualWidth;
+            DetailsSplitter.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+                System.Windows.PresentationSource.FromVisual(this), 0, System.Windows.Input.Key.Left)
+                { RoutedEvent = System.Windows.Input.Keyboard.KeyDownEvent });
+            UpdateLayout();
+            if (!DetailsSplitter.IsVisible || DetailsWidth.ActualWidth <= originalDetailsWidth)
+                throw new IOException("Track details splitter did not resize the pane.");
+            DetailsSplitter.RaiseEvent(new System.Windows.Controls.Primitives.DragCompletedEventArgs(0, 0, false));
+            double resizedDetailsWidth = DetailsWidth.ActualWidth;
+            ToggleDetails(this, new RoutedEventArgs());
+            UpdateLayout();
+            if (DetailsSplitter.IsVisible || DetailsWidth.ActualWidth != 0)
+                throw new IOException("Closing track details left an empty column.");
+            ToggleDetails(this, new RoutedEventArgs());
+            UpdateLayout();
+            if (Math.Abs(DetailsWidth.ActualWidth - resizedDetailsWidth) > 1)
+                throw new IOException("Track details did not retain its resized width.");
+            ToggleDetails(this, new RoutedEventArgs());
             if(vm.SortColumn!=nameof(Track.Artist) || vm.Descending ||
                 Songs.Columns.Single(c=>ColumnKey(c)==nameof(Track.ArtistDisplay)).Visibility!=Visibility.Collapsed)
                 throw new IOException("Songs should open with album artist sorted A–Z.");
@@ -327,6 +391,7 @@ public partial class MainWindow
             if(vm.Store.Get("installation","glass")!="on")throw new IOException("Glass appearance preference was not saved.");
             glassOption.IsChecked=false;
             glassOption.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            vm.Store.Set("installation", "limeStyle", "traditional");
             foreach (MenuItem option in themeMenu.Items)
             {
                 var name = (string)option.Header;
@@ -339,16 +404,9 @@ public partial class MainWindow
                     () => { },
                     System.Windows.Threading.DispatcherPriority.ApplicationIdle
                 );
-                if (name == "LimeWireframe" && !SystemParameters.HighContrast)
-                {
-                    if (headPlayer?.IsVisible != true || !ModernButton.IsVisible || Window.GetWindow(ModernButton) != headPlayer)
-                        throw new IOException("LimeWireframe did not open its floating player.");
-                    ModernButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    UpdateLayout();
-                    await Dispatcher.InvokeAsync(() => {}, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-                    if (!IsVisible || headPlayer != null || !TraditionalButton.IsVisible)
-                        throw new IOException("Modern did not restore the LimeWireframe library window.");
-                }
+                if (name == "LimeWireframe" &&
+                    (!IsVisible || headPlayer != null || LimeShell.IsVisible || !PlayerDeck.IsVisible || !DetailsButton.IsVisible))
+                    throw new IOException("LimeWireframe must use the standard library layout and details controls.");
                 if (!ReferenceEquals(selected, Songs.SelectedItem))
                     throw new IOException("Theme lost the selected track.");
                 if(Math.Abs(SpectrumColumn.ActualWidth-PlayerContent.ActualWidth/2)>1 ||
@@ -356,6 +414,7 @@ public partial class MainWindow
                     SpectrumColumn.Offset+1)
                     throw new IOException("Now Playing text overlaps the spectrum.");
                 await CheckMenuTheme(libraryMenu);
+                await CheckMenuTheme((MenuItem)CastControls.Items[0]);
                 var visual = (FrameworkElement)Content;
                 var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(
                     (int)visual.ActualWidth,
@@ -396,6 +455,7 @@ public partial class MainWindow
             await vm.Run("Radio");
             if (!RadioPane.IsVisible || QueueBack.IsVisible || vm.Queue.Count == 0)
                 throw new IOException("Returning to stations lost the queue.");
+            await CheckPlaylistNavigation();
             Application.Current.Shutdown(0);
         }
         catch (Exception ex)
@@ -473,6 +533,46 @@ public partial class MainWindow
         await (await dispatch.Task);
         if (failure != null)
             throw failure;
+    }
+
+    async Task CheckPlaylistNavigation()
+    {
+        var track = await vm.Api!.Fresh("1");
+        string playlist = (await vm.Library.AddToPlaylist(null, "Delete key regression", track))
+            .Items("Metadata").Single().Str("ratingKey");
+        await vm.Library.AddToPlaylist(playlist, "", track);
+        await vm.Library.AddToPlaylist(playlist, "", track);
+        await vm.Run("Songs");
+        await vm.OpenPlaylist(playlist);
+        await vm.Run("Up Next");
+        bool wasPlaying = vm.Playing;
+        await vm.NavigateHistory(false);
+        if (vm.Section != "Playlists" || vm.Rows.Count != 3 || !vm.CanGoForward || vm.Playing != wasPlaying)
+            throw new IOException("Back did not restore the playlist independently of playback.");
+        await vm.NavigateHistory(false);
+        if (vm.Section != "Songs") throw new IOException("Back did not restore Songs.");
+        await vm.NavigateHistory(true);
+        if (vm.Section != "Playlists" || vm.Rows.Count != 3) throw new IOException("Forward did not restore the playlist.");
+        await vm.Run("Songs");
+        if (vm.CanGoForward) throw new IOException("New navigation must clear forward history.");
+        await vm.OpenPlaylist(playlist);
+        Songs.UpdateLayout();
+        Songs.SelectedItems.Clear();
+        Songs.SelectedItems.Add(Songs.Items[0]);
+        Songs.SelectedItems.Add(Songs.Items[1]);
+        Songs.Focus();
+        var originalRows = vm.Rows;
+        var key = new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+            System.Windows.PresentationSource.FromVisual(this), 0, System.Windows.Input.Key.Delete)
+            { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent };
+        Songs.RaiseEvent(key);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        while (ReferenceEquals(originalRows, vm.Rows)) await Task.Delay(50, timeout.Token);
+        var remaining = (await vm.Library.PlaylistTracks(playlist, 0)).Tracks;
+        if (!key.Handled || remaining.Count != 1 || remaining[0].Id != track.Id || (await vm.Api.Fresh(track.Id)).Id != track.Id)
+            throw new IOException("Delete must preserve other playlist occurrences and the library track.");
+        await vm.Library.DeletePlaylist(playlist);
+        await vm.Run("Songs");
     }
 
     static IEnumerable<T> VisualChildren<T>(DependencyObject parent)

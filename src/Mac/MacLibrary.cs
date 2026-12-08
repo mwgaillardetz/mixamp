@@ -15,6 +15,7 @@ sealed partial class MacLibrary : IDisposable
     public Func<string[], string[]>? PickMusicFiles { get; set; }
     public Func<string, string?>? PickMusicFolder { get; set; }
     public Action<int,int?>? ArtistIndexProgress { get; set; }
+    public Action? BrowseChanges { get; set; }
     public Action<string>? ImportProgress { get; set; }
     TrackMetadata? editor;
     string editorId = "";
@@ -27,6 +28,8 @@ sealed partial class MacLibrary : IDisposable
         public Library Library { get; } = new(Server, Scope);
     }
     volatile BrowseSession? browse;
+    volatile bool initializing;
+    CancellationTokenSource browseCheck = new();
     readonly System.Collections.Concurrent.ConcurrentDictionary<string,PlaylistBrowser> playlistViews=new();
     Scope scope;
     Plex? api, candidate;
@@ -98,16 +101,22 @@ sealed partial class MacLibrary : IDisposable
         candidateOwner = server["canDelete"]?.GetValue<bool>() == true;
         sections = (await candidate.Call("/library/sections",ct:ct)).Items("Directory").Where(l => l.Str("type") == "artist").ToArray();
     }
-    void SelectLibrary(string id)
+    async Task SelectLibrary(string id, CancellationToken ct)
     {
+        initializing = true;
+        browseCheck.Cancel(); browseCheck = new();
+        try
+        {
         var section = sections.FirstOrDefault(s => s.Str("key") == id) ?? throw new IOException("The music library is unavailable.");
         libraryTitle = section.Str("title");
         var importRoots = MusicImport.Roots(section);
+        browse = null;
         api?.Dispose(); api = candidate; candidate = null;
         owner = candidateOwner; scope = new(user,machine,id); libraryInstance=Guid.NewGuid().ToString("N");
         playlistViews.Clear();
         var session = new BrowseSession(api!,scope,libraryInstance,importRoots,candidateOwned || section.Str("allowSync").ToLowerInvariant() is "1" or "true");
         session.Library.ArtistIndexProgress += (done,total) => { if(browse==session)ArtistIndexProgress?.Invoke(done,total); };
+        bool cached = await session.Library.PrepareBrowse(store, ct);
         browse=session;
         editor = null; lastEdit = null; pending = null; remote?.Relay.Dispose(); remote = null; cover = null; albumCover = null; detailCover = null;
         radioStations.Clear(); radioChoices.Clear(); selectedRadio = null;
@@ -117,6 +126,15 @@ sealed partial class MacLibrary : IDisposable
         selectedRoute=null;
         store.Set(scope.Key,"libraryTitle",libraryTitle);
         store.Set("installation","lastScope",JsonSerializer.Serialize(scope));
+        if (cached) _ = CheckLibraryChanges(session, browseCheck.Token);
+        }
+        finally { initializing = false; }
+    }
+    async Task CheckLibraryChanges(BrowseSession session, CancellationToken ct)
+    {
+        try { if (await session.Library.CheckBrowseChanges(ct) && browse == session) BrowseChanges?.Invoke(); }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or OperationCanceledException or JsonException)
+        { /* Keep the last complete snapshot available; Sync retries the comparison. */ }
     }
     async Task Demo(CancellationToken ct)
     {
@@ -125,7 +143,7 @@ sealed partial class MacLibrary : IDisposable
         selectedRoute=null;rememberConnection=null;
         if ((await candidate.Call("/identity",ct:ct)).Str("machineIdentifier") != "mixamp-demo") throw new IOException("Demo server unavailable.");
         sections = (await candidate.Call("/library/sections",ct:ct)).Items("Directory").ToArray();
-        machine = "mixamp-demo"; user = "demo"; candidateOwned = candidateOwner = true; SelectLibrary("1");
+        machine = "mixamp-demo"; user = "demo"; candidateOwned = candidateOwner = true; await SelectLibrary("1", ct);
     }
     async Task<object> ImportMusic(Request r, CancellationToken ct)
     {
@@ -163,6 +181,8 @@ sealed partial class MacLibrary : IDisposable
 
     public async Task<object> Command(Request r,CancellationToken ct)
     {
+        if (initializing && r.Action is not ("config" or "launchSongs" or "setting" or "connectionInfo" or "endConnect"))
+            throw new IOException("Library setup is still in progress.");
         if(r.Action is "downloadedIds" or "downloads" or "download" or "removeDownloads" or "removeDownloadList" or "prepareDownload")return await OfflineCommand(r,ct);
         if (r.Action == "editProgress")
         {
@@ -201,7 +221,7 @@ sealed partial class MacLibrary : IDisposable
             using var settings=System.Diagnostics.Process.Start("/usr/bin/open","x-apple.systempreferences:com.apple.Sound-Settings.extension");
             return true;
         }
-        if (r.Action == "refreshSongs"){browse?.Library.InvalidateArtistIndex();return true;}
+        if (r.Action == "refreshSongs") { if (browse is {} session) await session.Library.CheckBrowseChanges(ct); return true; }
         if (r.Action == "eq") return ToneProfile.Choose(r.Value,r.Extra);
         if (r.Action is "songs" or "playlists" or "playlist" or "openPlaylist" or "closePlaylist" or "albumCover" or "albumSongs" or "albumQueue")
         {
@@ -259,7 +279,7 @@ sealed partial class MacLibrary : IDisposable
                         await SelectServer(scope.Server,ct,r.Action=="reconnect" ? r.Value=="remote" : null);
                         if(!sections.Any(s=>s.Str("key")==scope.Library))throw new IOException("The saved music library is unavailable.");
                         if(r.Action=="reconnect")await cast.Control("stop");
-                        SelectLibrary(scope.Library);
+                        await SelectLibrary(scope.Library, ct);
                     }
                     return new { warning=keychain.SaveWarning ?? profileKeychain.SaveWarning, canDelete=owner, libraryTitle, scope=scope.Key };
                 case "connect":
@@ -272,7 +292,7 @@ sealed partial class MacLibrary : IDisposable
                     return new {saved=scope.Library.Length>0, name=store.Get(scope.Key,"libraryTitle")??libraryTitle, remote=account.RemoteOnly(scope.Server)};
                 case "server":
                     await SelectServer(r.Id,ct,r.Value=="remote"); return sections.Select(s => new { id=s.Str("key"), name=s.Str("title") });
-                case "library": SelectLibrary(r.Id); return new { warning=keychain.SaveWarning ?? profileKeychain.SaveWarning, canDelete=owner, libraryTitle, scope=scope.Key };
+                case "library": await SelectLibrary(r.Id, ct); return new { warning=keychain.SaveWarning ?? profileKeychain.SaveWarning, canDelete=owner, libraryTitle, scope=scope.Key };
                 case "demo" when fixtureHost: await Demo(ct); return new { canDelete=owner, libraryTitle, scope=scope.Key };
                 case "shuffleCollection":
                     return await Library.ShuffleCollection(store,r.Value,r.Id,ct);
@@ -368,7 +388,7 @@ sealed partial class MacLibrary : IDisposable
                     else if (cover?.Key != track.Thumb) cover = new(Guid.NewGuid().ToString("N"),api!,track.Thumb);
                     return new { url="/audio/"+remote.Name, cue=playCue, track, artwork=cover == null ? null : "/artwork/"+cover.Id };
                 case "launchSongs": return (object?)store.ReadLaunchSongs(scope,r.Id,r.Extra=="-1") ?? false;
-                case "config": return new { hasDownloads=new OfflineLibrary(store,scope).HasTracks, remoteRoute=store.Get("server/"+scope.Server,"route")=="remote", scope=scope.Key, eq=store.Get("installation","eq") ?? "Auto", columns=store.Get("installation","columns"),
+                case "config": return new { setupNeeded=scope.Library.Length>0 && !store.HasBrowseCache(scope), hasDownloads=new OfflineLibrary(store,scope).HasTracks, remoteRoute=store.Get("server/"+scope.Server,"route")=="remote", scope=scope.Key, eq=store.Get("installation","eq") ?? "Auto", columns=store.Get("installation","columns"),
                     visualizerStyles=VisualizerStyles.All, nowPlayingVisualizer=VisualizerStyles.Read(store,"bars"),
                     songSort=store.Get("installation","songSort"), themes=ThemeCatalog.All, theme=ThemeCatalog.Resolve(store.Get("installation","theme")).Name,
                     browseWidth=store.Get("installation","browseWidth"), libraryWidth=store.Get("installation","libraryWidth"),
@@ -662,5 +682,5 @@ sealed partial class MacLibrary : IDisposable
         if (stream == null || name != stream.Name) { context.Response.StatusCode=404; return; }
         await stream.Relay.Send(context);
     }
-    public void Dispose(){Task.Run(()=>cast.Control("stop")).GetAwaiter().GetResult();remote?.Relay.Dispose();api?.Dispose();candidate?.Dispose();}
+    public void Dispose(){browseCheck.Cancel();Task.Run(()=>cast.Control("stop")).GetAwaiter().GetResult();remote?.Relay.Dispose();api?.Dispose();candidate?.Dispose();}
 }

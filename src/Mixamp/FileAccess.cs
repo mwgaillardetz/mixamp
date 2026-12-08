@@ -22,9 +22,25 @@ sealed partial class Session
         var scope = Scope;
         var saved = Mapping.Saved(Store,scope);
         var roots = importRoots.Concat(saved.Select(m => m.ServerRoot)).Distinct();
-        foreach (var root in tracks.Select(t => Mapping.RootFor(t.FilePath,roots)).Distinct())
+        foreach (var group in tracks.GroupBy(t => Mapping.RootFor(t.FilePath,roots)))
         {
+            var root = group.Key;
             var map = saved.FirstOrDefault(m => m.ServerRoot == root);
+            if (map == null)
+            {
+                // A UNC library root already is a share address; only authentication may be needed.
+                if (root.StartsWith(@"\\") && !root.StartsWith(@"\\?\") && !root.StartsWith(@"\\.\"))
+                    map = new Mapping(root,root);
+                else
+                {
+                    Status = "Finding the music folder for this library…";
+                    var matches = await ShareDiscoveryWindows.Find(root,group.ToArray(),Api);
+                    if (Scope != scope) throw new IOException("The library changed. Open the file action again.");
+                    if (matches.Length > 0)
+                        map = matches[matches.Length == 1 ? 0 : Dialogs.Choose("Matching music folders",matches.Select(m => m.Share).ToArray())];
+                }
+                if (map != null) map.Save(Store,scope);
+            }
             if (map == null || !await Task.Run(() => Directory.Exists(map.Share)))
                 await ConnectMusicFolder(scope,root,map,configure:map == null);
             if (Scope != scope) throw new IOException("The library changed. Open the file action again.");

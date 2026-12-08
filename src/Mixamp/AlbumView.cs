@@ -9,8 +9,10 @@ public partial class MainWindow
         catch(Exception ex){vm.Status=Session.Message(ex);}
     }
 
+    double detailsPaneWidth = 206;
     void ToggleDetails(object sender,RoutedEventArgs e)
     {
+        DockedQueue.Visibility = Visibility.Collapsed;
         Inspector.Visibility=Inspector.IsVisible?Visibility.Collapsed:Visibility.Visible;
         RefreshDetails();
     }
@@ -41,6 +43,7 @@ public partial class MainWindow
     async void ChangeSearchField(object sender,SelectionChangedEventArgs e)
     {
         if(vm==null || SearchField.SelectedItem is not ComboBoxItem choice)return;
+        if (vm.SearchField == (string)choice.Tag) return;
         vm.SearchField=(string)choice.Tag;
         if(vm.Section=="Songs" && !string.IsNullOrWhiteSpace(vm.SearchText))await vm.Refresh();
     }

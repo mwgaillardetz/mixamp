@@ -9,6 +9,13 @@ const fields = [
 let columns = new Set(["title","artist","album","length"]), source=[], visible=[], lists=[], queue=[];
 let selection=new Set(), anchor=-1, cursor=-1, section="Songs", listId="", sort="artist", direction=1, playing=null, queueAt=-1;
 let connected=false, songCount=0, songRequest=0, scrollTimer, reconnecting, opening;
+let setupBusy=false;
+function setSetupBusy(busy){
+  setupBusy=busy;
+  $("setupBusy").hidden=!busy;
+  document.body.setAttribute("aria-busy",String(busy));
+  for(const child of document.body.children)if(!["setupBusy","review"].includes(child.id))child.inert=busy;
+}
 const trackDragType="application/x-mixamp-tracks";
 let trackDrag;
 let rowHeight=24,headerHeight=28;
@@ -23,6 +30,7 @@ let eqMode="Auto", ctx, filters, preamp, analyser, fft, waveform, frame=0, lastF
 const collator=new Intl.Collator(undefined,{numeric:true,sensitivity:"base"});
 const time=s=>Math.floor(Math.max(0,s||0)/60)+":"+String(Math.floor(Math.max(0,s||0))%60).padStart(2,"0");
 async function call(action, params={}, signal) {
+  if(reconnecting && !connected && !["resume","config","launchSongs","setting","connectionInfo","downloadedIds","downloads"].includes(action))await reconnecting;
   const res=await fetch("/command",{method:"POST",headers:{"Content-Type":"application/json","X-Mixamp":"app"},signal,body:JSON.stringify({action,...params})});
   const data=await res.json();
   if(!res.ok) throw Error(data.error||"Request failed");
@@ -1343,7 +1351,7 @@ function setSource(result){
   source.textContent=source.title=result?.libraryTitle??"";
   source.hidden=!source.textContent;
 }
-async function reload(){await call("refreshSongs");connected=true;collectionTotal=null;$("importMusic").disabled=importing;connectionMessage="";await openSongs();if($("folders").open)await loadLists();}
+async function reload(checkChanges=true){if(checkChanges)await call("refreshSongs");connected=true;collectionTotal=null;$("importMusic").disabled=importing;connectionMessage="";await openSongs();if($("folders").open)await loadLists();}
 async function apply(plan){await ask(plan.title,{lines:plan.lines});await call("apply",{id:plan.id});await reload();}
 async function review(action){
   const items=await chosen(),ids=items.map(t=>t.id);let value="",extra="";
@@ -1623,6 +1631,7 @@ let connecting=false;
 async function connectToPlex(reason=""){
   if(connecting)return;
   connecting=true;$("connectPlex").disabled=true;
+  setSetupBusy(true);
   try{
     if(reconnecting)await reconnecting;
     const saved=await call("connectionInfo");
@@ -1638,14 +1647,14 @@ async function connectToPlex(reason=""){
       }else result=await choosePlexLibrary(choice.id==="switch");
     }else result=await choosePlexLibrary(false);
     if(!result)throw Error("The saved library is unavailable.");
-    setSource(result);clearCastDevice();await reload();
+    setSource(result);clearCastDevice();await reload(false);
     $("status").textContent=result.warning || "Connected to "+result.libraryTitle+".";
   }catch(error){
     if(error.message!=="Canceled")throw error;
     $("status").textContent="Connection canceled.";
   }finally{
     try{await call("endConnect");}
-    finally{connecting=false;$("connectPlex").disabled=false;}
+    finally{connecting=false;$("connectPlex").disabled=false;setSetupBusy(false);}
   }
 }
 async function choosePlexLibrary(switchAccount){
@@ -1736,6 +1745,11 @@ function installNativeMenus(){
     bridge.sendMessage("checks:"+JSON.stringify({checked,hidden}));
   }
   bridge.receiveMessage(run(async msg=>{
+    if(msg==="library-changes"){
+      if(connected && inSongs() && selection.size===0)await displaySongPage(0,false,true);
+      else $("status").textContent="Library changes found. Reopen Songs to refresh this view.";
+      return;
+    }
     if(msg.startsWith("artist-index:")){
       if(inSongs() && pendingSongs.has(0) && ["artist","artistDisplay"].includes(songSort)){
         const [done,total]=msg.slice("artist-index:".length).split("/");
@@ -1757,7 +1771,7 @@ function installNativeMenus(){
       for(const id of ["library","edit","eq"])$(id).hidden=true;
       checks();return;
     }
-    if(!msg.startsWith("menu:")||$("review").open)return;
+    if(!msg.startsWith("menu:")||$("review").open||setupBusy)return;
     menu.hidden=true;
     const action=commands.get(msg.slice(5));if(action)await action();
     checks();
@@ -1766,6 +1780,7 @@ function installNativeMenus(){
   bridge.sendMessage("menus:"+JSON.stringify(groups));
 }
 document.onkeydown=run(async e=>{
+  if(setupBusy)return;
   if(e.defaultPrevented||$("review").open||!menu.hidden)return;
   const mod=e.metaKey||e.ctrlKey, key=e.key;
   const browsing=section==="Radio"&&!listId;
@@ -1829,16 +1844,17 @@ run(async()=>{const config=await call("config");themes=config.themes;glassWanted
     render();
   }
   connectionMessage="Reconnecting to Plex…";updateBrowseActivity();
+  if(config.setupNeeded)setSetupBusy(true);
   let needsReconnect=false, reason="";
   const restore=new AbortController();
-  const timeout=setTimeout(()=>restore.abort(),config.remoteRoute?45000:8000);
+  const timeout=setTimeout(()=>restore.abort(),config.setupNeeded?300000:config.remoteRoute?45000:8000);
   reconnecting=call("resume",{},restore.signal).then(resumed=>{
     setSource(resumed);
     connected=!!resumed && !resumed.needsSignIn;
     $("importMusic").disabled=!connected;updateShuffleButton();updateTotals();detailTrack=null;updateDetails();
     needsReconnect=!connected && (!!cached || !!resumed?.needsSignIn);
   }).catch(error=>{needsReconnect=true;reason=restore.signal.aborted?"Plex is taking longer than expected to reconnect.":error.message;});
-  try{await reconnecting;}finally{clearTimeout(timeout);reconnecting=null;connectionMessage="";updateBrowseActivity();}
+  try{await reconnecting;}finally{clearTimeout(timeout);reconnecting=null;connectionMessage="";updateBrowseActivity();setSetupBusy(false);}
   if(needsReconnect && config.hasDownloads){
     if(inSongs())await openDownloads();
     $("status").textContent="Plex is offline. Downloaded music is available.";
