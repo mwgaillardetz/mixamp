@@ -160,6 +160,8 @@ sealed partial class Session : INotifyPropertyChanged
         get => section;
         private set
         {
+            creditRequest?.Cancel();
+            ArtistProfile=null;
             if (!restoringPage) SavePageSearch();
             if(section!=value){
                 playlistRead?.Cancel();playlistBrowser=null;
@@ -171,7 +173,7 @@ sealed partial class Session : INotifyPropertyChanged
             RememberPage();
             BrowseStatusChanged();
             Changed();
-            Changed(nameof(ViewTitle));
+            Changed(nameof(ViewTitle));Changed(nameof(LocalOptionsVisible));Changed(nameof(CurrentLocalPlaylist));
             Changed(nameof(IsStationQueue));
             Changed(nameof(ShuffleLabel));
         }
@@ -191,9 +193,12 @@ sealed partial class Session : INotifyPropertyChanged
     public string CollectionCount { get; private set; } = "";
     public string ViewTitle => Section == "Playlists"
         ? Playlists.FirstOrDefault(p => p.Id == playlistId)?.Name ?? "Playlist"
+        : Section is "Artist" or "Album" ? creditPage?.Name ?? Section
+        : Section=="Local playlists" ? localPlaylist?.Name ?? Section
         : IsStationQueue ? stationName + " · Up Next" : Section;
     public string ShuffleLabel => Section switch {
-        "Playlists" => "Shuffle playlist", "Radio" => "Shuffle radio",
+        "Local library" => "Shuffle local library", "Local playlists" => "Shuffle local playlist",
+        "Album" => "Shuffle album", "Artist" => "Shuffle artist", "Playlists" => "Shuffle playlist", "Radio" => "Shuffle radio",
         "Up Next" => IsStationQueue ? "Shuffle radio" : "Shuffle queue", _ => "Shuffle library"
     };
     string radioCursor = "";
@@ -234,10 +239,18 @@ sealed partial class Session : INotifyPropertyChanged
     public Func<Track,bool> IsRowSelected { get; set; } = _ => false;
     public string Now => cast.CurrentSong?.Title ?? Current?.Title ?? "Ready to play";
     public System.Windows.Media.Imaging.BitmapImage? Artwork { get; private set; }
-    public string Byline => cast.CurrentSong is {} remote ? (remote.AlbumId.Length == 0 && remote.Album.Length > 0 ? remote.Artist+"   ·   "+remote.Album : remote.Artist) :
-        Current == null
-            ? ""
-            : Current.ArtistDisplay + "   ·   " + Current.Format.ToUpperInvariant();
+    public string Byline => cast.CurrentSong?.Artist ?? Current?.ArtistDisplay ?? "";
+    public string PlayerFormat => cast.CurrentSong==null && Current?.Format is {Length:>0} format ? "   ·   "+format.ToUpperInvariant() : "";
+    public MusicCredit? PlayingCredit(string field)
+    {
+        if(cast.CurrentSong is {} song)
+        {
+            if(field=="album")return song.AlbumId=="" ? null : new("Album",song.AlbumId,song.Album,false);
+            if(field=="performer" && song.Artist!=song.AlbumArtistDisplay)return new("Performer",song.Artist,song.Artist,false);
+            return song.ArtistId=="" ? null : new("Artist",song.ArtistId,song.AlbumArtistDisplay,false);
+        }
+        return Current==null ? null : MusicCredit.For(Current,field);
+    }
     public Track? Current { get; private set; }
     public string PlayingAlbumId => cast.CurrentSong?.AlbumId ?? Current?.AlbumId ?? "";
     public string PlayingTrackId => cast.CurrentSong?.Id ?? Current?.Id ?? "";
@@ -295,6 +308,10 @@ sealed partial class Session : INotifyPropertyChanged
             cmd => (!initializing || cmd is "Cancel" or "Connect to Plex…") &&
                 (cmd switch
                 {
+                    "Add to local playlist…" => Selected is {} localTrack && Store.IsLocal(localTrack),
+                    "Delete local playlist…" => Section=="Local playlists" && localPlaylist!=null,
+                    "Remove from local playlist" => Section=="Local playlists" && localPlaylist!=null && Selected!=null,
+                    "Remove from Local library…" => Section=="Local library" && Selected!=null,
                     "Download selected tracks" => Selected!=null && Api!=null && Section!="Downloads",
                     "Download playlist" => Section=="Playlists" && Api!=null,
                     "Remove downloaded playlist…" => Section=="Downloads" && downloadedPlaylist.Length>0,
@@ -309,6 +326,7 @@ sealed partial class Session : INotifyPropertyChanged
                     "Remove from playlist" or "Move up" => Section == "Playlists"
                         && Selected?.PlaylistItem.Length > 0,
                     "New playlist" => Api != null,
+                    "Shuffle" when IsMusicPage => Rows.Count>0,
                     "Shuffle" or "Library Shuffle" => Api != null && (cmd=="Library Shuffle" || Section!="Up Next" || Queue.Count>0),
                     "Shuffle artist" or "Sonically similar radio" => Api != null && Selected != null && Selection().Length == 1,
                     "Edit…" => !batchBusy && Api != null && Selected != null,
@@ -441,7 +459,7 @@ sealed partial class Session : INotifyPropertyChanged
 
     public async Task Resume()
     {
-        if (Store.Get("installation", "lastScope") is not { } value) return;
+        if (Store.Get("installation", "lastScope") is not { } value) { if(Store.HasLocalMusic)OpenLocal("Local library");return; }
         var saved=JsonSerializer.Deserialize<Scope>(value)!;
         Scope=saved;
         RefreshDownloadMarkers();
@@ -460,6 +478,7 @@ sealed partial class Session : INotifyPropertyChanged
         catch (Exception ex)
         {
             Status=Message(ex);
+            if(Api==null && Store.HasLocalMusic){OpenLocal("Local library");return;}
             if(Api==null && Downloads.HasTracks){downloadedPlaylist="";OpenDownloads(false);Status="Plex is offline. Downloaded music is available.";return;}
             if(Api==null && saved.Account!="demo")
             {
@@ -677,7 +696,7 @@ sealed partial class Session : INotifyPropertyChanged
             UpdatePlayer();
         }
         if(Section=="Playlists")await PlaylistRows();
-        else if(Section=="Songs")await Refresh();
+        else if(Section is "Songs" or "Artist" or "Album")await Refresh();
     }
 
     async Task Sync()
@@ -696,7 +715,7 @@ sealed partial class Session : INotifyPropertyChanged
         try
         {
             await Task.Delay(180, ct);
-            if(Section is "Up Next" or "Downloads")FilterQueue();else await Refresh(ct);
+            if(queueView!=null)FilterQueue();else await Refresh(ct);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) { Status = Message(ex); }
@@ -712,6 +731,7 @@ sealed partial class Session : INotifyPropertyChanged
 
     public async Task Refresh(CancellationToken ct = default)
     {
+        if(Section is "Artist" or "Album" && creditPage!=null){await LoadCredit(creditPage);return;}
         if (!Ranged || Api==null || Section=="Playlists" && playlistBrowser==null) return;
         var sectionAtStart=Section;
         using var request=Section=="Playlists" ? CancellationTokenSource.CreateLinkedTokenSource(ct,playlistRead!.Token) : null;
@@ -810,7 +830,7 @@ sealed partial class Session : INotifyPropertyChanged
     {
         queueView?.DetachFromSourceCollection();
         Rows = list;
-        queueView=ReferenceEquals(list,Queue)?new System.Windows.Data.ListCollectionView(Queue):Section=="Downloads"?new System.Windows.Data.ListCollectionView(list.ToArray()):null;
+        queueView=ReferenceEquals(list,Queue)?new System.Windows.Data.ListCollectionView(Queue):(Section=="Downloads" || IsMusicPage)?new System.Windows.Data.ListCollectionView(list.ToArray()):null;
         FilterQueue();
         Changed(nameof(Rows));Changed(nameof(DisplayRows));
     }
@@ -855,7 +875,7 @@ sealed partial class Session : INotifyPropertyChanged
                 nameof(Playing),
                 nameof(TransportAction),
                 nameof(Now),
-                nameof(Byline),
+                nameof(Byline),nameof(PlayerFormat),
                 nameof(Position),
                 nameof(Maximum),
                 nameof(Minimum),
@@ -870,6 +890,13 @@ sealed partial class Session : INotifyPropertyChanged
     async Task Start(Track track, bool full = false, Uri? uri = null, Cue? preview = null)
     {
         if(cast.DeviceName!=null)await cast.Control("stop");
+        bool localMusic=Store.IsLocal(track);
+        if(localMusic)
+        {
+            track=Store.LocalTrack(track.Id);
+            if(!File.Exists(track.FilePath))throw new IOException("The local audio file is missing: "+track.FilePath);
+            uri=new Uri(track.FilePath);
+        }
         var download=uri==null ? Downloads.Get(track.Id) : null;
         if(download!=null && download.Track.Identity!=track.Identity)download=null;
         if(download!=null)uri=new Uri(download.File);
@@ -894,7 +921,7 @@ sealed partial class Session : INotifyPropertyChanged
             track = fresh with { QueueItem = track.QueueItem, PlaylistItem = track.PlaylistItem };
         }
         var cue =
-            full || uri?.IsFile == false
+            full || localMusic || uri?.IsFile == false
                 ? new Cue()
                 : preview
                     ?? download?.Cue ?? await ReadCue(
@@ -910,7 +937,8 @@ sealed partial class Session : INotifyPropertyChanged
             cue.Validate(track.Duration);
         await audio.Start(track, cue, Api, uri, ct);
         ct.ThrowIfCancellationRequested();
-        playingDownload=download!=null;
+        if(localMusic)Store.RecordLocalPlay(track.Id);
+        playingDownload=download!=null || localMusic;
         external = playingDownload ? null : uri;
         currentQueue = queueId;
         activeCue = cue;
@@ -964,11 +992,12 @@ sealed partial class Session : INotifyPropertyChanged
 
     public Task Preview(Track t, Cue cue) => Start(t, preview: cue);
 
-    Task<Track[]> SelectedTracks() => ResolveTracks(Selection());
+    Task<Track[]> SelectedTracks(bool allowLocal=false) => ResolveTracks(Selection(),allowLocal);
 
-    async Task<Track[]> ResolveTracks(Track[] tracks)
+    async Task<Track[]> ResolveTracks(Track[] tracks,bool allowLocal=false)
     {
-        if(Api==null && restoring!=null && Section!="Downloads")await restoring;
+        if(!allowLocal && tracks.Any(Store.IsLocal))throw new IOException("Choose tracks from the Plex library.");
+        if(Api==null && restoring!=null && !IsMusicPage && Section!="Downloads")await restoring;
         var rows=Rows;
         var generation=readGeneration;
         foreach(var group in tracks.Select((track,i)=>(track,i)).Where(x=>x.track is SongRows.Placeholder)
@@ -1019,7 +1048,7 @@ sealed partial class Session : INotifyPropertyChanged
 
     async Task PlaySelection(bool full)
     {
-        var selected = await SelectedTracks();
+        var selected = await SelectedTracks(allowLocal:true);
         if (selected.Length == 0)
             return;
         if (Section == "Up Next")
@@ -1031,7 +1060,7 @@ sealed partial class Session : INotifyPropertyChanged
         else
         {
             Queue.Clear();
-            if(Section=="Downloads" && selected.Length==1){
+            if((Section=="Downloads" || IsMusicPage) && selected.Length==1){
                 foreach(Track t in DisplayRows)Queue.Add(t);
                 index=SelectedIndex();
                 if(index<0 || index>=Queue.Count)index=Queue.IndexOf(selected[0]);
@@ -1242,6 +1271,14 @@ sealed partial class Session : INotifyPropertyChanged
 
     async Task Shuffle(string command)
     {
+        if(command=="Shuffle" && IsMusicPage)
+        {
+            var rows=DisplayRows.Cast<Track>().ToArray();
+            if(rows.Length==0)return;
+            Random.Shared.Shuffle(rows);
+            Queue.Clear();foreach(var row in rows)Queue.Add(row);
+            index=0;queueId="";SetStationName("");Section="Up Next";Show(Queue);await Start(rows[0]);return;
+        }
         var library=Library;
         var section=Section;
         var playlist=playlistId;
@@ -1290,6 +1327,7 @@ sealed partial class Session : INotifyPropertyChanged
                 var castApi=Api ?? throw new IOException("Connect to Plex first.");
                 var castScope=Scope;
                 var tracksToCast=Queue.Count>0 ? Queue.Skip(Math.Max(index,0)).ToArray() : await SelectedTracks();
+                if(tracksToCast.Any(Store.IsLocal))throw new IOException("Choose Plex tracks to cast.");
                 Status="Looking for Google Cast devices…";
                 var speakers=await cast.Discover();
                 if(speakers.Count==0)throw new IOException("No Google Cast devices found. Mixamp can’t cast to Echo speakers over Wi-Fi.");
@@ -1308,6 +1346,9 @@ sealed partial class Session : INotifyPropertyChanged
             case "Previous on speaker": await cast.Control("previous");break;
             case "Next on speaker": await cast.Control("next");break;
             case "Stop casting": await cast.Control("stop");timer.Stop();UpdatePlayer();Status="Casting stopped";break;
+            case "Local library": case "Local playlists": case "New local playlist…": case "Add local audio files…":
+            case "Add to local playlist…": case "Remove from local playlist": case "Remove from Local library…": case "Delete local playlist…":
+                await LocalMusicAction(cmd);break;
             case "Downloads": OpenDownloads(true); break;
             case "Download playlist": await DownloadPlaylist(new(playlistId,ViewTitle)); break;
             case "Download selected tracks": await DownloadMusic((await SelectedTracks()).Select(t=>t.Id)); break;
@@ -1335,7 +1376,9 @@ sealed partial class Session : INotifyPropertyChanged
                 await Sync();
                 break;
             case "Songs":
+                bool leavingPage=Section!="Songs";
                 Section = "Songs";
+                if(leavingPage)Show([]);
                 await Refresh();
                 break;
             case "New playlist":
@@ -1494,7 +1537,7 @@ sealed partial class Session : INotifyPropertyChanged
             case "Add to Queue":
             case "Play Next":
                 int at = cmd == "Play Next" ? Math.Clamp(index + 1, 0, Queue.Count) : Queue.Count;
-                foreach (var t in await SelectedTracks())
+                foreach (var t in await SelectedTracks(allowLocal:true))
                     Queue.Insert(at++, t);
                 break;
             case "Remove from queue":

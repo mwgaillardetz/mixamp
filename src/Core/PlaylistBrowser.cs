@@ -27,6 +27,9 @@ public sealed class PlaylistBrowser(Library library,string id)
     public Task<SongPage> Read(int offset,string query="",string sort="",bool descending=false,CancellationToken ct=default) =>
         library.ReadVisiblePage($"playlist/{id}/{sort}/{descending}/{query}",offset,start=>ReadRaw(start,query,sort,descending,ct));
 
+    public Task<Dictionary<string,int>> Letters(string query,string sort,bool descending,CancellationToken ct) =>
+        TrackLetters.FromPages(sort,start=>Read(start,query,sort,descending,ct),ct);
+
     async Task<SongPage> ReadRaw(int offset,string query,string sort,bool descending,CancellationToken ct)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(offset);

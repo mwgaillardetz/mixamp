@@ -41,6 +41,11 @@ public record Track(
     string LibraryId = ""
 )
 {
+    public long ListenerCount { get; init; }
+    public long PlayCount { get; init; }
+    public string? ReleaseType { get; init; }
+    public bool? HasEmbeddedCover { get; init; }
+
     internal static string ArtistCredit(string preferred,string fallback) =>
         string.IsNullOrWhiteSpace(preferred) ? fallback : preferred;
 
@@ -124,7 +129,7 @@ public record Track(
             n.Str("playlistItemID"),
             CleanKey(n.Str("thumb")) is { Length: > 0 } thumb ? thumb : CleanKey(n.Str("parentThumb")),
             n.Str("librarySectionID")
-        );
+        ) { ListenerCount=n.Num("ratingCount"), PlayCount=n.Num("viewCount") };
     }
 }
 

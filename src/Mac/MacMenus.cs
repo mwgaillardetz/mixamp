@@ -36,6 +36,7 @@ internal static partial class MacTitleBar
         foreach (var entry in entries)
         {
             var item = Item(entry.Label);
+            if (entry.Id is { } itemId) commandItems[itemId] = item;
             if (entry.Children != null)
             {
                 var sub = Menu(entry.Label); AddEntries(sub, entry.Children);
@@ -43,7 +44,7 @@ internal static partial class MacTitleBar
             }
             else if (entry.Id is { } id)
             {
-                int tag = commands.Count + 1; commands.Add(tag, id); commandItems[id] = item;
+                int tag = commands.Count + 1; commands.Add(tag, id);
                 SetObject(item, sel_registerName("setTag:"), tag);
                 SetObject(item, sel_registerName("setTarget:"), target);
                 SetObject(item, sel_registerName("setAction:"), sel_registerName("mixampMenuAction:"));
@@ -95,9 +96,11 @@ internal static partial class MacTitleBar
         }
         var view = Get(ObjectArg(bar, sel_registerName("itemWithTitle:"), NativeString("View")), sel_registerName("submenu"));
         var themes = Get(ObjectArg(view, sel_registerName("itemWithTitle:"), NativeString("Themes")), sel_registerName("submenu"));
-        var choice = ObjectArg(themes, sel_registerName("indexOfItemWithTitle:"), NativeString(ThemeCatalog.Clicktunes));
-        if (themes == 0 || choice < 0) return false;
-        SetObject(themes, sel_registerName("performActionForItemAtIndex:"), choice);
+        var colors = Get(ObjectArg(themes, sel_registerName("itemWithTitle:"), NativeString(ThemeCatalog.Clicktunes)), sel_registerName("submenu"));
+        if (Get(colors, sel_registerName("numberOfItems")) != ThemeCatalog.ClicktunesAccents.Count || ThemeCatalog.ClicktunesAccents.Any(a => ObjectArg(colors, sel_registerName("itemWithTitle:"), NativeString(a.Name)) == 0)) return false;
+        var choice = ObjectArg(colors, sel_registerName("indexOfItemWithTitle:"), NativeString("Blue"));
+        if (choice < 0) return false;
+        SetObject(colors, sel_registerName("performActionForItemAtIndex:"), choice);
         return true;
     }
     public static void CheckGlassAction()
@@ -108,14 +111,14 @@ internal static partial class MacTitleBar
         var item = ObjectArg(view, sel_registerName("indexOfItemWithTitle:"), NativeString("Glass appearance"));
         if(item>=0)SetObject(view,sel_registerName("performActionForItemAtIndex:"),item);
     }
-    sealed record MenuState(string[] Checked,string? Hidden);
+    sealed record MenuState(string[] Checked,string[] Hidden);
     public static void MenuChecks(string json)
     {
         var state = JsonSerializer.Deserialize<MenuState>(json, JsonSerializerOptions.Web)!;
         foreach (var (id, item) in commandItems)
         {
             SetObject(item, sel_registerName("setState:"), state.Checked.Contains(id) ? 1 : 0);
-            SetBool(item, sel_registerName("setHidden:"), id==state.Hidden ? (byte)1 : (byte)0);
+            SetBool(item, sel_registerName("setHidden:"), state.Hidden.Contains(id) ? (byte)1 : (byte)0);
         }
     }
 }

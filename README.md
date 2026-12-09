@@ -21,6 +21,10 @@ Downloads use your Plex connection and save audio on this computer. A shared lib
 ## Songs and playlists
 
 - Search by title, artist, or album. You can type words from more than one field in any order. Click a column header to sort. Sorting by **Artist** or **Track artist** groups each artist’s albums alphabetically and keeps the tracks in disc and track order. Right-click a header to choose columns, including **Track artist**, **Genre**, and **File path**.
+- Click an artist or album name in the track list, track details, or Now Playing to browse its tracks. Artist pages show **Popular** tracks and a **Discography** with albums, singles and EPs, and compilations. Select a cover to open that release, or **All tracks** to browse the complete track list. Popular uses Plex listener counts when available and play history for local files.
+- Toggle **A–Z** above the track list and choose a letter to jump to its first match in the current sort and search. Artist sorts skip a leading “The”.
+- Choose a color under **View → Themes → Clicktunes** to set the selection highlight.
+- Open **Local library → Local options** to add audio files from your device. Mixamp plays the original files in place. Select tracks and choose **Add to local playlist…** to save a playlist on this device. Expand **Local playlists** below **Playlists** in the sidebar and select its name to play it without signing in to Plex.
 - On Windows, **Delete** in a playlist removes the selected entries from that playlist, keeping the tracks and audio files in your library. **Delete tracks from server** remains available as an explicit command.
 - Use the **Back** and **Forward** arrows (or **Alt+Left** and **Alt+Right**) on Windows to revisit library views and playlists without changing playback.
 - Double-click a track to play it. Use the arrow keys to browse, **Enter** to play, and **Space** to pause or resume.
@@ -45,7 +49,7 @@ To delete a track and its file, open the library with the Plex account that owns
 
 ## Player
 
-Click the cover or album title in Now Playing to see the larger cover, queue, and album tracks. On Windows, drag the divider beside navigation or track details to resize the pane; widths are remembered. Under **View**, pick a theme, font, or visualizer. The visualizer uses up to 55% of the Now Playing bar.
+Click the cover in Now Playing to see the larger cover, queue, and album tracks. On Windows, drag the divider beside navigation or track details to resize the pane; widths are remembered. Under **View**, pick a theme, font, or visualizer. The visualizer uses up to 55% of the Now Playing bar.
 
 On Windows, **LimeWireframe** uses the same layout as the other themes. On Mac, **Browse** opens playlists and radio in the left speaker. **Library** opens tracks in the right speaker. Drag a speaker’s outer grip to resize it. Use the forehead arrows for tracks, the visualizer, or EQ. **Modern** opens the full player and **Traditional** brings back the floating head.
 

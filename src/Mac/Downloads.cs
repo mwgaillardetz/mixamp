@@ -5,16 +5,16 @@ namespace Mixamp;
 
 sealed partial class MacLibrary
 {
-    sealed record LocalAudio(string Name, Scope Scope, OfflineTrack Entry);
+    sealed record LocalAudio(string Name, Scope? Scope, string File);
     volatile LocalAudio? localAudio;
 
     public IResult DownloadedAudio(string name)
     {
         var audio=localAudio;
-        if(audio==null || audio.Name!=name || audio.Scope!=scope || !File.Exists(audio.Entry.File))return Results.NotFound();
+        if(audio==null || audio.Name!=name || audio.Scope!=null && audio.Scope!=scope || !File.Exists(audio.File))return Results.NotFound();
         var types=new Microsoft.AspNetCore.StaticFiles.FileExtensionContentTypeProvider();
-        string mime=types.TryGetContentType(audio.Entry.File,out var value) ? value : "application/octet-stream";
-        return Results.File(audio.Entry.File,mime,enableRangeProcessing:true);
+        string mime=types.TryGetContentType(audio.File,out var value) ? value : "application/octet-stream";
+        return Results.File(audio.File,mime,enableRangeProcessing:true);
     }
 
     async Task<object> OfflineCommand(Request r,CancellationToken ct)
@@ -30,7 +30,7 @@ sealed partial class MacLibrary
         if(r.Action=="prepareDownload")
         {
             var entry=cache.Get(r.Id) ?? throw new IOException("This download is missing. Download the track again.");
-            var audio=new LocalAudio(Guid.NewGuid().ToString("N"),selected,entry);
+            var audio=new LocalAudio(Guid.NewGuid().ToString("N"),selected,entry.File);
             localAudio=audio;
             return new {track=entry.Track,cue=entry.Cue,url="/offline-audio/"+audio.Name,artwork=(string?)null};
         }

@@ -23,10 +23,9 @@
 #limeScreen #bars {display:block;width:55%;height:100%;margin-inline:auto;image-rendering:pixelated}
 #limeScreen:has(#bars[hidden]),#limeShell:has(#play.playing) #limeScreen {background:#020402}
 #limeScreen #bars[hidden]{display:none}
-#limeSeek {left:330px;top:253px;width:163px;height:15px;background:#72b500}
+#limeSeek {left:330px;top:244px;width:163px;height:28px;--seek-fill:#a04bb7;--seek-rail:#31481f}
 #limeShell input[type=range] {appearance:none;padding:0;margin:0;cursor:pointer}
-#limeSeek input {width:100%;height:8px;background:linear-gradient(#151913,#575953,#12170c);border:1px inset #a1ba71;border-radius:5px}
-#limeSeek input::-webkit-slider-thumb,#limeVolume input::-webkit-slider-thumb {appearance:none;width:13px;height:11px;border-radius:50%;border:1px outset #eac5ff;background:radial-gradient(at 35% 30%,white,#bc58da 62%,#3c194b)}
+#limeVolume input::-webkit-slider-thumb {appearance:none;width:13px;height:11px;border-radius:50%;border:1px outset #eac5ff;background:radial-gradient(at 35% 30%,white,#bc58da 62%,#3c194b)}
 #limeTone {left:311px;top:120px;width:193px;height:122px;background:linear-gradient(#254600,#3a7603 56%,#285600);box-shadow:inset 0 1px 4px #173400}
 #limeVolume {position:absolute;right:7px;top:6px}
 #limeVolume .volume {display:flex;flex-direction:column-reverse;gap:1px;padding:0;color:#e4ff7b}

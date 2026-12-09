@@ -34,6 +34,7 @@ if args.local:
         parser.error("--local requires a signing certificate for continuity between builds")
 out.mkdir(parents=True, exist_ok=True)
 dotnet = os.environ.get("DOTNET_EXE", "dotnet")
+project = str(root/"src/Mac/Mac.csproj")
 signer = os.environ.get("RCODESIGN") or shutil.which("rcodesign")
 
 def build(rid):
@@ -48,7 +49,7 @@ def build(rid):
         cc = (["clang","-arch",arch,"-mmacosx-version-min=14.0"] if sys.platform=="darwin" else
               [os.environ["ZIG_PYTHON"],"-m","ziglang","cc","-target",("aarch64" if arch=="arm64" else arch)+"-macos"])
         subprocess.run(cc+["-Os","-Wl,-headerpad,0x400",str(root/"launcher/mac.c"),"-o",str(binaries/"Mixamp")],check=True)
-        subprocess.run([dotnet, "publish", str(root/"src/Mac/Mac.csproj"), "-r", rid, "-c", "Release",
+        subprocess.run([dotnet, "publish", project, "--no-restore", "-r", rid, "-c", "Release",
                         "--self-contained", "true", "-p:DebugType=None", "-o", str(payload)], check=True)
         shutil.copyfile(root/"launcher/Mixamp.icns", resources/"Mixamp.icns")
         with (app/"Contents/Info.plist").open("wb") as f:
@@ -91,6 +92,8 @@ def build(rid):
         target.with_suffix(".tmp").replace(target)
         print(target)
 
+# Restore the project's declared architectures together so Core keeps its platform-neutral lock file.
+subprocess.run([dotnet, "restore", project, "--locked-mode"], check=True)
 for architecture in args.architectures or ["osx-arm64","osx-x64"]:
     if architecture not in ("osx-arm64","osx-x64"): raise ValueError(architecture)
     build(architecture)

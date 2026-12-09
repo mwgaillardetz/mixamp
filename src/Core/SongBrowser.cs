@@ -13,13 +13,25 @@ public sealed partial class Library
     public async Task<SongPage> Songs(int offset,string column,bool descending,string search,CancellationToken ct=default,string searchField="")
     {
         if (offset<0) throw new ArgumentOutOfRangeException(nameof(offset));
+        bool artist = IsArtistColumn(column);
+        var path = SongPath(column,descending,search,searchField);
+        if(artist)
+            return await ArtistPage(path,offset,column.Equals("artistDisplay",StringComparison.OrdinalIgnoreCase),descending,ct).ConfigureAwait(false);
+        return await ReadVisiblePage(path,offset,start=>ReadSongsPage(path,column,start,ct)).ConfigureAwait(false);
+    }
+
+    static bool IsArtistColumn(string column) => column.ToLowerInvariant() is "artist" or "artistdisplay";
+
+    string SongPath(string column, bool descending, string search, string searchField)
+    {
         string field=column.ToLowerInvariant() switch {
             "title"=>"track.titleSort", "artistdisplay"=>"track.originalTitle", "artist"=>"artist.titleSort",
             "album"=>"album.titleSort", "disc"=>"track.parentIndex", "number"=>"track.index", "year"=>"album.year",
             "length"=>"track.duration", "genre"=>"track.genre", "filepath"=>"track.file",
             "format"=>"track.audioCodec", "bitrate"=>"track.bitrate", _=>throw new ArgumentException("Unknown sort column.")
         };
-        var path=$"/library/sections/{E(scope.Library)}/all?type=10&sort={field}:{(descending?"desc":"asc")}";
+        var order = IsArtistColumn(column) ? "id" : field + (descending ? ":desc" : ":asc");
+        var path=$"/library/sections/{E(scope.Library)}/all?type=10&sort={order}";
         var terms=MusicSearch.Words(search);
         if(terms.Length>0)
         {
@@ -29,10 +41,44 @@ public sealed partial class Library
                 $"push=1&track.title={term}&or=1&album.title={term}&or=1&artist.title={term}&pop=1");
             path+="&"+string.Join("&and=1&",groups);
         }
-        if(column.Equals("artist",StringComparison.OrdinalIgnoreCase) || column.Equals("artistDisplay",StringComparison.OrdinalIgnoreCase))
-            return await ArtistPage(path.Replace($"sort={field}:{(descending?"desc":"asc")}","sort=id"),offset,
-                column.Equals("artistDisplay",StringComparison.OrdinalIgnoreCase),descending,ct).ConfigureAwait(false);
-        return await ReadVisiblePage(path,offset,start=>ReadSongsPage(path,column,start,ct)).ConfigureAwait(false);
+        return path;
+    }
+
+    public async Task<Track[]> CreditTracks(MusicCredit credit, CancellationToken ct = default)
+    {
+        if (credit.Kind == "Album") return await ReadAlbumQueue(credit.Id,ct);
+        List<Track> tracks = [];
+        if (credit.Kind == "Artist")
+        {
+            var path = $"/library/sections/{E(scope.Library)}/all?type=10&artist.id={E(credit.Id)}&sort=id";
+            for (int offset = 0;;)
+            {
+                var page = await ReadSongsPage(path,"artist",offset,ct);
+                tracks.AddRange(page.Tracks);
+                if (!page.More) break;
+                offset += page.Tracks.Count;
+            }
+        }
+        else if (credit.Kind == "Performer")
+        {
+            // A guest performer credit has no Plex artist rating key.
+            string[] ids;
+            await artistGate.WaitAsync(ct);
+            try
+            {
+                var index = libraryArtists?.Rows ?? await ReadArtistIndex(AllArtistsPath,ct);
+                string key = Track.ArtistSortKey(credit.Name);
+                ids = index.Where(r=>string.Equals(r.Performer,key,StringComparison.OrdinalIgnoreCase)).Select(r=>r.Id).ToArray();
+            }
+            finally { artistGate.Release(); }
+            foreach (var chunk in ids.Chunk(64))
+            {
+                var page = await api.Call("/library/metadata/"+string.Join(",",chunk.Select(E)),ct:ct);
+                tracks.AddRange(page.Items("Metadata").Select(Track.Read));
+            }
+        }
+        else throw new ArgumentException("Unknown music credit.");
+        return credit.Ordered(tracks.Where(t=>!IsDeleted(t.Id) && (t.LibraryId=="" || t.LibraryId==scope.Library)));
     }
 
     async Task<SongPage> ReadSongsPage(string path,string column,int offset,CancellationToken ct)
@@ -69,14 +115,14 @@ public sealed partial class Library
         public readonly DateTime Built=DateTime.UtcNow;
         public bool JustEdited;
         public readonly List<ArtistRow> Rows=rows;
-        public readonly Dictionary<(bool Performer,bool Descending),string[]> Orders=[];
+        public readonly Dictionary<(bool Performer,bool Descending),ArtistRow[]> Orders=[];
 
         public void Remove(IReadOnlySet<string> deleted)
         {
             JustEdited=true;
             if(Rows.RemoveAll(row=>deleted.Contains(row.Id))==0)return;
             foreach(var key in Orders.Keys.ToArray())
-                Orders[key]=Orders[key].Where(id=>!deleted.Contains(id)).ToArray();
+                Orders[key]=Orders[key].Where(row=>!deleted.Contains(row.Id)).ToArray();
         }
     }
     ArtistIndex? libraryArtists, filteredArtists;
@@ -234,7 +280,7 @@ public sealed partial class Library
         finally {artistGate.Release();}
     }
 
-    async Task<List<ArtistRow>> ReadArtistIndex(string path,CancellationToken ct)
+    async Task<List<ArtistRow>> ReadArtistIndex(string path,CancellationToken ct,bool reportProgress=true)
     {
         const int batch=1024;
         async Task<(List<ArtistRow> Rows,int? Total)> Read(int offset,int size)
@@ -263,7 +309,7 @@ public sealed partial class Library
                 throw new IOException("Track IDs changed. Refresh Songs.");
         }
         Validate(rows);
-        ArtistIndexProgress?.Invoke(rows.Count,total);
+        if(reportProgress)ArtistIndexProgress?.Invoke(rows.Count,total);
         if(total<rows.Count || rows.Count==0 && total>0)
             throw new IOException("Plex returned an incomplete artist index.");
         // Respect smaller server page limits. When the total is known, independent
@@ -295,14 +341,13 @@ public sealed partial class Library
                     break;
                 }
             }
-            ArtistIndexProgress?.Invoke(rows.Count,total);
+            if(reportProgress)ArtistIndexProgress?.Invoke(rows.Count,total);
         }
         return rows;
     }
 
-    async Task<SongPage> ArtistPage(string path,int offset,bool performer,bool descending,CancellationToken ct,int repairAttempts=1)
+    async Task<ArtistRow[]> ArtistOrder(string path,bool first,bool performer,bool descending,CancellationToken ct)
     {
-        string[] ids;
         await artistGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
@@ -310,7 +355,7 @@ public sealed partial class Library
             var index=unfiltered?libraryArtists:filteredArtists;
             int version=Volatile.Read(ref artistVersion);
             if(index==null || index.Path!=path || index.Version!=version ||
-                (!unfiltered || browseStore==null) && offset==0 && !index.JustEdited && DateTime.UtcNow-index.Built>TimeSpan.FromMinutes(5))
+                (!unfiltered || browseStore==null) && first && !index.JustEdited && DateTime.UtcNow-index.Built>TimeSpan.FromMinutes(5))
             {
                 var rows=await ReadArtistIndex(path,ct).ConfigureAwait(false);
                 if(!deletedIds.IsEmpty)rows.RemoveAll(row=>IsDeleted(row.Id));
@@ -320,7 +365,7 @@ public sealed partial class Library
                 if(unfiltered && browseStore!=null)
                     await Task.Run(() => browseStore.SaveBrowseCache(scope, new ArtistSnapshot(1,rows)), ct).ConfigureAwait(false);
             }
-            if(offset==0)index.JustEdited=false;
+            if(first)index.JustEdited=false;
             if(!index.Orders.TryGetValue((performer,descending),out var cached))
             {
                 cached=await Task.Run(()=>{
@@ -328,16 +373,21 @@ public sealed partial class Library
                     string Key(ArtistRow row)=>performer?row.Performer:row.AlbumArtist;
                     var ordered=descending?index.Rows.OrderByDescending(Key,comparer):index.Rows.OrderBy(Key,comparer);
                     return ordered.ThenBy(t=>t.Album,comparer).ThenBy(t=>t.Disc).ThenBy(t=>t.Number)
-                        .ThenBy(t=>t.Title,comparer).ThenBy(t=>t.Id,StringComparer.Ordinal).Select(t=>t.Id).ToArray();
+                        .ThenBy(t=>t.Title,comparer).ThenBy(t=>t.Id,StringComparer.Ordinal).ToArray();
                 },ct).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
                 index.Orders[(performer,descending)]=cached;
             }
-            ids=cached;
+            return cached;
         }
         finally{artistGate.Release();}
+    }
+
+    async Task<SongPage> ArtistPage(string path,int offset,bool performer,bool descending,CancellationToken ct,int repairAttempts=1)
+    {
+        var order=await ArtistOrder(path,offset==0,performer,descending,ct).ConfigureAwait(false);
         List<Track> tracks=[];
-        foreach(var chunk in ids.Skip(offset).Take(SongPage.Size).Chunk(64))
+        foreach(var chunk in order.Skip(offset).Take(SongPage.Size).Select(row=>row.Id).Chunk(64))
         {
             var page=await api.Call("/library/metadata/"+string.Join(",",chunk.Select(E)),ct:ct).ConfigureAwait(false);
             var byId=page.Items("Metadata").Select(Track.Read).ToDictionary(t=>t.Id);
@@ -364,7 +414,7 @@ public sealed partial class Library
                 tracks.Add(track);
             }
         }
-        return new(tracks,ids.Length,(long)offset+tracks.Count<ids.Length);
+        return new(tracks,order.Length,(long)offset+tracks.Count<order.Length);
     }
 
     public async Task<Cue> PlaybackCue(Store store,Track track,CancellationToken ct=default)

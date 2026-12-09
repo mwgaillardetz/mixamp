@@ -43,6 +43,9 @@ try
     Check(Deletion.CanDeleteTracks(member,ownedServer),"renaming the Home admin preserves deletion access");
     Check(Deletion.CanDeleteTracks(new JsonObject { ["id"]=26, ["home"]=false },ownedServer),"allow a standalone server owner");
     Check(ThemeCatalog.Resolve(null).Name==ThemeCatalog.Clicktunes && ThemeCatalog.Resolve("Silver Halide").Name=="Silver Halide","default to Clicktunes and preserve saved themes");
+    var savedAccents = new[] { "Graphite", "Dark peach", "Lime green", "iTunes blue", "Joker purple" };
+    Check(savedAccents.Select(name => ThemeCatalog.ResolveClicktunesAccent(name).Name)
+        .SequenceEqual(["Graphite", "Peach", "Green", "Blue", "Purple"]), "preserve saved Clicktunes colors under the shorter menu labels");
     Check(VisualizerStyles.Read(store,"bars") == VisualizerStyles.Pixels, "default to the clock-side spectrum");
     store.Set("installation","bars","off");
     Check(VisualizerStyles.Read(store,"bars") == VisualizerStyles.Off, "keep the previous hidden meter");
@@ -481,6 +484,56 @@ try
             file.Tag.Album = "Live/Session";
             file.Save();
         }
+        var localStore = new Store(Path.Combine(dir.FullName,"device"), useCatalog:false);
+        var guestFile = Path.Combine(dir.FullName,"Other track.wav");
+        File.Copy(sourceFile,guestFile);
+        using (var file = TagLib.File.Create(guestFile))
+        {
+            file.Tag.AlbumArtists=["Another band"];
+            file.Tag.Performers=["Guest"];
+            file.Save();
+        }
+        localStore.AddLocalFiles([sourceFile,guestFile,sourceFile]);
+        var deviceTracks=localStore.LocalTracks();
+        var guest=deviceTracks.Single(t=>t.FilePath==guestFile);
+        var firstLocal=deviceTracks.Single(t=>t.FilePath==sourceFile);
+        Check(deviceTracks.Length==2 && deviceTracks.All(Store.IsLocal) && firstLocal.Duration>0 &&
+            MusicCredit.For(guest,"album")!.Ordered(deviceTracks).Single().Id==guest.Id &&
+            MusicCredit.For(guest,"performer") is {Kind:"Performer",Name:"Guest"},
+            "index local audio once and distinguish performers and identically titled albums");
+        var localArtist=MusicCredit.For(firstLocal,"artist")!;
+        Check(localStore.LocalArtistReleases(localArtist,default).Popular.Length==0,"an unplayed local artist has no invented popularity");
+        localStore.RecordLocalPlay(firstLocal.Id);
+        var overview=localStore.LocalArtistReleases(localArtist,default);
+        Check(overview.Popular.SequenceEqual([firstLocal.Id]) && overview.Releases.Single().Id==firstLocal.AlbumId,
+            "local artist overview uses device plays and release identity");
+        var localList=localStore.CreateLocalPlaylist("Road trip");
+        localStore.UpdateLocalPlaylist(localList,[guest.Id,firstLocal.Id,guest.Id]);
+        localStore=new Store(Path.Combine(dir.FullName,"device"),useCatalog:false);
+        Check(localStore.LocalPlaylists().Single().Name=="Road trip" &&
+            localStore.LocalTracks(localList).Select(t=>t.Id).SequenceEqual([guest.Id,firstLocal.Id]),
+            "reopen a device playlist in insertion order without Plex");
+        Reject(()=>localStore.UpdateLocalPlaylist(localList,["plex-id"]),"keep Plex entries out of local playlists");
+        localStore.UpdateLocalPlaylist(localList,[firstLocal.Id],remove:true);
+        localStore.RemoveLocalMusic([guest.Id]);
+        Check(localStore.LocalTracks(localList).Length==0 && localStore.LocalTrack(firstLocal.Id).FilePath==sourceFile &&
+            File.Exists(guestFile),"remove local references while preserving audio files");
+        localStore.UpdateLocalPlaylist(localList,[firstLocal.Id]);
+        localStore.DeleteLocalPlaylist(localList);
+        Check(localStore.LocalPlaylists().Length==0 && localStore.LocalTracks(localList).Length==0 &&
+            localStore.LocalTracks().Length==1,"deleting a local playlist keeps its tracks in the Local library");
+        var plexTrack=await api.Fresh("1");
+        var plexArtist=await library.ArtistReleases(MusicCredit.For(plexTrack,"artist")!,default);
+        Check(plexArtist.Popular.First()=="1" && plexArtist.Popular.Length==5 &&
+            plexArtist.Releases.Select(r=>r.Kind).SequenceEqual(["Album","EP"]) && plexArtist.Releases[0].Cover!="",
+            "popular tracks use Plex listener counts and discography uses album metadata");
+        foreach(var field in new[]{"artist","album","performer"})
+        {
+            var credit=MusicCredit.For(plexTrack,field)!;
+            var members=await library.CreditTracks(credit);
+            Check(members.Any(t=>t.Id==plexTrack.Id) && members.All(credit.Matches),
+                "open the matching Plex "+field+" page");
+        }
         var imported = await MusicImport.Run(api, scope, "/demo", importFolder,
             [sourceFile, sourceFile, Path.Combine(dir.FullName, "missing.mp3")], (_, _) => {}, default);
         var destination = Path.Combine(importFolder, "The Band", "Live_Session", "New track.wav");
@@ -511,6 +564,13 @@ try
             albumSongs.SequenceEqual(albumSongs.OrderBy(t => t.Disc).ThenBy(t => t.Number)) &&
             albumSongs.All(t => int.Parse(t.Id) % 4 != 0 && t.Length.Length > 0),
             "read the complete playing album in disc and track order");
+        var titleLetters=await library.SongLetters("Title",false,"","",default);
+        var lastTitle=titleLetters.MaxBy(kv=>kv.Value);
+        var jumpPage=await library.Songs(lastTitle.Value,"Title",false,"");
+        Check(jumpPage.Tracks[0].Title.StartsWith(lastTitle.Key,StringComparison.OrdinalIgnoreCase) &&
+            (fixtureCount<=SongPage.Size || lastTitle.Value>=SongPage.Size),"jump straight to a title letter across page boundaries");
+        var filteredLetters=await library.SongLetters("Title",true,"Night Ferry","title",default);
+        Check(filteredLetters.Count==1 && filteredLetters["N"]==0,"letter offsets follow the filtered descending result");
         int completedArtistScans=0;
         library.ArtistIndexProgress+=(done,total)=>{if(done==total)completedArtistScans++;};
         foreach(var column in new[]{"artist","artistDisplay"})
@@ -530,6 +590,9 @@ try
             Check(all.Count==fixtureCount && all.Select(t=>t.Id).Distinct().Count()==fixtureCount &&
                 names.SequenceEqual(descending?names.OrderDescending(comparer):names.Order(comparer)),
                 $"page by displayed {column}, descending={descending}");
+            var offsets=await library.SongLetters(column,descending,"","",default);
+            Check(offsets.Count>0 && offsets.All(kv=>all.FindIndex(t=>ArtistKey(t).StartsWith(kv.Key,StringComparison.OrdinalIgnoreCase))==kv.Value),
+                $"first matching letter in {column}, descending={descending}");
             var artists=descending?all.OrderByDescending(ArtistKey,comparer):all.OrderBy(ArtistKey,comparer);
             var expected=artists.ThenBy(t=>t.Album,comparer).ThenBy(t=>t.Disc).ThenBy(t=>t.Number)
                 .ThenBy(t=>t.Title,comparer).ThenBy(t=>t.Id,StringComparer.Ordinal);
@@ -594,6 +657,8 @@ try
         var playlistOrder=sortedPlaylist.Tracks.OrderByDescending(t=>t.TrackArtistSortKey,StringComparer.CurrentCultureIgnoreCase)
             .ThenBy(t=>t.Album,StringComparer.CurrentCultureIgnoreCase).ThenBy(t=>t.Disc).ThenBy(t=>t.Number);
         Check(sortedPlaylist.Tracks.SequenceEqual(playlistOrder),"group playlist tracks by album under each performer");
+        var playlistLetters=await browser.Letters("ferry night","Title",true,default);
+        Check(playlistLetters.Count==1 && playlistLetters["N"]==0,"playlist letter index follows the active sort and filter");
         int first = 0;
         await library.Sync(
             store,

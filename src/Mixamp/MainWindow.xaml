@@ -2,6 +2,16 @@
  <Window.Resources>
   <local:PlayingMarker x:Key="PlayingMarker"/>
   <local:DownloadedMarker x:Key="DownloadedMarker"/>
+  <local:CreditConverter x:Key="Credit"/>
+  <Style x:Key="CreditLink" TargetType="Hyperlink">
+   <Setter Property="Foreground" Value="{Binding Foreground,RelativeSource={RelativeSource AncestorType=TextBlock}}"/>
+   <Setter Property="TextDecorations" Value="{x:Null}"/>
+   <Style.Triggers>
+    <Trigger Property="IsMouseOver" Value="True"><Setter Property="TextDecorations" Value="Underline"/></Trigger>
+    <Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="TextDecorations" Value="Underline"/></Trigger>
+    <Trigger Property="Tag" Value="{x:Null}"><Setter Property="IsEnabled" Value="False"/><Setter Property="Focusable" Value="False"/></Trigger>
+   </Style.Triggers>
+  </Style>
   <Style x:Key="DownloadIcon" TargetType="Path">
    <Setter Property="Data" Value="M8,2 V10 M5,7 L8,10 11,7 M2,11 V14 H14 V11"/>
    <Setter Property="Stretch" Value="Uniform"/><Setter Property="Width" Value="11"/><Setter Property="Height" Value="11"/>
@@ -19,6 +29,19 @@
   </Style>
   <Style x:Key="BrowseButton" TargetType="Button" BasedOn="{StaticResource Key}">
    <Style.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".35"/></Trigger></Style.Triggers>
+  </Style>
+  <Style x:Key="PlaylistLink" TargetType="ListBoxItem">
+   <Setter Property="BorderBrush" Value="Transparent"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
+    <Border x:Name="link" Background="Transparent" CornerRadius="8" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" Padding="8,4">
+     <ContentPresenter/>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="link" Property="Background" Value="{DynamicResource Tint}"/></Trigger>
+     <Trigger Property="IsSelected" Value="True"><Setter TargetName="link" Property="Background" Value="{DynamicResource NavSelection}"/><Setter Property="Foreground" Value="{DynamicResource NavSelectionText}"/><Setter Property="FontWeight" Value="SemiBold"/></Trigger>
+     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="link" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
   </Style>
   <Style x:Key="Navigation" TargetType="Button">
    <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
@@ -148,7 +171,7 @@
       <DockPanel Grid.ColumnSpan="3" VerticalAlignment="Bottom" Margin="5,0" Background="#030702"><TextBlock DockPanel.Dock="Right" Margin="5,0" Foreground="#D1F77C" FontSize="11" Text="{Binding Clock}"/><TextBlock TextTrimming="CharacterEllipsis" Foreground="#D1F77C" FontSize="11" Text="{Binding Now}"/></DockPanel>
      </Grid>
     </Border>
-    <Slider Canvas.Left="330" Canvas.Top="224" Width="163" Height="18" Background="#73A922" Style="{StaticResource MetalFader}" IsMoveToPointEnabled="True" IsEnabled="{Binding Seekable}" AutomationProperties.Name="Playback position" Minimum="{Binding Minimum}" Maximum="{Binding Maximum}" Value="{Binding Position,Mode=OneWay}" PreviewMouseLeftButtonUp="SeekRelease" PreviewKeyUp="SeekKeys"/>
+    <Slider Canvas.Left="330" Canvas.Top="219" Width="163" Style="{StaticResource SeekFader}" IsMoveToPointEnabled="True" IsEnabled="{Binding Seekable}" AutomationProperties.Name="Playback position" Minimum="{Binding Minimum}" Maximum="{Binding Maximum}" Value="{Binding Position,Mode=OneWay}" PreviewMouseLeftButtonUp="SeekRelease" PreviewKeyUp="SeekKeys"/>
     <Grid x:Name="LimeTone" Visibility="Collapsed" Canvas.Left="311" Canvas.Top="93" Width="193" Height="122" Background="#326702">
      <Grid.RowDefinitions><RowDefinition Height="30"/><RowDefinition/></Grid.RowDefinitions>
      <DockPanel Margin="5,0"><TextBlock Text="Volume" Foreground="#E0FFA4" FontSize="11" VerticalAlignment="Center"/><Slider Margin="8,0" VerticalAlignment="Center" AutomationProperties.Name="Volume" Minimum="0" Maximum="1" Value="{Binding Volume}" Style="{StaticResource MetalFader}"/></DockPanel>
@@ -183,36 +206,28 @@
       <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition x:Name="SpectrumColumn" Width="*"/></Grid.ColumnDefinitions>
       <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
       <local:Visualizer x:Name="NowBars" Grid.Column="1" Margin="8,0,0,0" Height="26" VerticalAlignment="Center" ClipToBounds="True" BottomAligned="True" IsHitTestVisible="False" Focusable="False"/>
-      <DockPanel><Button x:Name="CoverToggle" DockPanel.Dock="Left" Click="ToggleAlbum" Padding="0" Margin="0,0,6,0" Cursor="Hand" BorderThickness="0" Background="Transparent" AutomationProperties.Name="Show album artwork">
-       <Button.Style><Style TargetType="Button"><Style.Triggers><DataTrigger Binding="{Binding Artwork}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers></Style></Button.Style>
+      <DockPanel><Button x:Name="CoverToggle" IsEnabled="False" DockPanel.Dock="Left" Click="ToggleAlbum" Padding="0" Margin="0,0,6,0" Cursor="Hand" BorderThickness="0" Background="Transparent" AutomationProperties.Name="Show album artwork">
+       <Button.Style><Style TargetType="Button"><Style.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers></Style></Button.Style>
        <Button.Template><ControlTemplate TargetType="Button"><ContentPresenter/></ControlTemplate></Button.Template>
-       <Image Source="{Binding Artwork}" MaxWidth="28" MaxHeight="28" Stretch="Uniform"/>
+       <Grid MinWidth="20"><TextBlock Text="♫" Foreground="{DynamicResource Muted}" HorizontalAlignment="Center" VerticalAlignment="Center"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Artwork}" Value="{x:Null}"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock><Image Source="{Binding Artwork}" MaxWidth="28" MaxHeight="28" Stretch="Uniform"/></Grid>
       </Button><TextBlock x:Name="TimeDisplay" DockPanel.Dock="Right" Text="{Binding Clock}" ToolTip="{Binding ClipClock}" Foreground="{DynamicResource Accent}" FontFamily="Consolas" VerticalAlignment="Center" FontSize="18"/><StackPanel x:Name="TrackDetails"><TextBlock x:Name="TrackDisplay" Text="{Binding Now}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/><TextBlock Foreground="{DynamicResource Muted}" FontSize="11" TextTrimming="CharacterEllipsis">
-       <Run Text="{Binding Byline,Mode=OneWay}"/><Run x:Name="AlbumSeparator"/><Hyperlink x:Name="AlbumToggle" Click="ToggleAlbum" IsEnabled="False" Focusable="False">
-        <Hyperlink.Style><Style TargetType="Hyperlink">
-         <Setter Property="Foreground" Value="{DynamicResource Muted}"/><Setter Property="TextDecorations" Value="{x:Null}"/>
-         <Style.Triggers>
-          <Trigger Property="IsMouseOver" Value="True"><Setter Property="TextDecorations" Value="Underline"/></Trigger>
-          <Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="TextDecorations" Value="Underline"/><Setter Property="Foreground" Value="{DynamicResource Accent}"/></Trigger>
-         </Style.Triggers>
-        </Style></Hyperlink.Style>
-        <Run x:Name="AlbumLinkTitle"/></Hyperlink>
+       <Hyperlink x:Name="ArtistLink" Style="{StaticResource CreditLink}" Click="OpenCreditLink"><Run Text="{Binding Byline,Mode=OneWay}"/></Hyperlink><Run Text="{Binding PlayerFormat,Mode=OneWay}"/><Run x:Name="AlbumSeparator"/><Hyperlink x:Name="AlbumToggle" Style="{StaticResource CreditLink}" Click="OpenCreditLink"><Run x:Name="AlbumLinkTitle"/></Hyperlink>
       </TextBlock></StackPanel></DockPanel>
-      <Slider Grid.Row="1" Grid.ColumnSpan="2" x:Name="SeekBar" IsMoveToPointEnabled="True" IsEnabled="{Binding Seekable}" Height="16" AutomationProperties.Name="Original media position" Minimum="{Binding Minimum}" Maximum="{Binding Maximum}" Value="{Binding Position,Mode=OneWay}" PreviewMouseLeftButtonUp="SeekRelease" PreviewKeyUp="SeekKeys"/>
+      <Slider Grid.Row="1" Grid.ColumnSpan="2" x:Name="SeekBar" Style="{StaticResource SeekFader}" IsMoveToPointEnabled="True" IsEnabled="{Binding Seekable}" AutomationProperties.Name="Playback position" Minimum="{Binding Minimum}" Maximum="{Binding Maximum}" Value="{Binding Position,Mode=OneWay}" PreviewMouseLeftButtonUp="SeekRelease" PreviewKeyUp="SeekKeys"/>
       <Border x:Name="AlbumPanel" Grid.Row="2" Grid.ColumnSpan="2" Visibility="Collapsed" Margin="0,4,0,0" Padding="0,10" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0">
        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="9*"/><ColumnDefinition Width="11*"/></Grid.ColumnDefinitions>
         <Grid Margin="0,0,12,0"><Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
          <Image x:Name="AlbumArt" Visibility="Collapsed" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
          <TextBlock x:Name="AlbumMessage" VerticalAlignment="Center" HorizontalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" AutomationProperties.LiveSetting="Polite"/>
-         <TextBlock x:Name="AlbumName" Grid.Row="1" TextAlignment="Center" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" Margin="0,4,0,0"/>
-         <TextBlock x:Name="AlbumArtist" Grid.Row="2" TextAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Muted}" FontSize="11"/>
+         <TextBlock Grid.Row="1" TextAlignment="Center" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" Margin="0,4,0,0"><Hyperlink Tag="{Binding Tag,ElementName=AlbumToggle}" Style="{StaticResource CreditLink}" Click="OpenCreditLink"><Run x:Name="AlbumName"/></Hyperlink></TextBlock>
+         <TextBlock Grid.Row="2" TextAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Muted}" FontSize="11"><Hyperlink x:Name="ExpandedArtistLink" Style="{StaticResource CreditLink}" Click="OpenCreditLink"><Run x:Name="AlbumArtist"/></Hyperlink></TextBlock>
         </Grid>
         <Grid Grid.Column="1"><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
          <StackPanel Orientation="Horizontal" AutomationProperties.Name="Tracks to display">
           <StackPanel.Resources><Style TargetType="RadioButton">
            <Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="Cursor" Value="Hand"/>
            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton"><Border x:Name="rim" Padding="9,3" CornerRadius="9" BorderThickness="1" BorderBrush="Transparent" Background="Transparent"><ContentPresenter/></Border>
-            <ControlTemplate.Triggers><Trigger Property="IsChecked" Value="True"><Setter TargetName="rim" Property="Background" Value="{DynamicResource Tint}"/><Setter Property="FontWeight" Value="SemiBold"/></Trigger>
+            <ControlTemplate.Triggers><Trigger Property="IsChecked" Value="True"><Setter TargetName="rim" Property="Background" Value="{DynamicResource PlayerChoice}"/><Setter Property="Foreground" Value="{DynamicResource PlayerChoiceText}"/><Setter Property="FontWeight" Value="SemiBold"/></Trigger>
              <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="rim" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger></ControlTemplate.Triggers>
            </ControlTemplate></Setter.Value></Setter>
           </Style></StackPanel.Resources>
@@ -224,11 +239,11 @@
            <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
             <Border x:Name="row" Background="Transparent" Padding="5,2" CornerRadius="4"><DockPanel>
              <TextBlock x:Name="marker" DockPanel.Dock="Left" Foreground="{DynamicResource Accent}" Width="15" VerticalAlignment="Center" FontSize="10"/>
-             <TextBlock DockPanel.Dock="Right" Text="{Binding Length}" Foreground="{DynamicResource Muted}" Margin="5,0,0,0" FontSize="11" VerticalAlignment="Center"/>
+             <TextBlock x:Name="length" DockPanel.Dock="Right" Text="{Binding Length}" Foreground="{DynamicResource Muted}" Margin="5,0,0,0" FontSize="11" VerticalAlignment="Center"/>
              <Path Style="{StaticResource DownloadIcon}"/>
-             <TextBlock Text="{Binding Title}" Foreground="{DynamicResource Ink}" TextTrimming="CharacterEllipsis"/>
+             <TextBlock x:Name="title" Text="{Binding Title}" Foreground="{DynamicResource Ink}" TextTrimming="CharacterEllipsis"/>
             </DockPanel></Border>
-            <ControlTemplate.Triggers><Trigger Property="IsSelected" Value="True"><Setter TargetName="row" Property="Background" Value="{DynamicResource Tint}"/><Setter TargetName="marker" Property="Text" Value="▶"/></Trigger></ControlTemplate.Triggers>
+            <ControlTemplate.Triggers><Trigger Property="IsSelected" Value="True"><Setter TargetName="row" Property="Background" Value="{DynamicResource PlayerChoice}"/><Setter TargetName="marker" Property="Text" Value="▶"/><Setter TargetName="title" Property="Foreground" Value="{DynamicResource PlayerChoiceText}"/><Setter TargetName="length" Property="Foreground" Value="{DynamicResource PlayerChoiceMeta}"/><Setter TargetName="marker" Property="Foreground" Value="{DynamicResource PlayerChoiceMarker}"/></Trigger></ControlTemplate.Triggers>
            </ControlTemplate></Setter.Value></Setter>
           </Style></ListBox.ItemContainerStyle>
          </ListBox>
@@ -255,21 +270,16 @@
     <ScrollViewer x:Name="NavigationScroll" VerticalScrollBarVisibility="Auto"><StackPanel x:Name="NavigationStack"><WrapPanel x:Name="SidebarBrand" Margin="2,0,0,14"><Image Source="mixtape.png" Width="48" Height="48" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" SnapsToDevicePixels="True"/><TextBlock Text="Mixamp" Margin="8,0,0,0" VerticalAlignment="Center" FontWeight="Bold" FontSize="18"/></WrapPanel><TextBlock Text="Library" Foreground="{DynamicResource Muted}" Margin="3,0,0,4"/><StackPanel x:Name="Sources"/>
      <TextBlock Text="Sources" Foreground="{DynamicResource Muted}" Margin="3,12,0,4"/><Button Content="Connect to Plex…" Command="{Binding Action}" CommandParameter="Connect to Plex…" Style="{StaticResource Navigation}"/>
      <Expander x:Name="PlaylistFolder" Header="Playlists" Margin="2,10" Foreground="{DynamicResource Ink}" AllowDrop="True" DragOver="OverPlaylistFolder">
-      <ListBox x:Name="PlaylistLinks" PreviewMouseWheel="ScrollPlaylists" Margin="6,4,0,0" BorderThickness="0" Background="Transparent" Foreground="{DynamicResource Ink}" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
-       <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem">
-        <Setter Property="BorderBrush" Value="Transparent"/>
-        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
-         <Border x:Name="link" Background="Transparent" CornerRadius="8" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" Padding="8,4">
-          <ContentPresenter/>
-         </Border>
-         <ControlTemplate.Triggers>
-          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="link" Property="Background" Value="{DynamicResource Tint}"/></Trigger>
-          <Trigger Property="IsSelected" Value="True"><Setter TargetName="link" Property="Background" Value="{DynamicResource NavSelection}"/><Setter Property="Foreground" Value="{DynamicResource NavSelectionText}"/><Setter Property="FontWeight" Value="SemiBold"/></Trigger>
-          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="link" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
-         </ControlTemplate.Triggers>
-        </ControlTemplate></Setter.Value></Setter>
-       </Style></ListBox.ItemContainerStyle>
-      </ListBox>
+      <ListBox x:Name="PlaylistLinks" ItemContainerStyle="{StaticResource PlaylistLink}" PreviewMouseWheel="ScrollPlaylists" Margin="6,4,0,0" BorderThickness="0" Background="Transparent" Foreground="{DynamicResource Ink}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
+     </Expander>
+     <Expander x:Name="LocalPlaylistFolder" Header="Local playlists" Margin="2,0,2,10" Foreground="{DynamicResource Ink}">
+      <StackPanel Margin="6,4,0,0">
+       <ListBox x:Name="LocalPlaylistLinks" ItemsSource="{Binding SavedLocalPlaylists}" DisplayMemberPath="Name"
+                SelectedItem="{Binding CurrentLocalPlaylist, Mode=OneWay}" IsSynchronizedWithCurrentItem="False"
+                ItemContainerStyle="{StaticResource PlaylistLink}" PreviewMouseWheel="ScrollPlaylists"
+                BorderThickness="0" Background="Transparent" Foreground="{DynamicResource Ink}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
+       <Button Content="New local playlist…" Command="{Binding Action}" CommandParameter="New local playlist…" Style="{StaticResource Key}" HorizontalAlignment="Left"/>
+      </StackPanel>
      </Expander>
     </StackPanel></ScrollViewer>
    </Border>
@@ -285,14 +295,53 @@
      <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal">
       <Button Style="{StaticResource Key}" ToolTip="{Binding ShuffleLabel}" AutomationProperties.Name="{Binding ShuffleLabel}" Command="{Binding Action}" CommandParameter="Shuffle"><Path Stroke="{DynamicResource Ink}" StrokeThickness="1.6" Data="M1,4 H4 C8,4 10,14 14,14 H18 M15,11 L18,14 15,17 M1,14 H4 Q6,14 8,11 M11,6 Q13,4 15,4 H18 M15,1 L18,4 15,7"/></Button>
       <StackPanel x:Name="TrackSearch" Orientation="Horizontal">
+       <Button x:Name="ArtistTracksToggle" Style="{StaticResource Key}" Click="ToggleArtistTracks" Content="All tracks" Visibility="Collapsed"/>
+       <Button x:Name="LocalOptions" Content="Local options ▾" Style="{StaticResource Key}" Click="ShowLocalOptions" Visibility="{Binding LocalOptionsVisible,Converter={StaticResource VisibleWhenTrue}}"/>
        <Button x:Name="DetailsButton" Style="{StaticResource Key}" ToolTip="Toggle track details" AutomationProperties.Name="Toggle track details" Click="ToggleDetails"><Path Stroke="{DynamicResource Ink}" StrokeThickness="1.6" Data="M1,2 H18 V16 H1 Z M11,2 V16 M14,6 H16 M14,9 H16"/></Button>
        <Button x:Name="ImportMusicButton" Style="{StaticResource Key}" ToolTip="Import music" AutomationProperties.Name="Import music" Command="{Binding Action}" CommandParameter="Import music…"><Path Stroke="{DynamicResource Ink}" StrokeThickness="1.6" Data="M9,1 V11 M5,7 L9,11 13,7 M2,11 V16 H16 V11"/></Button>
+       <Button Content="Download playlist" Command="{Binding Action}" CommandParameter="Download playlist">
+        <Button.Style><Style TargetType="Button" BasedOn="{StaticResource Key}"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Section}" Value="Playlists"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></Button.Style>
+       </Button>
+       <ToggleButton x:Name="LetterToggle" Content="A–Z" AutomationProperties.Name="Show or hide letter index" Padding="5,3" VerticalAlignment="Center" Margin="2"/>
        <ComboBox x:Name="SearchField" SelectedIndex="0" SelectionChanged="ChangeSearchField" VerticalAlignment="Center" AutomationProperties.Name="Search field"><ComboBoxItem Tag="" Content="All fields"/><ComboBoxItem Tag="artist" Content="Artist"/><ComboBoxItem Tag="album" Content="Album"/><ComboBoxItem Tag="title" Content="Title"/></ComboBox><Label Target="{Binding ElementName=Search}" Foreground="{DynamicResource Muted}" VerticalAlignment="Center">Search</Label><TextBox x:Name="Search" Background="{DynamicResource Paper}" Foreground="{DynamicResource Ink}" BorderBrush="{DynamicResource Line}" MinWidth="88" MaxWidth="180" VerticalAlignment="Center" Padding="8,5" ToolTip="Search library (Ctrl+F)" AutomationProperties.Name="Search library" Text="{Binding SearchText,UpdateSourceTrigger=PropertyChanged}"/></StackPanel></StackPanel>
     </Grid></DockPanel></ScrollViewer>
+    <ScrollViewer x:Name="LetterStrip" DockPanel.Dock="Top" Visibility="Collapsed" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Focusable="False" Margin="6,0,6,3">
+     <UniformGrid x:Name="LetterButtons" Rows="1" MinWidth="572" MinHeight="24" AutomationProperties.Name="Jump to a letter"/>
+    </ScrollViewer>
     <Border x:Name="VisualizerPanel" DockPanel.Dock="Bottom" Height="76" Margin="12,6" CornerRadius="4" Background="{DynamicResource Deck}" Visibility="Collapsed" ClipToBounds="True">
      <local:Visualizer x:Name="Levels" Margin="8,4" AutomationProperties.Name="Playback level history"/>
     </Border>
     <Grid x:Name="LibraryRows">
+    <ScrollViewer x:Name="ArtistPane" Margin="16,0" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+     <StackPanel Margin="0,4,8,18">
+      <TextBlock Text="Popular" FontSize="21" FontWeight="Bold" Margin="0,0,0,8"/>
+      <ItemsControl x:Name="PopularList"><ItemsControl.ItemTemplate><DataTemplate>
+       <Button Click="PlayPopularTrack" Padding="8,4" HorizontalContentAlignment="Stretch" ToolTip="{Binding Title}">
+        <Button.Template><ControlTemplate TargetType="Button"><Border Padding="{TemplateBinding Padding}" Background="{TemplateBinding Background}" CornerRadius="4"><ContentPresenter/></Border><ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource Tint}"/></Trigger></ControlTemplate.Triggers></ControlTemplate></Button.Template>
+        <Button.Background>Transparent</Button.Background>
+        <DockPanel TextElement.Foreground="{DynamicResource Ink}"><TextBlock Text="{Binding Rank}" Width="28" Foreground="{DynamicResource Muted}"/><TextBlock Text="{Binding Track.Length}" DockPanel.Dock="Right" Foreground="{DynamicResource Muted}"/><TextBlock Text="{Binding Track.Title}" TextTrimming="CharacterEllipsis"/></DockPanel>
+       </Button>
+      </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+      <TextBlock x:Name="PopularEmpty" TextWrapping="Wrap" Foreground="{DynamicResource Muted}"/>
+      <DockPanel Margin="0,18,0,8"><Button x:Name="ShowReleases" Click="ToggleReleaseCount" DockPanel.Dock="Right" Style="{StaticResource Key}" Content="Show all"/><TextBlock Text="Discography" FontSize="21" FontWeight="Bold"/></DockPanel>
+      <WrapPanel x:Name="DiscFilters" Margin="0,0,0,12"><WrapPanel.Resources>
+       <Style TargetType="RadioButton"><Setter Property="Margin" Value="0,0,6,3"/><Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton">
+         <Border x:Name="chip" Padding="12,5" CornerRadius="16" Background="{DynamicResource Side}" BorderThickness="1" BorderBrush="{DynamicResource Line}"><ContentPresenter x:Name="label" TextElement.Foreground="{DynamicResource Ink}"/></Border>
+         <ControlTemplate.Triggers><Trigger Property="IsChecked" Value="True"><Setter TargetName="chip" Property="Background" Value="{DynamicResource SelectedChip}"/><Setter TargetName="label" Property="TextElement.Foreground" Value="{DynamicResource SelectedChipText}"/></Trigger><Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="chip" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger></ControlTemplate.Triggers>
+        </ControlTemplate></Setter.Value></Setter>
+       </Style></WrapPanel.Resources>
+       <RadioButton x:Name="PopularReleases" Tag="all" Content="Popular releases" Click="ChangeReleaseFilter" IsChecked="True"/><RadioButton Tag="Album" Content="Albums" Click="ChangeReleaseFilter"/><RadioButton Tag="short" Content="Singles and EPs" Click="ChangeReleaseFilter"/><RadioButton Tag="Compilation" Content="Compilations" Click="ChangeReleaseFilter"/>
+      </WrapPanel>
+      <ItemsControl x:Name="ReleaseCards"><ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel><ItemsControl.ItemTemplate><DataTemplate>
+       <Button Width="140" Margin="0,0,10,14" Click="OpenRelease" VerticalContentAlignment="Top" ToolTip="{Binding Title}" Foreground="{DynamicResource Ink}">
+        <Button.Template><ControlTemplate TargetType="Button"><ContentPresenter/></ControlTemplate></Button.Template>
+        <StackPanel><Grid Height="140" Background="{DynamicResource Tint}"><TextBlock Text="♫" FontSize="32" HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource Muted}"/><Image Loaded="LoadReleaseCover" Stretch="UniformToFill"/></Grid><TextBlock Text="{Binding Title}" MaxHeight="38" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" Margin="0,6,0,2"/><TextBlock Text="{Binding Caption}" Foreground="{DynamicResource Muted}"/></StackPanel>
+       </Button>
+      </DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+      <TextBlock x:Name="ReleaseEmpty" Text="No releases in this category." Foreground="{DynamicResource Muted}"/>
+     </StackPanel>
+    </ScrollViewer>
     <DockPanel x:Name="RadioPane" SizeChanged="RadioPaneResized" Margin="14,0,14,8" Visibility="Collapsed">
      <StackPanel DockPanel.Dock="Top">
       <Button x:Name="RadioBack" Click="BackToRadio" Content="‹  All stations" HorizontalAlignment="Left" Style="{StaticResource Key}"/>
@@ -317,9 +366,15 @@
        <Path Style="{StaticResource DownloadIcon}"/>
        <TextBlock Text="{Binding Title}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/></DockPanel>
       </DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
-      <DataGridTextColumn Header="Track artist" SortMemberPath="TrackArtistSortKey" Visibility="Collapsed" Binding="{Binding ArtistDisplay}" Width="*" MinWidth="94"/>
-      <DataGridTextColumn Header="Artist" SortMemberPath="AlbumArtistSortKey" Binding="{Binding AlbumArtistDisplay}" Width="*" MinWidth="90"/>
-      <DataGridTextColumn Header="Album" Binding="{Binding Album}" Width="*" MinWidth="90"/>
+      <DataGridTemplateColumn Header="Track artist" SortMemberPath="TrackArtistSortKey" Visibility="Collapsed" Width="*" MinWidth="90"><DataGridTemplateColumn.CellTemplate><DataTemplate>
+       <TextBlock VerticalAlignment="Center" TextTrimming="CharacterEllipsis"><Hyperlink Style="{StaticResource CreditLink}" Tag="{Binding Converter={StaticResource Credit}, ConverterParameter=performer}" Click="OpenCreditLink"><Run Text="{Binding ArtistDisplay,Mode=OneWay}"/></Hyperlink></TextBlock>
+      </DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+      <DataGridTemplateColumn Header="Artist" SortMemberPath="AlbumArtistSortKey" Width="*" MinWidth="90"><DataGridTemplateColumn.CellTemplate><DataTemplate>
+       <TextBlock VerticalAlignment="Center" TextTrimming="CharacterEllipsis"><Hyperlink Style="{StaticResource CreditLink}" Tag="{Binding Converter={StaticResource Credit}, ConverterParameter=artist}" Click="OpenCreditLink"><Run Text="{Binding AlbumArtistDisplay,Mode=OneWay}"/></Hyperlink></TextBlock>
+      </DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
+      <DataGridTemplateColumn Header="Album" SortMemberPath="Album" Width="*" MinWidth="90"><DataGridTemplateColumn.CellTemplate><DataTemplate>
+       <TextBlock VerticalAlignment="Center" TextTrimming="CharacterEllipsis"><Hyperlink Style="{StaticResource CreditLink}" Tag="{Binding Converter={StaticResource Credit}, ConverterParameter=album}" Click="OpenCreditLink"><Run Text="{Binding Album,Mode=OneWay}"/></Hyperlink></TextBlock>
+      </DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
       <DataGridTextColumn Header="Disc" Binding="{Binding Disc}" Width="45"/>
       <DataGridTextColumn Header="#" Binding="{Binding Number}" Width="40"/>
       <DataGridTextColumn Header="Year" Binding="{Binding Year}" Width="54"/>
@@ -334,8 +389,8 @@
    </DockPanel></Border>
    <Border Grid.Column="2" x:Name="Inspector" CornerRadius="14" SizeChanged="ClipPane" Margin="6,0,0,0" Padding="14" Background="{DynamicResource Side}" BorderBrush="{DynamicResource Line}" BorderThickness="1" Visibility="Collapsed"><ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel TextElement.Foreground="{DynamicResource Ink}">
     <TextBlock Text="Track details" Foreground="{DynamicResource Muted}" FontWeight="SemiBold" Margin="0,0,0,12"/><Image x:Name="DetailArt" MaxHeight="100" Stretch="Uniform"/>
-    <TextBlock Text="{Binding Selected.Title}" TextWrapping="Wrap" FontSize="18" FontWeight="SemiBold"/><TextBlock Text="{Binding Selected.ArtistDisplay}" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,4"/>
-    <TextBlock Text="{Binding Selected.Album}" Margin="0,8,0,2" TextWrapping="Wrap"/><TextBlock Text="{Binding Selected.Format}" Foreground="{DynamicResource Muted}"/>
+    <TextBlock Text="{Binding Selected.Title}" TextWrapping="Wrap" FontSize="18" FontWeight="SemiBold"/><TextBlock TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,4"><Hyperlink Style="{StaticResource CreditLink}" Tag="{Binding Selected, Converter={StaticResource Credit}, ConverterParameter=performer}" Click="OpenCreditLink"><Run Text="{Binding Selected.ArtistDisplay,Mode=OneWay}"/></Hyperlink></TextBlock>
+    <TextBlock Margin="0,8,0,2" TextWrapping="Wrap"><Hyperlink Style="{StaticResource CreditLink}" Tag="{Binding Selected, Converter={StaticResource Credit}, ConverterParameter=album}" Click="OpenCreditLink"><Run Text="{Binding Selected.Album,Mode=OneWay}"/></Hyperlink></TextBlock><TextBlock Text="{Binding Selected.Format}" Foreground="{DynamicResource Muted}"/>
     <TextBlock Text="{Binding Selected.FilePath}" TextWrapping="Wrap" Margin="0,8" ToolTip="{Binding Selected.FilePath}"/><TextBlock x:Name="DetailRange" TextWrapping="Wrap"/>
    </StackPanel></ScrollViewer></Border>
    <GridSplitter x:Name="DetailsSplitter" Grid.Column="2" HorizontalAlignment="Left" VerticalAlignment="Stretch" Width="5" Background="{DynamicResource Line}" Cursor="SizeWE" ToolTip="Drag to resize track details" ResizeDirection="Columns" ResizeBehavior="PreviousAndCurrent" Visibility="{Binding Visibility,ElementName=Inspector}" AutomationProperties.Name="Resize track details pane"/>

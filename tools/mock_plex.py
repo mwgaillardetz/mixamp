@@ -53,7 +53,7 @@ class Library:
         path = self.versions.get(i, self.wav)
         titles = ["Signal Room", "Night Ferry", "Open Rehearsal", "After the Rain", "Blue Lantern", "Paper Moon", "Second Take", "Pacific Avenue", "Back of the Hall", "North Window", "First Light", "Marigold"]
         title = titles[(i-1) % len(titles)] + (f" · Take {(i-1)//len(titles)+1}" if i>len(titles) else "")
-        t = dict(ratingKey=str(i), updatedAt=1, type="track", librarySectionID="1", title=title, originalTitle=["Mira", "池田", "Léon"][i % 3] if i % 7 else "",
+        t = dict(ratingKey=str(i), updatedAt=1, type="track", librarySectionID="1", title=title, ratingCount=max(0,100-i), originalTitle=["Mira", "池田", "Léon"][i % 3] if i % 7 else "",
                     parentRatingKey=album, parentTitle="Room Tapes" if album == "a" else "Studio B",
                     grandparentRatingKey="v" if self.artist[album] == "Various Artists" else "g",
                     grandparentTitle=self.artist[album], parentIndex=i % 2 + 1, index=i, year=2024, duration=260000,
@@ -207,11 +207,11 @@ def handler(lib):
                 return self.respond(403)
             if path == "/hubs/sections/1":
                 return self.respond(200, {"Hub": [] if lib.options.no_station else [{"context": "hub.music.stations", "Metadata": [{"title": "Demo · Library Radio", "key": "/demo/station"}]}]})
-            if path in ("/library/metadata/a", "/library/metadata/b"):
-                album = path.rsplit("/", 1)[1]
+            if album_ids := re.fullmatch(r"/library/metadata/([ab](?:,[ab])*)",path):
                 return self.respond(200, dict(Metadata=[dict(type="album", ratingKey=album, librarySectionID="1",
                     title="Room Tapes" if album == "a" else "Studio B", parentTitle=lib.artist[album],
-                    thumb="/library/metadata/a/thumb/1" if album == "a" else "")]))
+                    Format=[dict(tag="Album" if album=="a" else "EP")], year=2024,
+                    thumb="/library/metadata/a/thumb/1" if album == "a" else "") for album in album_ids[1].split(",")]))
             if path in ("/library/metadata/g", "/library/metadata/v"):
                 return self.respond(200, dict(Metadata=[dict(Stations=dict(Metadata=[] if lib.options.no_station else [dict(title="Demo · Artist Radio", key="/demo/station")]))]))
             if match := re.fullmatch(r"/library/metadata/(\d+)/nearest",path):

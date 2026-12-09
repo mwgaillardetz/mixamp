@@ -304,6 +304,7 @@ public partial class MainWindow
                     throw new IOException("Track titles must inherit the same weight as the other columns.");
             }
             FontWeight = FontWeights.Normal;
+            await CheckArtistNavigation();
             NavigationScroll.Height = 100;
             UpdateLayout();
             PlaylistLinks.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0, -120)
@@ -395,7 +396,15 @@ public partial class MainWindow
             foreach (MenuItem option in themeMenu.Items)
             {
                 var name = (string)option.Header;
-                option.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                if (name == ThemeCatalog.Clicktunes)
+                {
+                    var colors = option.Items.Cast<MenuItem>().ToArray();
+                    if (!colors.Select(m => (string)m.Header).SequenceEqual(ThemeCatalog.ClicktunesAccents.Select(a => a.Name)) || colors.Any(m => m.HasItems))
+                        throw new IOException("Clicktunes should list its colors directly.");
+                    var color = colors.Single(m => Equals(m.Header, clicktunesAccent.Name));
+                    color.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                }
+                else option.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 if (theme != name || !option.IsChecked || themeMenu.Items.OfType<MenuItem>().Count(m => m.IsChecked) != 1 ||
                     vm.Store.Get("installation", "theme") != name)
                     throw new IOException("Theme menu failed to apply and save " + name);
@@ -533,6 +542,28 @@ public partial class MainWindow
         await (await dispatch.Task);
         if (failure != null)
             throw failure;
+    }
+
+    async Task CheckArtistNavigation()
+    {
+        var track = await vm.Api!.Fresh("1");
+        await vm.OpenCredit(MusicCredit.For(track, "artist")!);
+        if (!ArtistPane.IsVisible || PopularList.Items.Count != 5 || ReleaseCards.Items.Count == 0)
+            throw new IOException("Artist page did not show popular tracks and releases.");
+        var chip = DiscFilters.Children.OfType<RadioButton>().Single(c => Equals(c.Tag, "short"));
+        chip.IsChecked = true;
+        chip.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var ep = ReleaseCards.Items.OfType<ArtistRelease>().Single();
+        if (ep.Kind != "EP") throw new IOException("Singles and EPs did not filter the discography.");
+        await vm.OpenCredit(new("Album", ep.Id, ep.Title, false));
+        if (vm.Section != "Album" || vm.Rows.Count == 0 || !Songs.IsVisible)
+            throw new IOException("Opening a release did not show its tracks.");
+        await vm.NavigateHistory(false);
+        if (!ArtistPane.IsVisible || chip.IsChecked != true || ReleaseCards.Items.Count != 1)
+            throw new IOException("Back did not restore the selected discography filter.");
+        await vm.Run("Songs");
+        Songs.SelectedIndex = 0;
+        Songs.ScrollIntoView(Songs.SelectedItem);
     }
 
     async Task CheckPlaylistNavigation()

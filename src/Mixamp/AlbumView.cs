@@ -21,7 +21,7 @@ public partial class MainWindow
     {
         detailRequest?.Cancel();
         DetailArt.Source=null;DetailRange.Text="";
-        if(!Inspector.IsVisible || vm.Api is not {} api || vm.Selected is not {} track || track.Id=="")return;
+        if(!Inspector.IsVisible || vm.Api is not {} api || vm.Selected is not {} track || track.Id=="" || Store.IsLocal(track))return;
         using var request=new CancellationTokenSource();
         detailRequest=request;
         try
@@ -60,14 +60,18 @@ public partial class MainWindow
     async void RefreshAlbum()
     {
         var id = vm.PlayingAlbumId;
-        bool available = id.Length > 0;
+        bool available = id.Length > 0 && vm.PlayingCredit("album") is { Local:false };
         bool open = albumExpanded && available && Body.Visibility != Visibility.Collapsed;
-        AlbumToggle.IsEnabled = AlbumToggle.Focusable = CoverToggle.IsEnabled = available;
-        AlbumLinkTitle.Text = available ? (string.IsNullOrWhiteSpace(vm.PlayingAlbumTitle) ? "Album" : vm.PlayingAlbumTitle) : "";
-        AlbumSeparator.Text = available && vm.Byline.Length > 0 ? "  ·  " : "";
+        ExpandedArtistLink.Tag=vm.PlayingCredit("artist");
+        ArtistLink.Tag=vm.PlayingCredit("performer");
+        AlbumToggle.Tag=vm.PlayingCredit("album");
+        CoverToggle.IsEnabled=available;
+        ArtistLink.ToolTip="Open artist";AlbumToggle.ToolTip="Open album";
+        AlbumLinkTitle.Text = id.Length>0 ? (string.IsNullOrWhiteSpace(vm.PlayingAlbumTitle) ? "Album" : vm.PlayingAlbumTitle) : vm.PlayingAlbumTitle;
+        AlbumSeparator.Text = AlbumLinkTitle.Text.Length>0 && vm.Byline.Length > 0 ? "  ·  " : "";
         var label = (open ? "Collapse Now Playing for " : "Expand Now Playing for ") + vm.PlayingAlbumTitle;
-        AlbumToggle.ToolTip = CoverToggle.ToolTip = label;
-        System.Windows.Automation.AutomationProperties.SetName(AlbumToggle, label);
+        CoverToggle.ToolTip = label;
+        System.Windows.Automation.AutomationProperties.SetName(AlbumToggle, "Open album "+vm.PlayingAlbumTitle);
         System.Windows.Automation.AutomationProperties.SetName(CoverToggle, label);
         AlbumPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
         TransportKeys.VerticalAlignment = VolumePanel.VerticalAlignment = open ? VerticalAlignment.Top : VerticalAlignment.Center;

@@ -4,7 +4,7 @@ using Microsoft.Data.Sqlite;
 
 namespace Mixamp.Core;
 
-public sealed class Store
+public sealed partial class Store
 {
     readonly string catalog,
         settings;
@@ -38,6 +38,7 @@ public sealed class Store
         settings = Path.Combine(directory, "preferences.db");
         if (useCatalog) InitializeCatalog();
         using var prefs = Open(settings);
+        InitializeLocalMusic(prefs);
         Sql(
                 prefs,
                 "CREATE TABLE IF NOT EXISTS prefs(scope TEXT,k TEXT,v TEXT, PRIMARY KEY(scope,k)); CREATE TABLE IF NOT EXISTS undo(id INTEGER PRIMARY KEY,scope TEXT,batch TEXT,name TEXT,data TEXT); CREATE INDEX IF NOT EXISTS undo_scope ON undo(scope,id); CREATE TABLE IF NOT EXISTS redo(id INTEGER PRIMARY KEY,scope TEXT,batch TEXT,name TEXT,data TEXT); CREATE INDEX IF NOT EXISTS redo_scope ON redo(scope,id);"

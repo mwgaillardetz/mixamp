@@ -27,6 +27,7 @@ public partial class MainWindow : Window
 {
     readonly Session vm;
     readonly MenuItem themeMenu = new() { Header = "Themes", FontWeight = FontWeights.Bold };
+    SelectionAccent clicktunesAccent = ThemeCatalog.ClicktunesAccents[0];
     readonly MenuItem fontMenu = new() { Header = "Font" };
     string fontKey = "ubuntu";
     static readonly FontFamily Ubuntu = new(new Uri("pack://application:,,,/"), "./Fonts/Ubuntu/#Ubuntu");
@@ -186,6 +187,7 @@ public partial class MainWindow : Window
         var appearance = new MenuItem { Header = "_View" };
         Menus.Items.Add(appearance);
         appearance.Items.Add(themeMenu);
+        clicktunesAccent = ThemeCatalog.ResolveClicktunesAccent(vm.Store.Get("installation","clicktunesAccent"));
         appearance.Items.Add(fontMenu);
         fontKey = vm.Store.Get("installation","font") ?? "ubuntu";
         foreach (var (key, label) in new[]{("ubuntu","Ubuntu"),("barlow","Barlow"),("atkinson","Atkinson Hyperlegible Next"),("theme","Theme font")})
@@ -229,8 +231,23 @@ public partial class MainWindow : Window
             var option = new MenuItem { Header = entry.Name, FontWeight = FontWeights.Normal,
                 IsCheckable = true, ToolTip = entry.Description, Padding = new Thickness(9,3,8,3) };
             themeMenu.Items.Add(option);
-            option.Click += (_, _) => Apply(entry.Name);
+            if (entry.Name != ThemeCatalog.Clicktunes)
+            {
+                option.Click += (_, _) => Apply(entry.Name);
+                continue;
+            }
+            foreach (var accent in ThemeCatalog.ClicktunesAccents)
+            {
+                var color = new MenuItem { Header = accent.Name, IsCheckable = true };
+                option.Items.Add(color);
+                color.Click += (_, _) => {
+                    clicktunesAccent = accent;
+                    vm.Store.Set("installation","clicktunesAccent",accent.Name);
+                    Apply(ThemeCatalog.Clicktunes);
+                };
+            }
         }
+        InitializeLetterIndex();
         ConfigureColumns();
         vm.RestoreSort(Songs.Columns.Select(ColumnKey));
         var visualizer = new MenuItem { Header = "Visualizer", IsCheckable = true,
@@ -299,7 +316,10 @@ public partial class MainWindow : Window
                 ? Visibility.Collapsed
                 : Visibility.Visible;
         };
-        foreach (var n in new[] { "Songs", "Radio", "Downloads", "Up Next" })
+        LocalOptions.ContextMenu=new ContextMenu();
+        foreach(var action in new[]{"Add local audio files…","New local playlist…","Add to local playlist…","Remove from local playlist","Delete local playlist…","Remove from Local library…"})
+            LocalOptions.ContextMenu.Items.Add(Item(action));
+        foreach (var n in new[] { "Songs", "Radio", "Downloads", "Local library", "Up Next" })
         {
             var b = new Button
             {
@@ -336,6 +356,14 @@ public partial class MainWindow : Window
             if (PlaylistLinks.SelectedItem is ListBoxItem { Tag: string id } && id != vm.CurrentPlaylistId)
                 await PlaylistAction(() => vm.OpenPlaylist(id));
         };
+        LocalPlaylistLinks.SelectionChanged += (_, _) =>
+        {
+            if (LocalPlaylistLinks.SelectedItem is LocalPlaylist list && list != vm.CurrentLocalPlaylist)
+            {
+                try { vm.OpenLocalPlaylist(list); }
+                catch (Exception ex) { vm.Status = Session.Message(ex); }
+            }
+        };
         PlaylistFolder.ContextMenu = new ContextMenu();
         PlaylistFolder.ContextMenu.Items.Add(Item("New playlist"));
         PlaylistFolder.Expanded += async (_, _) => await PlaylistAction(vm.ReloadPlaylists);
@@ -363,6 +391,7 @@ public partial class MainWindow : Window
             if(headPlayer!=null && limeNavOpen && e.PropertyName==nameof(vm.Section) && vm.Section!="Radio")
             {limeShelfOpen=true;LayoutLimeDrawers();}
             if(e.PropertyName==nameof(vm.Selected))RefreshDetails();
+            if (e.PropertyName == nameof(vm.Section) && vm.Section == "Local playlists") LocalPlaylistFolder.IsExpanded = true;
             if(e.PropertyName==nameof(vm.Section))ImportMusicButton.Visibility=SearchField.Visibility=vm.Section=="Songs"?Visibility.Visible:Visibility.Collapsed;
             if (e.PropertyName == nameof(vm.Now)) RefreshAlbum();
             if (e.PropertyName == nameof(vm.Section))
@@ -371,6 +400,10 @@ public partial class MainWindow : Window
             if (e.PropertyName == nameof(vm.Section))
                 PlaylistLinks.SelectedItem = PlaylistLinks.Items.Cast<ListBoxItem>().FirstOrDefault(item => Equals(item.Tag, vm.CurrentPlaylistId));
             if (e.PropertyName is nameof(vm.Section) or nameof(vm.Stations)) DisplayRadio();
+            if (e.PropertyName is nameof(vm.Section) or nameof(vm.ArtistProfile)) DisplayArtist();
+            if (e.PropertyName == nameof(vm.ArtistTracksVisible)) RestoreArtistView();
+            if (e.PropertyName==nameof(vm.SearchText) && vm.Section=="Artist" && vm.SearchText.Length>0)
+                ShowArtistTracks(true);
             if (e.PropertyName == nameof(vm.Section) && vm.IsStationQueue)
                 Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Loaded, new Action(() =>
                 {
@@ -397,6 +430,7 @@ public partial class MainWindow : Window
             var n in new[]
             {
                 "Play",
+                "Add to local playlist…",
                 "Download selected tracks",
                 "Remove downloads…",
                 "Shuffle artist",
@@ -459,7 +493,15 @@ public partial class MainWindow : Window
         };
     }
 
+    void ShowLocalOptions(object sender,RoutedEventArgs e)
+    {
+        LocalOptions.ContextMenu!.PlacementTarget=LocalOptions;
+        LocalOptions.ContextMenu.Placement=PlacementMode.Bottom;
+        LocalOptions.ContextMenu.IsOpen=true;
+    }
+
     static string ColumnKey(DataGridColumn column) =>
+        column.SortMemberPath==nameof(Mixamp.Core.Track.TrackArtistSortKey) ? nameof(Mixamp.Core.Track.ArtistDisplay) :
         column.SortMemberPath==nameof(Mixamp.Core.Track.AlbumArtistSortKey) ? nameof(Mixamp.Core.Track.Artist) :
         column is DataGridBoundColumn { Binding: Binding binding } ? binding.Path.Path : column.SortMemberPath;
 
@@ -539,7 +581,8 @@ public partial class MainWindow : Window
         var ink = ((SolidColorBrush)FindResource("Ink")).Color;
         int dark = !SystemParameters.HighContrast && side.R + side.G + side.B < 384 ? 1 : 0;
         ApplyGlass(handle);
-        int caption = SystemParameters.HighContrast ? -1 : ColorRef(side);
+        var chrome = theme == ThemeCatalog.Clicktunes ? Paint(ThemeCatalog.Resolve(theme).Palette.DeckTop).Color : side;
+        int caption = SystemParameters.HighContrast ? -1 : ColorRef(chrome);
         int title = SystemParameters.HighContrast ? -1 : ColorRef(ink);
         DwmSetWindowAttribute(handle, 20, ref dark, sizeof(int));    // DWMWA_USE_IMMERSIVE_DARK_MODE
         DwmSetWindowAttribute(handle, 35, ref caption, sizeof(int)); // DWMWA_CAPTION_COLOR
@@ -733,11 +776,35 @@ public partial class MainWindow : Window
         try { await vm.Run("Stop"); } catch(Exception ex){vm.Status=Session.Message(ex);}
     }
 
+    static DrawingBrush BrushedSilver(Brush face)
+    {
+        // Paint the four-unit grain over the metal gradient at the scale of the player deck.
+        var grain = new DrawingGroup();
+        grain.Children.Add(new GeometryDrawing(new SolidColorBrush(Color.FromArgb(12,255,255,255)), null,
+            new RectangleGeometry(new Rect(0,0,1,1))));
+        grain.Children.Add(new GeometryDrawing(new SolidColorBrush(Color.FromArgb(8,0,0,0)), null,
+            new RectangleGeometry(new Rect(0,3,1,1))));
+        var tile = new DrawingBrush(grain) { TileMode = TileMode.Tile, ViewportUnits = BrushMappingMode.Absolute,
+            Viewport = new Rect(0,0,1,4) };
+        var surface = new RectangleGeometry(new Rect(0,0,1,64));
+        var layers = new DrawingGroup();
+        layers.Children.Add(new GeometryDrawing(face, null, surface));
+        layers.Children.Add(new GeometryDrawing(tile, null, surface));
+        var result = new DrawingBrush(layers);
+        result.Freeze();
+        return result;
+    }
+
     void Apply(string? name)
     {
         var selected = ThemeCatalog.Resolve(name);
         theme = selected.Name;
-        foreach (MenuItem item in themeMenu.Items) item.IsChecked = Equals(item.Header, theme);
+        foreach (MenuItem item in themeMenu.Items)
+        {
+            item.IsChecked = Equals(item.Header, theme);
+            if (Equals(item.Header, ThemeCatalog.Clicktunes))
+                foreach (MenuItem color in item.Items) color.IsChecked = Equals(color.Header, clicktunesAccent.Name);
+        }
         var p = selected.Palette;
         var dict = new ResourceDictionary
         {
@@ -759,12 +826,23 @@ public partial class MainWindow : Window
         LinearGradientBrush Gradient(string top,string bottom) => new(Paint(top).Color,Paint(bottom).Color,90);
         dict["PlayerDisplay"] = clicktunes ? FindResource(darkTunes ? "ClicktunesDarkLcd" : "ClicktunesLcd") :
             dict[theme is "Bitstream 98" or "LimeWireframe" ? "Paper" : "Side"];
-        if (darkTunes) dict["ClicktunesLcdText"] = Paint("#E1E8CA");
-        dict["ColumnFace"] = clicktunes ? Gradient(darkTunes ? "#343A42" : "#E4E4E4",darkTunes ? "#292E35" : "#FDFDFB") : dict["Side"];
-        dict["FooterFace"] = clicktunes ? Gradient(darkTunes ? "#383D45" : "#CBCCCE",darkTunes ? "#282C32" : "#949496") : dict["Side"];
+        if (clicktunes) dict["ClicktunesLcdText"] = Paint(darkTunes ? "#E1E8CA" : "#313329");
+        dict["ColumnFace"] = clicktunes ? Gradient(darkTunes ? "#343A42" : "#E1E1E1",darkTunes ? "#292E35" : "#B4B4B4") : dict["Side"];
+        dict["FooterFace"] = clicktunes ? Gradient(darkTunes ? "#383D45" : "#C8C8C8",darkTunes ? "#282C32" : "#AAAAAA") : dict["Side"];
+        if (clicktunes && !darkTunes)
+        {
+            dict["Deck"] = BrushedSilver((Brush)dict["Deck"]);
+            dict["FooterFace"] = BrushedSilver((Brush)dict["FooterFace"]);
+        }
         dict["FooterText"] = dict[clicktunes ? "Ink" : "Muted"];
-        dict["NavSelection"] = clicktunes ? Gradient(darkTunes ? "#386CA0" : "#6BA5E4",darkTunes ? "#28517E" : p.Accent) : dict["Tint"];
-        dict["NavSelectionText"] = dict[clicktunes && !darkTunes ? "Paper" : "Ink"];
+        dict["NavSelection"] = clicktunes ? Gradient(darkTunes ? "#386CA0" : clicktunesAccent.Top,darkTunes ? "#28517E" : clicktunesAccent.Bottom) : dict["Tint"];
+        dict["NavSelectionText"] = clicktunes && !darkTunes ? Paint(clicktunesAccent.Text) : dict["Ink"];
+        dict["SelectedChip"] = clicktunes && !darkTunes ? dict["NavSelection"] : dict["Ink"];
+        dict["SelectedChipText"] = clicktunes && !darkTunes ? dict["NavSelectionText"] : dict["Paper"];
+        dict["PlayerChoice"] = clicktunes && !darkTunes ? dict["NavSelection"] : dict["Tint"];
+        dict["PlayerChoiceText"] = clicktunes && !darkTunes ? dict["NavSelectionText"] : dict["Ink"];
+        dict["PlayerChoiceMeta"] = clicktunes && !darkTunes ? dict["NavSelectionText"] : dict["Muted"];
+        dict["PlayerChoiceMarker"] = clicktunes && !darkTunes ? dict["NavSelectionText"] : dict["Accent"];
         Songs.Resources[SystemColors.HighlightBrushKey] = dict["NavSelection"];
         Songs.Resources[SystemColors.InactiveSelectionHighlightBrushKey] = dict["NavSelection"];
         Application.Current.Resources["ScrollRail"] = dict["Side"];
@@ -809,12 +887,13 @@ public partial class MainWindow : Window
             Grid.SetColumnSpan(SeekBar,2);
             SeekBar.Margin = new Thickness(0);
         }
-        PlayerScreen.CornerRadius = new CornerRadius(amp ? 0 : clicktunes ? 6 : 12);
-        PlayerScreen.BorderThickness = new Thickness(amp ? 2 : 1);
-        PlayerScreen.SetResourceReference(Border.BorderBrushProperty, amp ? "Canvas" : "Line");
+        bool silverScreen = clicktunes && !darkTunes;
+        PlayerScreen.CornerRadius = new CornerRadius(amp ? 0 : silverScreen ? 18 : darkTunes ? 6 : 12);
+        PlayerScreen.BorderThickness = new Thickness(amp || silverScreen ? 2 : 1);
+        PlayerScreen.SetResourceReference(Border.BorderBrushProperty, silverScreen ? "ClicktunesLcdRim" : amp ? "Canvas" : "Line");
         PlayerDeck.Padding = amp ? new Thickness(8,4,8,6) : new Thickness(12,9,12,9);
-        TrackDisplay.SetResourceReference(TextBlock.ForegroundProperty, darkTunes ? "ClicktunesLcdText" : amp ? "Accent" : "Ink");
-        TimeDisplay.SetResourceReference(TextBlock.ForegroundProperty, darkTunes ? "ClicktunesLcdText" : "Accent");
+        TrackDisplay.SetResourceReference(TextBlock.ForegroundProperty, clicktunes ? "ClicktunesLcdText" : amp ? "Accent" : "Ink");
+        TimeDisplay.SetResourceReference(TextBlock.ForegroundProperty, clicktunes ? "ClicktunesLcdText" : "Accent");
         TimeDisplay.FontSize = amp ? 32 : 18;
         DockPanel.SetDock(TimeDisplay, amp ? Dock.Left : Dock.Right);
         TimeDisplay.Margin = amp ? new Thickness(0,0,12,0) : new Thickness(0);
@@ -829,7 +908,7 @@ public partial class MainWindow : Window
             else if (play && SystemParameters.HighContrast) icon.Fill = SystemColors.HighlightTextBrush;
             else icon.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, play && !clicktunes ? "Paper" : "Ink");
         }
-        SeekBar.Style = VolumeBar.Style = (Style)FindResource(amp ? "MetalFader" : "PlayerFader");
+        VolumeBar.Style = (Style)FindResource(amp ? "MetalFader" : "PlayerFader");
         ApplyCaption();
         vm.Store.Set("installation", "theme", theme);
     }
@@ -850,6 +929,7 @@ public partial class MainWindow : Window
 
     void DoubleClick(object s, MouseButtonEventArgs e)
     {
+        if(e.OriginalSource is System.Windows.Documents.Inline)return;
         if (
             ItemsControl.ContainerFromElement(Songs, e.OriginalSource as DependencyObject)
             is DataGridRow
@@ -903,6 +983,8 @@ public partial class MainWindow : Window
     void Keys(object s, KeyEventArgs e)
     {
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if((ArtistPane.IsKeyboardFocusWithin || ArtistTracksToggle.IsKeyboardFocused) && key is Key.Space or Key.Enter)return;
+        if (Keyboard.FocusedElement is System.Windows.Documents.Hyperlink && key is Key.Enter or Key.Space)return;
         if (Menus.IsKeyboardFocusWithin || CastControls.IsKeyboardFocusWithin || ((AlbumToggle.IsKeyboardFocused || CoverToggle.IsKeyboardFocused || AlbumPanel.IsKeyboardFocusWithin) && key is Key.Space or Key.Enter)) return;
         if (Keyboard.Modifiers == ModifierKeys.Alt && key is Key.Left or Key.Right)
         {
@@ -968,7 +1050,7 @@ public partial class MainWindow : Window
 
     void SeekKeys(object s, KeyEventArgs e)
     {
-        if (e.Key is Key.Left or Key.Right or Key.Home or Key.End)
+        if (e.Key is Key.Left or Key.Right or Key.Home or Key.End or Key.PageUp or Key.PageDown)
             vm.Seek((long)((Slider)s).Value);
     }
 }

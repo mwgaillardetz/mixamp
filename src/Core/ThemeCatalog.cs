@@ -5,16 +5,36 @@ public sealed record ThemePalette(string Canvas, string Side, string Paper, stri
 
 public sealed record PlayerTheme(string Name, string Description, ThemePalette Palette);
 
+public sealed record SelectionAccent(string Name, string Top, string Bottom, string Text);
+
 public static class ThemeCatalog
 {
     public const string Clicktunes = "Clicktunes";
     public const string ClicktunesDark = "Clicktunes Dark";
 
+    public static IReadOnlyList<SelectionAccent> ClicktunesAccents { get; } =
+    [
+        new("Graphite", "#696969", "#484848", "#FFFFFF"),
+        new("Peach", "#E4A383", "#C98262", "#261A16"),
+        new("Green", "#B6DB6A", "#92BD4B", "#18200D"),
+        new("Blue", "#386DAE", "#23538A", "#FFFFFF"),
+        new("Purple", "#8B54A9", "#63357F", "#FFFFFF")
+    ];
+
+    public static SelectionAccent ResolveClicktunesAccent(string? name)
+    {
+        var label = name switch {
+            "Dark peach" => "Peach", "Lime green" => "Green",
+            "iTunes blue" => "Blue", "Joker purple" => "Purple", _ => name
+        };
+        return ClicktunesAccents.FirstOrDefault(a => a.Name == label) ?? ClicktunesAccents[0];
+    }
+
     public static IReadOnlyList<PlayerTheme> All { get; } =
     [
-        new(Clicktunes, "XP-era iTunes · silver controls, blue-gray library stripes and a cream LCD", new(
-            "#EEEEEF", "#DBDFE8", "#FFFFFF", "#F3F6FB", "#202124", "#4C5159",
-            "#1467B7", "#C3D7EB", "#B4B6BA", "#EFEFF1", "#A1A2A6")),
+        new(Clicktunes, "Classic iTunes · brushed silver, graphite selection and a pale green LCD", new(
+            "#ACACAC", "#F1F1F1", "#F5F5F5", "#E7E7E7", "#222222", "#494949",
+            "#484848", "#D4D4D4", "#898989", "#CBCBCB", "#A5A5A5")),
         new(ClicktunesDark, "Graphite controls, slate library stripes and a dim olive LCD", new(
             "#24272C", "#272D35", "#1A1D22", "#22272F", "#EEF1F5", "#B6BFCB",
             "#89BAF2", "#334B65", "#48505B", "#454A52", "#292D33")),

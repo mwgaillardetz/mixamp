@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Http;
 
 namespace Mixamp;
 
-sealed record Request(string Action, string Id = "", string Value = "", string Extra = "", string[]? Ids = null, int Offset = 0, bool Descending = false, string SearchField = "", CastSong[]? Songs = null, double Seconds = 0);
+sealed record Request(string Action, string Id = "", string Value = "", string Extra = "", string[]? Ids = null, int Offset = 0, bool Descending = false, string SearchField = "", CastSong[]? Songs = null, double Seconds = 0, bool Local = false);
 
 sealed partial class MacLibrary : IDisposable
 {
@@ -42,6 +42,10 @@ sealed partial class MacLibrary : IDisposable
     volatile StreamPart? remote;
     sealed record Cover(string Id, Plex Server, string Key, bool Expanded = false);
     volatile Cover? cover, albumCover, detailCover;
+    sealed record DiscographyCover(Plex? Server,string Key);
+    volatile Dictionary<string,DiscographyCover> discographyCovers=[];
+    int artistRequest;
+
     string planId = "";
     Func<Task<object>>? pending;
     List<RadioOption> radioStations = [];
@@ -110,7 +114,7 @@ sealed partial class MacLibrary : IDisposable
         var section = sections.FirstOrDefault(s => s.Str("key") == id) ?? throw new IOException("The music library is unavailable.");
         libraryTitle = section.Str("title");
         var importRoots = MusicImport.Roots(section);
-        browse = null;
+        browse = null;discographyCovers=[];Interlocked.Increment(ref artistRequest);
         api?.Dispose(); api = candidate; candidate = null;
         owner = candidateOwner; scope = new(user,machine,id); libraryInstance=Guid.NewGuid().ToString("N");
         playlistViews.Clear();
@@ -181,6 +185,47 @@ sealed partial class MacLibrary : IDisposable
 
     public async Task<object> Command(Request r,CancellationToken ct)
     {
+        switch (r.Action)
+        {
+            case "localTracks": return store.LocalTracks(r.Id);
+            case "localPlaylists": return store.LocalPlaylists();
+            case "createLocalPlaylist": return store.CreateLocalPlaylist(r.Value);
+            case "addLocalMembers": case "removeLocalMembers":
+                store.UpdateLocalPlaylist(r.Id,r.Ids ?? [],r.Action=="removeLocalMembers"); return true;
+            case "deleteLocalPlaylist": store.DeleteLocalPlaylist(r.Id); return true;
+            case "removeLocalMusic": store.RemoveLocalMusic(r.Ids ?? []); return true;
+            case "addLocalFiles":
+                var files = PickMusicFiles?.Invoke(MusicImport.Extensions) ?? throw new IOException("Open the desktop app to choose audio files.");
+                await Task.Run(()=>store.AddLocalFiles(files),ct);
+                return files.Length;
+            case "prepareLocal":
+                var track = store.LocalTrack(r.Id);
+                if (!File.Exists(track.FilePath)) throw new IOException("The local audio file is missing: " + track.FilePath);
+                var audio = new LocalAudio(Guid.NewGuid().ToString("N"),null,track.FilePath);
+                localAudio = audio;
+                return new {track,cue=new Cue(),url="/offline-audio/"+audio.Name,artwork=(string?)null};
+            case "localPlayed": store.RecordLocalPlay(r.Id);return true;
+            case "artistOverview":
+                int request=Interlocked.Increment(ref artistRequest);
+                var artist=new MusicCredit(r.Value,r.Id,r.Extra,r.Local);
+                var session=browse;
+                var overview=r.Local ? await Task.Run(()=>store.LocalArtistReleases(artist,ct),ct)
+                    : await (session ?? throw new IOException("Connect to Plex first.")).Library.ArtistReleases(artist,ct);
+                Dictionary<string,DiscographyCover> images=[];
+                var releases=overview.Releases.Select(release=>{
+                    if(release.Cover=="")return release;
+                    string key=Guid.NewGuid().ToString("N");
+                    images[key]=new(r.Local ? null : session!.Server,release.Cover);
+                    return release with {Cover="/artwork/"+key};
+                }).ToArray();
+                ct.ThrowIfCancellationRequested();
+                if(request==Volatile.Read(ref artistRequest))discographyCovers=images;
+                return overview with { Releases=releases };
+            case "creditTracks":
+                var credit = new MusicCredit(r.Value,r.Id,r.Extra,r.Local);
+                return credit.Local ? credit.Ordered(store.LocalTracks())
+                    : await (browse ?? throw new IOException("Connect to Plex first.")).Library.CreditTracks(credit,ct);
+        }
         if (initializing && r.Action is not ("config" or "launchSongs" or "setting" or "connectionInfo" or "endConnect"))
             throw new IOException("Library setup is still in progress.");
         if(r.Action is "downloadedIds" or "downloads" or "download" or "removeDownloads" or "removeDownloadList" or "prepareDownload")return await OfflineCommand(r,ct);
@@ -192,13 +237,14 @@ sealed partial class MacLibrary : IDisposable
         // Preferences can be saved while a Plex request is in flight.
         if (r.Action=="setting")
         {
-            if (r.Id is not ("eq" or "columns" or "theme" or "limeStyle" or "browseWidth" or "libraryWidth" or "font" or "boldText" or "textSize" or "glass" or "songSort" or "nowPlayingVisualizer")) throw new ArgumentException();
+            if (r.Id is not ("eq" or "columns" or "theme" or "clicktunesAccent" or "limeStyle" or "browseWidth" or "libraryWidth" or "font" or "boldText" or "textSize" or "glass" or "songSort" or "nowPlayingVisualizer")) throw new ArgumentException();
             if (r.Id=="nowPlayingVisualizer" && !VisualizerStyles.All.Contains(r.Value)) throw new ArgumentException("Unknown visualizer.");
             if (r.Id=="textSize" && r.Value is not ("85" or "100" or "115" or "130")) throw new ArgumentException("Unknown text size.");
             if(r.Id is "browseWidth" or "libraryWidth" && (!int.TryParse(r.Value,out int width) || width is <190 or >4096))
                 throw new ArgumentException("Invalid wing width.");
             if (r.Id=="limeStyle" && r.Value is not ("traditional" or "modern")) throw new ArgumentException("Unknown player layout.");
             if (r.Id=="font" && r.Value is not ("ubuntu" or "barlow" or "atkinson" or "theme")) throw new ArgumentException("Unknown font.");
+            if (r.Id=="clicktunesAccent" && ThemeCatalog.ClicktunesAccents.All(a=>a.Name!=r.Value)) throw new ArgumentException("Unknown selection accent.");
             if (r.Id=="theme" && ThemeCatalog.All.All(t=>t.Name!=r.Value)) throw new ArgumentException("Unknown theme.");
             store.Set("installation",r.Id,r.Value); return true;
         }
@@ -223,7 +269,7 @@ sealed partial class MacLibrary : IDisposable
         }
         if (r.Action == "refreshSongs") { if (browse is {} session) await session.Library.CheckBrowseChanges(ct); return true; }
         if (r.Action == "eq") return ToneProfile.Choose(r.Value,r.Extra);
-        if (r.Action is "songs" or "playlists" or "playlist" or "openPlaylist" or "closePlaylist" or "albumCover" or "albumSongs" or "albumQueue")
+        if (r.Action is "songLetters" or "playlistLetters" or "songs" or "playlists" or "playlist" or "openPlaylist" or "closePlaylist" or "albumCover" or "albumSongs" or "albumQueue")
         {
             var session = browse ?? throw new IOException("Connect to Plex first.");
             var library = session.Library;
@@ -243,8 +289,10 @@ sealed partial class MacLibrary : IDisposable
                 playlistViews[view]=new(library,r.Id); return view;
             }
             if(r.Action=="closePlaylist")return playlistViews.TryRemove(r.Id,out _);
-            if(r.Action=="playlist"){
+            if(r.Action=="songLetters")return await library.SongLetters(r.Id,r.Extra=="-1",r.Value,r.SearchField,ct);
+            if(r.Action is "playlist" or "playlistLetters"){
                 if(!playlistViews.TryGetValue(r.Id,out var view))throw new IOException("Reopen the playlist to continue.");
+                if(r.Action=="playlistLetters")return await view.Letters(r.Value,r.Extra,r.Descending,ct);
                 return await view.Read(r.Offset,r.Value,r.Extra,r.Descending,ct);
             }
             if (r.Action == "playlists")
@@ -388,7 +436,8 @@ sealed partial class MacLibrary : IDisposable
                     else if (cover?.Key != track.Thumb) cover = new(Guid.NewGuid().ToString("N"),api!,track.Thumb);
                     return new { url="/audio/"+remote.Name, cue=playCue, track, artwork=cover == null ? null : "/artwork/"+cover.Id };
                 case "launchSongs": return (object?)store.ReadLaunchSongs(scope,r.Id,r.Extra=="-1") ?? false;
-                case "config": return new { setupNeeded=scope.Library.Length>0 && !store.HasBrowseCache(scope), hasDownloads=new OfflineLibrary(store,scope).HasTracks, remoteRoute=store.Get("server/"+scope.Server,"route")=="remote", scope=scope.Key, eq=store.Get("installation","eq") ?? "Auto", columns=store.Get("installation","columns"),
+                case "config": return new { hasLocalMusic=store.HasLocalMusic, setupNeeded=scope.Library.Length>0 && !store.HasBrowseCache(scope), hasDownloads=new OfflineLibrary(store,scope).HasTracks, remoteRoute=store.Get("server/"+scope.Server,"route")=="remote", scope=scope.Key, eq=store.Get("installation","eq") ?? "Auto", columns=store.Get("installation","columns"),
+                    clicktunesAccents=ThemeCatalog.ClicktunesAccents, clicktunesAccent=ThemeCatalog.ResolveClicktunesAccent(store.Get("installation","clicktunesAccent")).Name,
                     visualizerStyles=VisualizerStyles.All, nowPlayingVisualizer=VisualizerStyles.Read(store,"bars"),
                     songSort=store.Get("installation","songSort"), themes=ThemeCatalog.All, theme=ThemeCatalog.Resolve(store.Get("installation","theme")).Name,
                     browseWidth=store.Get("installation","browseWidth"), libraryWidth=store.Get("installation","libraryWidth"),
@@ -472,10 +521,12 @@ sealed partial class MacLibrary : IDisposable
         var current = cover;
         if (current?.Id != id) current = albumCover;
         if (current?.Id != id) current = detailCover;
-        if (current == null || current.Id != id) return Results.NotFound();
+        discographyCovers.TryGetValue(id,out var release);
+        if (release==null && current?.Id!=id) return Results.NotFound();
         try
         {
-            var bytes = await current.Server.Thumbnail(current.Key,ct,current.Expanded);
+            var bytes = release!=null ? (release.Server==null ? store.LocalCover(release.Key) :
+                await release.Server.Thumbnail(release.Key,ct,true)) : await current!.Server.Thumbnail(current.Key,ct,current.Expanded);
             string? mime = bytes switch
             {
                 [0xff,0xd8,0xff,..] => "image/jpeg",
@@ -484,7 +535,7 @@ sealed partial class MacLibrary : IDisposable
                 [82,73,70,70,_,_,_,_,87,69,66,80,..] => "image/webp",
                 _ => null
             };
-            return mime == null ? Results.NotFound() : Results.File(bytes,mime);
+            return mime == null ? Results.NotFound() : Results.File(bytes!,mime);
         }
         catch (Exception ex) when (ex is IOException or HttpRequestException or ObjectDisposedException or OperationCanceledException)
         { return Results.NotFound(); }

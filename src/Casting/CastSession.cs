@@ -15,9 +15,9 @@ using Track = Mixamp.Core.Track;
 namespace Mixamp;
 
 sealed record CastChoice(string Id,string Name);
-sealed record CastSong(string Id,string Title,string Artist,string Album,string Format,string AlbumId = "", string Length = "")
+sealed record CastSong(string Id,string Title,string Artist,string Album,string Format,string AlbumId = "", string Length = "", string ArtistId = "", string AlbumArtistDisplay = "")
 {
-    public static CastSong From(Track t) => new(t.Id,t.Title,t.ArtistDisplay,t.Album,t.Parts.FirstOrDefault()?.Container ?? t.Format,t.AlbumId,t.Length);
+    public static CastSong From(Track t) => new(t.Id,t.Title,t.ArtistDisplay,t.Album,t.Parts.FirstOrDefault()?.Container ?? t.Format,t.AlbumId,t.Length,t.ArtistId,t.AlbumArtistDisplay);
 }
 
 // Only the selected receiver can read this session's unguessable media paths.

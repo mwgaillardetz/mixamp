@@ -95,7 +95,7 @@ sealed partial class Session
                 if (Api == api)
                 {
                     if (Section == "Playlists") await PlaylistRows();
-                    else if (Section == "Songs") await Refresh();
+                    else if (Section is "Songs" or "Artist" or "Album") await Refresh();
                 }
             }
             catch (Exception ex) { details.Add("Library refresh · " + Message(ex)); }
