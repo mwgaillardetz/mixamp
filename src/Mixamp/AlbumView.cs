@@ -1,3 +1,5 @@
+using System.Windows.Media.Animation;
+
 namespace Mixamp;
 
 public partial class MainWindow
@@ -21,7 +23,7 @@ public partial class MainWindow
     {
         detailRequest?.Cancel();
         DetailArt.Source=null;DetailRange.Text="";
-        if(!Inspector.IsVisible || vm.Api is not {} api || vm.Selected is not {} track || track.Id=="" || Store.IsLocal(track))return;
+        if(!Inspector.IsVisible || vm.Api is not {} api || vm.Selected is not {} track || track.Id=="" || Store.IsLocal(track) || Session.IsNav(track.Id))return;
         using var request=new CancellationTokenSource();
         detailRequest=request;
         try
@@ -31,7 +33,7 @@ public partial class MainWindow
             DetailRange.Text=$"Playback range  {Cue.Format(cue.Start??0)} – {Cue.Format(cue.End??track.Duration)}";
             if(track.Thumb.Length>0)
             {
-                var image=await Session.Thumbnail(api,track.Thumb,request.Token);
+                var image=await Session.Thumbnail(api!,track.Thumb,request.Token);
                 if(!request.IsCancellationRequested)DetailArt.Source=image;
             }
         }
@@ -47,6 +49,25 @@ public partial class MainWindow
         vm.SearchField=(string)choice.Tag;
         if(vm.Section=="Songs" && !string.IsNullOrWhiteSpace(vm.SearchText))await vm.Refresh();
     }
+    void InitializeCoverRotation()
+    {
+        var rotation = new System.Windows.Media.RotateTransform();
+        var animation = new DoubleAnimation(0, 360, TimeSpan.FromSeconds(24)) { RepeatBehavior = RepeatBehavior.Forever };
+        var clock = animation.CreateClock();
+        rotation.ApplyAnimationClock(System.Windows.Media.RotateTransform.AngleProperty, clock);
+        CoverArt.RenderTransform = AlbumArt.RenderTransform = rotation;
+        void Update()
+        {
+            if (vm.Playing && SystemParameters.ClientAreaAnimation && (CoverArt.IsVisible || AlbumArt.IsVisible))
+                clock.Controller!.Resume();
+            else clock.Controller!.Pause();
+        }
+        vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(vm.Playing)) Update(); };
+        CoverArt.IsVisibleChanged += (_, _) => Update();
+        AlbumArt.IsVisibleChanged += (_, _) => Update();
+        Update();
+    }
+
     bool albumExpanded;
     (Plex? Api, string Id) shownAlbum;
     CancellationTokenSource? albumRequest;
@@ -76,7 +97,9 @@ public partial class MainWindow
         AlbumPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
         TransportKeys.VerticalAlignment = VolumePanel.VerticalAlignment = open ? VerticalAlignment.Top : VerticalAlignment.Center;
         RefreshPlayerList();
-        if (!open || vm.Api is not {} api)
+        var api=vm.Api;
+        bool nav=Session.IsNav(id);
+        if (!open || api==null && !nav)
         {
             albumRequest?.Cancel();
             if (!albumExpanded || shownAlbum.Api != vm.Api)
@@ -99,7 +122,16 @@ public partial class MainWindow
         AlbumMessage.Text = "Loading artwork…";
         try
         {
-            var album = await new Library(api, vm.Scope).ReadAlbumCover(id, request.Token);
+            if(nav){
+                var thumb=vm.Current?.Thumb;
+                AlbumArtist.Text=vm.Current?.AlbumArtistDisplay ?? "";
+                if(string.IsNullOrEmpty(thumb)){AlbumMessage.Text="No artwork for this album.";return;}
+                var cover=await Session.DecodeCover(await vm.NavImage(thumb,request.Token),request.Token,true);
+                request.Token.ThrowIfCancellationRequested();
+                AlbumArt.Source=cover;AlbumArt.Visibility=Visibility.Visible;AlbumMessage.Text="";
+                return;
+            }
+            var album = await new Library(api!, vm.Scope).ReadAlbumCover(id, request.Token);
             request.Token.ThrowIfCancellationRequested();
             AlbumName.Text = album.Title;
             AlbumArtist.Text = album.Artist;
@@ -108,7 +140,7 @@ public partial class MainWindow
                 AlbumMessage.Text = "No artwork for this album.";
                 return;
             }
-            var image = await Session.Thumbnail(api, album.Thumb, request.Token, albumCover: true);
+            var image = await Session.Thumbnail(api!, album.Thumb, request.Token, albumCover: true);
             request.Token.ThrowIfCancellationRequested();
             AlbumArt.Source = image;
             System.Windows.Automation.AutomationProperties.SetName(AlbumArt, "Cover of " + album.Title);
@@ -166,14 +198,14 @@ public partial class MainWindow
         {
             if (members == null)
             {
-                if (memberRequest != null || memberFailed || vm.Api == null) return;
+                if (memberRequest != null || memberFailed || vm.Api == null && !Session.IsNav(key.PlayingAlbumId)) return;
                 PlayerRows.ItemsSource = null;
                 PlayerListMessage.Text = "Loading album tracks…";
                 using var request = new CancellationTokenSource();
                 memberRequest = request;
                 try
                 {
-                    var songs = await vm.Library.ReadAlbumSongs(key.PlayingAlbumId, request.Token);
+                    var songs = Session.IsNav(key.PlayingAlbumId) ? (await vm.NavServer.Tracks(key.PlayingAlbumId,false,request.Token)).Select(t=>new AlbumSong(t.Id,t.Title,t.Disc,t.Number,t.Length)).ToArray() : await vm.Library.ReadAlbumSongs(key.PlayingAlbumId, request.Token);
                     if (memberRequest != request) return;
                     members = songs;
                 }

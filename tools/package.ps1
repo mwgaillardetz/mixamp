@@ -26,6 +26,7 @@ try {
     dotnet tests/bin/Release/net10.0/Checks.dll --mock
     & $python.Source tools/scenarios.py
     $folder = Join-Path $out $PackageFolder
+    if ([IO.Path]::GetFileName($PackageFolder) -ne $PackageFolder -or $PackageFolder -in '.', '..', '') { throw 'Expected a package folder name inside artifacts.' }
     $payload = Join-Path $folder 'app'
     $venv = Join-Path $out 'launcher-toolchain'
     & $python.Source -m venv $venv
@@ -36,9 +37,11 @@ try {
     try {
         & $compiler -m ziglang cc -target x86_64-windows-gnu -Os -s -municode "-Wl,--subsystem,windows" main.c icon.rc -o (Join-Path $folder 'Mixamp.exe')
     } finally { Pop-Location }
-    dotnet publish src/Mixamp -c Release -r win-x64 --self-contained true --no-restore -o $payload
+    # A previous loose-file publish leaves runtime DLLs that are now inside the executable.
+    if (Test-Path -LiteralPath (Join-Path $payload 'Mixamp.exe')) { Remove-Item -LiteralPath $payload -Recurse -Force }
+    dotnet publish src/Mixamp -c Release -r win-x64 --self-contained true --no-restore -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:DebugType=None -o $payload
     Copy-Item LICENSE,README.md,THIRD-PARTY-NOTICES.md,notices,docs -Destination $folder -Recurse -Force
-    foreach ($name in 'Mixamp.exe','coreclr.dll','hostfxr.dll','PresentationFramework.dll','e_sqlite3.dll','TagLibSharp.dll','Microsoft.Windows.SDK.NET.dll','WinRT.Runtime.dll','wpfgfx_cor3.dll') {
+    foreach ($name in 'Mixamp.exe','PresentationNative_cor3.dll','e_sqlite3.dll','wpfgfx_cor3.dll') {
         if (!(Test-Path (Join-Path $payload $name))) { throw "Package is missing $name" }
     }
     if ($IsWindows -and !$SkipWindowSmoke) {
@@ -61,7 +64,7 @@ try {
         foreach ($file in Get-ChildItem -LiteralPath $folder -Recurse -File -Force) {
             $relative = [IO.Path]::GetRelativePath($folder, $file.FullName).Replace('\','/')
             if ($relative -eq 'mock_plex.py') { continue } # Older build folders may still contain the fixture.
-            [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.FullName, "Mixamp/$relative")
+            [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive, $file.FullName, "Mixamp/$relative", [IO.Compression.CompressionLevel]::SmallestSize)
         }
     } finally { $archive.Dispose() }
     Move-Item $pendingZip $zip -Force

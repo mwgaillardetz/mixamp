@@ -93,7 +93,7 @@ public partial class MainWindow
             try
             {
                 if(!image.IsLoaded)return;
-                var bytes=local ? await Task.Run(()=>vm.Store.LocalCover(release.Cover),ct) : await api!.Thumbnail(release.Cover,ct,true);
+                var bytes=Session.IsNav(release.Id)?await vm.NavImage(release.Cover,ct):local ? await Task.Run(()=>vm.Store.LocalCover(release.Cover),ct) : await api!.Thumbnail(release.Cover,ct,true);
                 if(bytes==null || ct.IsCancellationRequested || !ReferenceEquals(image.DataContext,release))return;
                 using var stream=new MemoryStream(bytes);
                 var cover=new BitmapImage();

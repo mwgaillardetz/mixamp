@@ -45,12 +45,12 @@ sealed partial class Session
     public LocalPlaylist[] SavedLocalPlaylists => Store.LocalPlaylists();
     public LocalPlaylist? CurrentLocalPlaylist => Section == "Local playlists" ? localPlaylist : null;
     public void OpenLocalPlaylist(LocalPlaylist playlist) => OpenLocal("Local playlists", playlist);
-    bool IsMusicPage => Section is "Artist" or "Album" or "Local library" or "Local playlists";
+    bool IsMusicPage => IsNavPage || Section is "Artist" or "Album" or "Local library" or "Local playlists";
     public bool LocalOptionsVisible => Section is "Local library" or "Local playlists";
 
     public async Task OpenCredit(MusicCredit credit)
     {
-        if (!credit.Local && Api==null) throw new IOException("Connect to Plex to open this page.");
+        if (!IsNav(credit.Id) && !credit.Local && Api==null) throw new IOException("Connect to Plex to open this page.");
         if (Section is "Artist" or "Album" && credit==creditPage && Rows.Count>0 && !restoringPage) return;
         creditPage=credit;
         Section=credit.Kind=="Album" ? "Album" : "Artist";
@@ -69,10 +69,10 @@ sealed partial class Session
         {
             Track[] tracks;
             if(credit.Kind=="Album")
-                tracks=credit.Local ? credit.Ordered(Store.LocalTracks()) : await Library.CreditTracks(credit,request.Token);
+                tracks=IsNav(credit.Id)?await NavServer.Tracks(credit.Id,false,request.Token):credit.Local ? credit.Ordered(Store.LocalTracks()) : await Library.CreditTracks(credit,request.Token);
             else
             {
-                var profile=credit.Local ? await Task.Run(()=>Store.LocalArtistReleases(credit,request.Token),request.Token)
+                var profile=IsNav(credit.Id)?await NavServer.Artist(credit.Id,request.Token):credit.Local ? await Task.Run(()=>Store.LocalArtistReleases(credit,request.Token),request.Token)
                     : await Library.ArtistReleases(credit,request.Token);
                 if(request.IsCancellationRequested)return;
                 ArtistProfile=profile;

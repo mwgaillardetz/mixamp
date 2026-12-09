@@ -58,6 +58,8 @@ sealed partial class MacLibrary : IDisposable
         this.fixtureHost=fixtureHost;
         store = new Store(directory,useCatalog:false);
         keychain = new(store);
+        navCredentials = new(store,"navKeychainAccount","Mixamp Navidrome");
+        allowCredentialPrompt=allowKeychainPrompt;
         profileKeychain = new(store, "plexProfileKeychainAccount");
         account = new(store, ChooseProfile, HomePin, () => keychain.Read(allowKeychainPrompt), keychain.Write,
             () => profileKeychain.Read(allowKeychainPrompt), profileKeychain.Write);
@@ -185,6 +187,7 @@ sealed partial class MacLibrary : IDisposable
 
     public async Task<object> Command(Request r,CancellationToken ct)
     {
+        if(r.Action.StartsWith("nav",StringComparison.Ordinal))return await NavCommand(r,ct);
         switch (r.Action)
         {
             case "localTracks": return store.LocalTracks(r.Id);
@@ -237,7 +240,7 @@ sealed partial class MacLibrary : IDisposable
         // Preferences can be saved while a Plex request is in flight.
         if (r.Action=="setting")
         {
-            if (r.Id is not ("eq" or "columns" or "theme" or "clicktunesAccent" or "limeStyle" or "browseWidth" or "libraryWidth" or "font" or "boldText" or "textSize" or "glass" or "songSort" or "nowPlayingVisualizer")) throw new ArgumentException();
+            if (r.Id is not ("sourceGroups" or "eq" or "columns" or "theme" or "clicktunesAccent" or "limeStyle" or "browseWidth" or "libraryWidth" or "font" or "boldText" or "textSize" or "glass" or "songSort" or "nowPlayingVisualizer")) throw new ArgumentException();
             if (r.Id=="nowPlayingVisualizer" && !VisualizerStyles.All.Contains(r.Value)) throw new ArgumentException("Unknown visualizer.");
             if (r.Id=="textSize" && r.Value is not ("85" or "100" or "115" or "130")) throw new ArgumentException("Unknown text size.");
             if(r.Id is "browseWidth" or "libraryWidth" && (!int.TryParse(r.Value,out int width) || width is <190 or >4096))
@@ -436,7 +439,7 @@ sealed partial class MacLibrary : IDisposable
                     else if (cover?.Key != track.Thumb) cover = new(Guid.NewGuid().ToString("N"),api!,track.Thumb);
                     return new { url="/audio/"+remote.Name, cue=playCue, track, artwork=cover == null ? null : "/artwork/"+cover.Id };
                 case "launchSongs": return (object?)store.ReadLaunchSongs(scope,r.Id,r.Extra=="-1") ?? false;
-                case "config": return new { hasLocalMusic=store.HasLocalMusic, setupNeeded=scope.Library.Length>0 && !store.HasBrowseCache(scope), hasDownloads=new OfflineLibrary(store,scope).HasTracks, remoteRoute=store.Get("server/"+scope.Server,"route")=="remote", scope=scope.Key, eq=store.Get("installation","eq") ?? "Auto", columns=store.Get("installation","columns"),
+                case "config": return new { navAddress=store.Get("installation","navAddress"), sourceGroups=store.Get("installation","sourceGroups"), hasPlex=scope.Library.Length>0, hasLocalPlaylists=store.LocalPlaylists().Length>0, hasLocalMusic=store.HasLocalMusic, setupNeeded=scope.Library.Length>0 && !store.HasBrowseCache(scope), hasDownloads=new OfflineLibrary(store,scope).HasTracks, remoteRoute=store.Get("server/"+scope.Server,"route")=="remote", scope=scope.Key, eq=store.Get("installation","eq") ?? "Auto", columns=store.Get("installation","columns"),
                     clicktunesAccents=ThemeCatalog.ClicktunesAccents, clicktunesAccent=ThemeCatalog.ResolveClicktunesAccent(store.Get("installation","clicktunesAccent")).Name,
                     visualizerStyles=VisualizerStyles.All, nowPlayingVisualizer=VisualizerStyles.Read(store,"bars"),
                     songSort=store.Get("installation","songSort"), themes=ThemeCatalog.All, theme=ThemeCatalog.Resolve(store.Get("installation","theme")).Name,

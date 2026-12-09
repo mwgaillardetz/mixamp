@@ -43,14 +43,12 @@ def build(rid):
         binaries = app / "Contents/MacOS"
         binaries.mkdir(parents=True)
         resources = app / "Contents/Resources"
-        payload = resources / "runtime"
         resources.mkdir(parents=True)
         arch = "arm64" if rid.endswith("arm64") else "x86_64"
-        cc = (["clang","-arch",arch,"-mmacosx-version-min=14.0"] if sys.platform=="darwin" else
-              [os.environ["ZIG_PYTHON"],"-m","ziglang","cc","-target",("aarch64" if arch=="arm64" else arch)+"-macos"])
-        subprocess.run(cc+["-Os","-Wl,-headerpad,0x400",str(root/"launcher/mac.c"),"-o",str(binaries/"Mixamp")],check=True)
         subprocess.run([dotnet, "publish", project, "--no-restore", "-r", rid, "-c", "Release",
-                        "--self-contained", "true", "-p:DebugType=None", "-o", str(payload)], check=True)
+                        "--self-contained", "true", "-p:PublishSingleFile=true", "-p:EnableCompressionInSingleFile=true",
+                        "-p:DebugType=None", "-o", str(binaries)], check=True)
+        shutil.move(binaries/"wwwroot", resources/"wwwroot")
         shutil.copyfile(root/"launcher/Mixamp.icns", resources/"Mixamp.icns")
         with (app/"Contents/Info.plist").open("wb") as f:
             plistlib.dump(dict(CFBundleName="Mixamp",CFBundleDisplayName="Mixamp",CFBundlePackageType="APPL",
@@ -63,32 +61,31 @@ def build(rid):
         shutil.copytree(root/"notices", resources/"notices")
         shutil.copy2(root/"THIRD-PARTY-NOTICES.md",resources)
         shutil.copy2(root/"LICENSE",resources)
-        (payload/"Mixamp").unlink()
-        (binaries/"Mixamp").chmod(0o755)
-        for name in ["Mixamp.dll","Photino.Native.dylib","libcoreclr.dylib","libe_sqlite3.dylib","wwwroot/app.js"]:
-            if not (payload/name).is_file(): raise RuntimeError("Missing "+name)
-        diagnostic = payload/"createdump"
-        if diagnostic.exists(): diagnostic.unlink()
+        for file in (binaries/"Mixamp", binaries/"Photino.Native.dylib", binaries/"libe_sqlite3.dylib", resources/"wwwroot/app.js"):
+            if not file.is_file(): raise RuntimeError("Missing "+str(file))
         if sys.platform == "darwin":
-            for p in payload.glob("*.dylib"):
+            for p in binaries.glob("*.dylib"):
+                slices = subprocess.check_output(["lipo", "-archs", str(p)], text=True).split()
+                if len(slices) > 1:
+                    subprocess.run(["lipo", str(p), "-thin", arch, "-output", str(p)], check=True)
                 subprocess.run(["codesign","--force","--sign",identity,str(p)],check=True)
             subprocess.run(["codesign","--force","--sign",identity,str(app)],check=True)
             subprocess.run(["codesign","--verify","--deep","--strict",str(app)],check=True)
         elif signer:
-            for p in payload.glob("*.dylib"):
+            for p in binaries.glob("*.dylib"):
                 subprocess.run([signer,"sign",str(p)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
             subprocess.run([signer,"sign",str(app)],check=True)
         else: raise RuntimeError("Set RCODESIGN for cross-platform ad-hoc signing.")
         chip = "silicon" if rid == "osx-arm64" else "intel"
         target = out / f"Mixamp-mac-{chip}.zip"
-        with zipfile.ZipFile(target.with_suffix(".tmp"),"w",zipfile.ZIP_DEFLATED,compresslevel=5) as archive:
+        with zipfile.ZipFile(target.with_suffix(".tmp"),"w",zipfile.ZIP_DEFLATED,compresslevel=9) as archive:
             for path in app.rglob("*"):
                 if not path.is_file(): continue
                 entry = zipfile.ZipInfo.from_file(path,path.relative_to(stage).as_posix())
                 entry.create_system=3
                 mode=0o755 if path.name=="Mixamp" or path.suffix==".dylib" else 0o644
                 entry.external_attr=(stat.S_IFREG | mode)<<16
-                archive.writestr(entry,path.read_bytes(),compress_type=zipfile.ZIP_DEFLATED,compresslevel=5)
+                archive.writestr(entry,path.read_bytes(),compress_type=zipfile.ZIP_DEFLATED,compresslevel=9)
         target.with_suffix(".tmp").replace(target)
         print(target)
 

@@ -23,6 +23,8 @@ internal static class Program
             "Library","Application Support","Mixamp");
         using var library = new MacLibrary(profile,allowKeychainPrompt:!fixture && !checkWindow,fixtureHost:fixture);
         string root = Path.Combine(AppContext.BaseDirectory,"wwwroot");
+        if (!Directory.Exists(root))
+            root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory,"..","Resources","wwwroot"));
         var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions
         {
             ContentRootPath = AppContext.BaseDirectory,
@@ -55,6 +57,7 @@ internal static class Program
         web.MapMethods("/offline-audio/{name}",["GET","HEAD"],(string name)=>library.DownloadedAudio(name));
         web.MapMethods("/audio/{name}",["GET","HEAD"],(string name,HttpContext ctx)=>library.Audio(name,ctx));
         web.MapGet("/artwork/{id}",(string id, CancellationToken ct)=>library.Artwork(id,ct));
+        web.MapMethods("/nav-media/{kind}/{id}",["GET","HEAD"],(string kind,string id,HttpContext ctx)=>library.NavMedia(kind,id,ctx));
         web.MapPost("/command",async (Request r,CancellationToken requestAborted)=>
         {
             try
@@ -66,6 +69,7 @@ internal static class Program
             }
             catch(OperationCanceledException) when(requestAborted.IsCancellationRequested || web.Lifetime.ApplicationStopping.IsCancellationRequested)
             { return Results.StatusCode(499); }
+            catch(Exception ex) when(r.Action.StartsWith("nav",StringComparison.Ordinal)){return Results.Json(new {offline=ex is HttpRequestException or OperationCanceledException,error=ex is IOException ? ex.Message : "Couldn’t reach Navidrome. Check the server address and connection."},statusCode:502);}
             catch(OperationCanceledException) {return Results.Json(new {error="Plex timed out."},statusCode:504);}
             catch(Exception ex) when(r.Action is "songs" or "playlist")
             {

@@ -61,6 +61,13 @@ public partial class MainWindow : Window
         }
         vm = new(new Store(dir,useCatalog:false), new Playback());
         DataContext = vm;
+        InitializeCoverRotation();
+        vm.ReadListOffset = () => Songs.IsVisible ? FindChild<ScrollViewer>(Songs)?.VerticalOffset ?? 0 : 0;
+        vm.RestoreListOffset = offset =>
+        {
+            Songs.UpdateLayout();
+            FindChild<ScrollViewer>(Songs)?.ScrollToVerticalOffset(offset);
+        };
         vm.SelectedIndex = () => Songs.SelectedIndex;
         vm.Selection = () => Songs.SelectedItems.Cast<Mixamp.Core.Track>().ToArray();
         vm.PlaylistsExpanded = () => PlaylistFolder.IsExpanded;
@@ -319,11 +326,11 @@ public partial class MainWindow : Window
         LocalOptions.ContextMenu=new ContextMenu();
         foreach(var action in new[]{"Add local audio files…","New local playlist…","Add to local playlist…","Remove from local playlist","Delete local playlist…","Remove from Local library…"})
             LocalOptions.ContextMenu.Items.Add(Item(action));
-        foreach (var n in new[] { "Songs", "Radio", "Downloads", "Local library", "Up Next" })
+        foreach (var n in new[] { "Songs", "Radio", "Downloads" })
         {
             var b = new Button
             {
-                Content = n,
+                Content = n=="Songs"?"Library":n,
                 Style = (Style)FindResource("Navigation"),
                 Tag = n switch { "Songs" => "\uE8D6", "Radio" => "\uE93C", "Downloads" => "\uE896", _ => "\uE8FD" },
                 FontWeight = n == vm.Section ? FontWeights.SemiBold : FontWeights.Normal,
@@ -333,6 +340,23 @@ public partial class MainWindow : Window
             };
             Sources.Children.Add(b);
         }
+        foreach(var group in new[]{PlexSource,LocalSource,NavSource}){
+            group.IsExpanded=vm.Store.Get("installation",group.Name)!="closed";
+            void Save(object sender,RoutedEventArgs e){
+                if(e.OriginalSource==group)vm.Store.Set("installation",group.Name,group.IsExpanded?"open":"closed");
+            }
+            group.Expanded+=Save;group.Collapsed+=Save;
+        }
+        void UpdateSourceGroups(){
+            PlexSource.Visibility=vm.Api!=null || vm.Store.Get("installation","lastScope")!=null?Visibility.Visible:Visibility.Collapsed;
+            PlexSource.Header=vm.Api==null?"Plex · Offline":"Plex";
+            LocalSource.Visibility=vm.Store.HasLocalMusic || vm.SavedLocalPlaylists.Length>0?Visibility.Visible:Visibility.Collapsed;
+        }
+        UpdateSourceGroups();
+        vm.PropertyChanged+=(_,e)=>{
+            if(e.PropertyName is nameof(vm.Section) or nameof(vm.SavedLocalPlaylists))UpdateSourceGroups();
+        };
+        NavListsFolder.Expanded+=async (_,_)=>await PlaylistAction(vm.LoadNavPlaylists);
         if (int.TryParse(vm.Store.Get("installation", "sidebarWidth"), out int savedWidth))
             RailWidth.Width = new GridLength(Math.Clamp(savedWidth, 120, 460));
         void SaveSidebarWidth() => vm.Store.Set("installation", "sidebarWidth", ((int)RailWidth.ActualWidth).ToString());
@@ -396,7 +420,7 @@ public partial class MainWindow : Window
             if (e.PropertyName == nameof(vm.Now)) RefreshAlbum();
             if (e.PropertyName == nameof(vm.Section))
                 foreach (Button link in Sources.Children)
-                    link.FontWeight = Equals(link.Content, vm.Section) ? FontWeights.SemiBold : FontWeights.Normal;
+                    link.FontWeight = Equals(link.CommandParameter, vm.Section) ? FontWeights.SemiBold : FontWeights.Normal;
             if (e.PropertyName == nameof(vm.Section))
                 PlaylistLinks.SelectedItem = PlaylistLinks.Items.Cast<ListBoxItem>().FirstOrDefault(item => Equals(item.Tag, vm.CurrentPlaylistId));
             if (e.PropertyName is nameof(vm.Section) or nameof(vm.Stations)) DisplayRadio();
@@ -480,6 +504,7 @@ public partial class MainWindow : Window
                     return;
                 }
                 await vm.Resume();
+                if(vm.HasNav && vm.Section!="Navidrome library")await vm.RefreshNavStations();
             }
             catch (Exception ex)
             {
@@ -493,6 +518,10 @@ public partial class MainWindow : Window
         };
     }
 
+    async void OpenNavPlaylist(object sender,RoutedEventArgs e)
+    {
+        if(((Button)sender).DataContext is NavPlaylist list)await PlaylistAction(()=>vm.OpenNav("Navidrome playlists",list));
+    }
     void ShowLocalOptions(object sender,RoutedEventArgs e)
     {
         LocalOptions.ContextMenu!.PlacementTarget=LocalOptions;

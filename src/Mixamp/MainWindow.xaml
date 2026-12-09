@@ -209,7 +209,7 @@
       <DockPanel><Button x:Name="CoverToggle" IsEnabled="False" DockPanel.Dock="Left" Click="ToggleAlbum" Padding="0" Margin="0,0,6,0" Cursor="Hand" BorderThickness="0" Background="Transparent" AutomationProperties.Name="Show album artwork">
        <Button.Style><Style TargetType="Button"><Style.Triggers><Trigger Property="IsEnabled" Value="False"><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers></Style></Button.Style>
        <Button.Template><ControlTemplate TargetType="Button"><ContentPresenter/></ControlTemplate></Button.Template>
-       <Grid MinWidth="20"><TextBlock Text="♫" Foreground="{DynamicResource Muted}" HorizontalAlignment="Center" VerticalAlignment="Center"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Artwork}" Value="{x:Null}"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock><Image Source="{Binding Artwork}" MaxWidth="28" MaxHeight="28" Stretch="Uniform"/></Grid>
+       <Grid MinWidth="20"><TextBlock Text="♫" Foreground="{DynamicResource Muted}" HorizontalAlignment="Center" VerticalAlignment="Center"><TextBlock.Style><Style TargetType="TextBlock"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Artwork}" Value="{x:Null}"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></TextBlock.Style></TextBlock><Image x:Name="CoverArt" Source="{Binding Artwork}" Width="28" Height="28" Stretch="UniformToFill" RenderTransformOrigin="0.5,0.5"><Image.Clip><EllipseGeometry Center="14,14" RadiusX="14" RadiusY="14"/></Image.Clip></Image></Grid>
       </Button><TextBlock x:Name="TimeDisplay" DockPanel.Dock="Right" Text="{Binding Clock}" ToolTip="{Binding ClipClock}" Foreground="{DynamicResource Accent}" FontFamily="Consolas" VerticalAlignment="Center" FontSize="18"/><StackPanel x:Name="TrackDetails"><TextBlock x:Name="TrackDisplay" Text="{Binding Now}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/><TextBlock Foreground="{DynamicResource Muted}" FontSize="11" TextTrimming="CharacterEllipsis">
        <Hyperlink x:Name="ArtistLink" Style="{StaticResource CreditLink}" Click="OpenCreditLink"><Run Text="{Binding Byline,Mode=OneWay}"/></Hyperlink><Run Text="{Binding PlayerFormat,Mode=OneWay}"/><Run x:Name="AlbumSeparator"/><Hyperlink x:Name="AlbumToggle" Style="{StaticResource CreditLink}" Click="OpenCreditLink"><Run x:Name="AlbumLinkTitle"/></Hyperlink>
       </TextBlock></StackPanel></DockPanel>
@@ -217,7 +217,9 @@
       <Border x:Name="AlbumPanel" Grid.Row="2" Grid.ColumnSpan="2" Visibility="Collapsed" Margin="0,4,0,0" Padding="0,10" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0">
        <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="9*"/><ColumnDefinition Width="11*"/></Grid.ColumnDefinitions>
         <Grid Margin="0,0,12,0"><Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-         <Image x:Name="AlbumArt" Visibility="Collapsed" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+         <Viewbox Stretch="Uniform"><Image x:Name="AlbumArt" Width="240" Height="240" Visibility="Collapsed" Stretch="UniformToFill" RenderTransformOrigin="0.5,0.5" RenderOptions.BitmapScalingMode="HighQuality">
+          <Image.Clip><EllipseGeometry Center="120,120" RadiusX="120" RadiusY="120"/></Image.Clip>
+         </Image></Viewbox>
          <TextBlock x:Name="AlbumMessage" VerticalAlignment="Center" HorizontalAlignment="Center" TextWrapping="Wrap" Foreground="{DynamicResource Muted}" AutomationProperties.LiveSetting="Polite"/>
          <TextBlock Grid.Row="1" TextAlignment="Center" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" Margin="0,4,0,0"><Hyperlink Tag="{Binding Tag,ElementName=AlbumToggle}" Style="{StaticResource CreditLink}" Click="OpenCreditLink"><Run x:Name="AlbumName"/></Hyperlink></TextBlock>
          <TextBlock Grid.Row="2" TextAlignment="Center" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Muted}" FontSize="11"><Hyperlink x:Name="ExpandedArtistLink" Style="{StaticResource CreditLink}" Click="OpenCreditLink"><Run x:Name="AlbumArtist"/></Hyperlink></TextBlock>
@@ -267,12 +269,16 @@
     </DockPanel></StackPanel></DockPanel></Border>
   <Grid x:Name="Body" Margin="7"><Grid.ColumnDefinitions><ColumnDefinition x:Name="RailWidth" Width="166" MinWidth="120" MaxWidth="460"/><ColumnDefinition Width="*" MinWidth="220"/><ColumnDefinition x:Name="DetailsWidth" Width="Auto"/></Grid.ColumnDefinitions>
    <Border x:Name="Rail" CornerRadius="14" Margin="0,0,5,0" SizeChanged="ClipPane" Background="{DynamicResource Side}" BorderBrush="{DynamicResource Line}" BorderThickness="1" Padding="10,15">
-    <ScrollViewer x:Name="NavigationScroll" VerticalScrollBarVisibility="Auto"><StackPanel x:Name="NavigationStack"><WrapPanel x:Name="SidebarBrand" Margin="2,0,0,14"><Image Source="mixtape.png" Width="48" Height="48" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" SnapsToDevicePixels="True"/><TextBlock Text="Mixamp" Margin="8,0,0,0" VerticalAlignment="Center" FontWeight="Bold" FontSize="18"/></WrapPanel><TextBlock Text="Library" Foreground="{DynamicResource Muted}" Margin="3,0,0,4"/><StackPanel x:Name="Sources"/>
-     <TextBlock Text="Sources" Foreground="{DynamicResource Muted}" Margin="3,12,0,4"/><Button Content="Connect to Plex…" Command="{Binding Action}" CommandParameter="Connect to Plex…" Style="{StaticResource Navigation}"/>
+    <ScrollViewer x:Name="NavigationScroll" VerticalScrollBarVisibility="Auto"><StackPanel x:Name="NavigationStack"><WrapPanel x:Name="SidebarBrand" Margin="2,0,0,14"><Image Source="mixtape.png" Width="48" Height="48" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" SnapsToDevicePixels="True"/><TextBlock Text="Mixamp" Margin="8,0,0,0" VerticalAlignment="Center" FontWeight="Bold" FontSize="18"/></WrapPanel><Button Content="Up Next" Style="{StaticResource Navigation}" Command="{Binding Action}" CommandParameter="Up Next"/>
+     <TextBlock Text="Sources" Foreground="{DynamicResource Muted}" Margin="3,12,0,4"/>
+     <Expander x:Name="PlexSource" Header="Plex" Foreground="{DynamicResource Ink}"><StackPanel Margin="8,0,0,4"><StackPanel x:Name="Sources"/>
      <Expander x:Name="PlaylistFolder" Header="Playlists" Margin="2,10" Foreground="{DynamicResource Ink}" AllowDrop="True" DragOver="OverPlaylistFolder">
       <ListBox x:Name="PlaylistLinks" ItemContainerStyle="{StaticResource PlaylistLink}" PreviewMouseWheel="ScrollPlaylists" Margin="6,4,0,0" BorderThickness="0" Background="Transparent" Foreground="{DynamicResource Ink}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
      </Expander>
-     <Expander x:Name="LocalPlaylistFolder" Header="Local playlists" Margin="2,0,2,10" Foreground="{DynamicResource Ink}">
+     <Button Content="Plex connection…" Command="{Binding Action}" CommandParameter="Connect to Plex…" Style="{StaticResource Navigation}"/></StackPanel></Expander>
+     <Expander x:Name="LocalSource" Header="Local" Foreground="{DynamicResource Ink}"><StackPanel Margin="8,0,0,4">
+     <Button Content="Library" Command="{Binding Action}" CommandParameter="Local library" Style="{StaticResource Navigation}"/>
+     <Expander x:Name="LocalPlaylistFolder" Header="Playlists" Margin="2,0,2,10" Foreground="{DynamicResource Ink}">
       <StackPanel Margin="6,4,0,0">
        <ListBox x:Name="LocalPlaylistLinks" ItemsSource="{Binding SavedLocalPlaylists}" DisplayMemberPath="Name"
                 SelectedItem="{Binding CurrentLocalPlaylist, Mode=OneWay}" IsSynchronizedWithCurrentItem="False"
@@ -280,7 +286,14 @@
                 BorderThickness="0" Background="Transparent" Foreground="{DynamicResource Ink}" ScrollViewer.HorizontalScrollBarVisibility="Disabled"/>
        <Button Content="New local playlist…" Command="{Binding Action}" CommandParameter="New local playlist…" Style="{StaticResource Key}" HorizontalAlignment="Left"/>
       </StackPanel>
-     </Expander>
+     </Expander></StackPanel></Expander>
+     <Expander x:Name="NavSource" Header="{Binding NavLabel}" Foreground="{DynamicResource Ink}" Visibility="{Binding HasNav,Converter={StaticResource VisibleWhenTrue}}"><StackPanel Margin="8,0,0,4">
+      <Button Content="Library" Style="{StaticResource Navigation}" Command="{Binding Action}" CommandParameter="Navidrome library"/>
+      <Button Content="Radio" Style="{StaticResource Navigation}" Command="{Binding Action}" CommandParameter="Navidrome radio" Visibility="{Binding HasNavRadio,Converter={StaticResource VisibleWhenTrue}}"/>
+      <Expander x:Name="NavListsFolder" Header="Playlists" Foreground="{DynamicResource Ink}">
+       <ItemsControl ItemsSource="{Binding NavPlaylists}"><ItemsControl.ItemTemplate><DataTemplate><Button Content="{Binding Name}" Click="OpenNavPlaylist" Style="{StaticResource Navigation}"/></DataTemplate></ItemsControl.ItemTemplate></ItemsControl>
+      </Expander></StackPanel></Expander>
+     <Button Content="Add source…" Style="{StaticResource Navigation}" Command="{Binding Action}" CommandParameter="Add source…"/>
     </StackPanel></ScrollViewer>
    </Border>
    <GridSplitter x:Name="RailSplitter" Grid.Column="0" HorizontalAlignment="Right" VerticalAlignment="Stretch" Width="5" Background="{DynamicResource Line}" Cursor="SizeWE" ToolTip="Drag to resize navigation" ResizeDirection="Columns" ResizeBehavior="CurrentAndNext" AutomationProperties.Name="Resize navigation pane"/>

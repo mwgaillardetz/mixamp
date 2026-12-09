@@ -94,14 +94,16 @@ static class Dialogs
         return window.ShowDialog() == true;
     }
 
-    public static string HomePin()
+    public static string HomePin() => Password("Enter your Plex Home PIN",4);
+
+    public static string Password(string title,int maxLength=0)
     {
         var panel = new StackPanel { Margin = new Thickness(16) };
-        var pin = new PasswordBox { MaxLength = 4 };
+        var pin = new PasswordBox { MaxLength = maxLength };
         var ok = new Button { Content = "Continue", IsDefault = true };
         panel.Children.Add(pin);
         panel.Children.Add(ok);
-        var window = Window("Enter your Plex Home PIN", panel);
+        var window = Window(title, panel);
         ok.Click += (_, _) => window.DialogResult = true;
         window.Loaded += (_, _) => pin.Focus();
         if (window.ShowDialog() != true) throw new OperationCanceledException();

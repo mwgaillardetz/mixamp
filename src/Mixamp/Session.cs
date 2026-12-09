@@ -160,9 +160,9 @@ sealed partial class Session : INotifyPropertyChanged
         get => section;
         private set
         {
-            creditRequest?.Cancel();
+            creditRequest?.Cancel();navPageRequest?.Cancel();
             ArtistProfile=null;
-            if (!restoringPage) SavePageSearch();
+            if (!restoringPage) SavePageState();
             if(section!=value){
                 playlistRead?.Cancel();playlistBrowser=null;
                 search.Cancel();search=new();searchText="";Changed(nameof(SearchText));
@@ -194,6 +194,7 @@ sealed partial class Session : INotifyPropertyChanged
     public string ViewTitle => Section == "Playlists"
         ? Playlists.FirstOrDefault(p => p.Id == playlistId)?.Name ?? "Playlist"
         : Section is "Artist" or "Album" ? creditPage?.Name ?? Section
+        : Section==NavLists ? navPlaylist?.Name ?? Section
         : Section=="Local playlists" ? localPlaylist?.Name ?? Section
         : IsStationQueue ? stationName + " · Up Next" : Section;
     public string ShuffleLabel => Section switch {
@@ -459,7 +460,13 @@ sealed partial class Session : INotifyPropertyChanged
 
     public async Task Resume()
     {
-        if (Store.Get("installation", "lastScope") is not { } value) { if(Store.HasLocalMusic)OpenLocal("Local library");return; }
+        if (Store.Get("installation", "lastScope") is not { } value)
+        {
+            if(Store.HasLocalMusic)OpenLocal("Local library");
+            else if(HasNav)await OpenNav(NavSongs);
+            else {Section="Up Next";Show(Queue);}
+            return;
+        }
         var saved=JsonSerializer.Deserialize<Scope>(value)!;
         Scope=saved;
         RefreshDownloadMarkers();
@@ -480,6 +487,7 @@ sealed partial class Session : INotifyPropertyChanged
             Status=Message(ex);
             if(Api==null && Store.HasLocalMusic){OpenLocal("Local library");return;}
             if(Api==null && Downloads.HasTracks){downloadedPlaylist="";OpenDownloads(false);Status="Plex is offline. Downloaded music is available.";return;}
+            if(Api==null && HasNav){await OpenNav(NavSongs);return;}
             if(Api==null && saved.Account!="demo")
             {
                 try { await OpenPlex(Status); }
@@ -890,6 +898,8 @@ sealed partial class Session : INotifyPropertyChanged
     async Task Start(Track track, bool full = false, Uri? uri = null, Cue? preview = null)
     {
         if(cast.DeviceName!=null)await cast.Control("stop");
+        bool navMusic=IsNav(track.Id);
+        if(navMusic)uri=await NavPlayback(track);
         bool localMusic=Store.IsLocal(track);
         if(localMusic)
         {
@@ -938,7 +948,7 @@ sealed partial class Session : INotifyPropertyChanged
         await audio.Start(track, cue, Api, uri, ct);
         ct.ThrowIfCancellationRequested();
         if(localMusic)Store.RecordLocalPlay(track.Id);
-        playingDownload=download!=null || localMusic;
+        playingDownload=download!=null || localMusic || navMusic;
         external = playingDownload ? null : uri;
         currentQueue = queueId;
         activeCue = cue;
@@ -948,7 +958,7 @@ sealed partial class Session : INotifyPropertyChanged
         timer.Start();
         nextReport = DateTime.UtcNow.AddSeconds(10);
         Status = audio.Route;
-        if(playingDownload){Artwork=null;Changed(nameof(Artwork));}
+        if(playingDownload && !navMusic){Artwork=null;Changed(nameof(Artwork));}
         else _ = LoadArt(track, ct);
     }
 
@@ -956,11 +966,11 @@ sealed partial class Session : INotifyPropertyChanged
     {
         Artwork = null;
         Changed(nameof(Artwork));
-        if (Api == null || track.Thumb == "")
+        if (Api == null && !IsNav(track.Id) || track.Thumb == "")
             return;
         try
         {
-            var image = await Thumbnail(Api, track.Thumb, ct);
+            var image = IsNav(track.Id) ? await DecodeCover(await NavImage(track.Thumb,ct),ct,false) : await Thumbnail(Api!, track.Thumb, ct);
             ct.ThrowIfCancellationRequested();
             Artwork = image;
             Changed(nameof(Artwork));
@@ -972,8 +982,12 @@ sealed partial class Session : INotifyPropertyChanged
 
     internal static async Task<System.Windows.Media.Imaging.BitmapImage> Thumbnail(Plex api, string key, CancellationToken ct, bool albumCover = false)
     {
-        var bytes = await api.Thumbnail(key, ct, albumCover);
-        return await Task.Run(
+        return await DecodeCover(await api.Thumbnail(key,ct,albumCover),ct,albumCover);
+    }
+
+    internal static Task<System.Windows.Media.Imaging.BitmapImage> DecodeCover(byte[] bytes,CancellationToken ct,bool albumCover)
+    {
+        return Task.Run(
             () =>
             {
                 using var stream = new MemoryStream(bytes);
@@ -996,7 +1010,7 @@ sealed partial class Session : INotifyPropertyChanged
 
     async Task<Track[]> ResolveTracks(Track[] tracks,bool allowLocal=false)
     {
-        if(!allowLocal && tracks.Any(Store.IsLocal))throw new IOException("Choose tracks from the Plex library.");
+        if(!allowLocal && tracks.Any(t=>Store.IsLocal(t)||IsNav(t.Id)))throw new IOException("Choose tracks from the Plex library.");
         if(Api==null && restoring!=null && !IsMusicPage && Section!="Downloads")await restoring;
         var rows=Rows;
         var generation=readGeneration;
@@ -1020,12 +1034,12 @@ sealed partial class Session : INotifyPropertyChanged
     string castTarget="";
     public async Task PlayExpanded(int position, object item)
     {
-        var api=Api ?? throw new IOException("Connect to Plex first.");
+        var api=Api;
         Track[]? album=null;
         if(item is AlbumSong song)
         {
             var id=PlayingAlbumId;
-            album=await Library.ReadAlbumQueue(id,default);
+            album=IsNav(id)?await NavServer.Tracks(id,false,default):await Library.ReadAlbumQueue(id,default);
             if(api!=Api || id!=PlayingAlbumId)return;
             position=Array.FindIndex(album,t=>t.Id==song.Id);
             if(position<0)throw new IOException("The album changed. Select the track again.");
@@ -1034,7 +1048,7 @@ sealed partial class Session : INotifyPropertyChanged
         {
             var songs=album==null ? cast.Songs.Skip(position).ToArray() : album.Skip(position).Select(CastSong.From).ToArray();
             var scope=Scope;
-            await Task.Run(()=>cast.Start(castTarget,api,scope,songs,0));
+            await Task.Run(()=>cast.Start(castTarget,api!,scope,songs,0));
             UpdatePlayer();return;
         }
         if(album!=null)
@@ -1323,11 +1337,13 @@ sealed partial class Session : INotifyPropertyChanged
         if (restoring is { IsCompleted: false } && cmd is not ("Cancel" or "Connect to Plex…")) await restoring;
         switch (cmd)
         {
+            case "Add source…": await AddSource();break;
+            case NavSongs:case NavRadio: await OpenNav(cmd);break;
             case "Google Cast…":
                 var castApi=Api ?? throw new IOException("Connect to Plex first.");
                 var castScope=Scope;
                 var tracksToCast=Queue.Count>0 ? Queue.Skip(Math.Max(index,0)).ToArray() : await SelectedTracks();
-                if(tracksToCast.Any(Store.IsLocal))throw new IOException("Choose Plex tracks to cast.");
+                if(tracksToCast.Any(t=>Store.IsLocal(t)||IsNav(t.Id)))throw new IOException("Choose Plex tracks to cast.");
                 Status="Looking for Google Cast devices…";
                 var speakers=await cast.Discover();
                 if(speakers.Count==0)throw new IOException("No Google Cast devices found. Mixamp can’t cast to Echo speakers over Wi-Fi.");
@@ -1677,7 +1693,7 @@ sealed partial class Session : INotifyPropertyChanged
 
     public void Dispose()
     {
-        playlistRead?.Cancel();
+        playlistRead?.Cancel();navPageRequest?.Cancel();
         Task.Run(()=>cast.Control("stop")).GetAwaiter().GetResult();
         SaveQueue();
         scrolling.Cancel();

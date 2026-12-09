@@ -2,7 +2,7 @@
 
 # Mixamp
 
-A music player for Plex inspired by classic iTunes + Winamp. The player can also play and manage local music. 
+A music player for Plex, Navidrome, and local audio files, inspired by classic iTunes and Winamp.
 
 [Download Mixamp for Windows or Mac](https://github.com/mwgaillardetz/mixamp/releases/latest)
 
@@ -10,9 +10,15 @@ On Windows 11, run `Mixamp-win-x64.msi`. The installer supports upgrades and uni
 
 ## Connect your library
 
-Choose **Library → Connect to Plex…**, or use the same button in the sidebar. The first time, sign in through your browser and choose your server. Pick a music library if the server has more than one. Plex Home users can choose their profile during sign-in.
+Choose **Library → Connect to Plex…**, or choose **Add source… → Plex** in the sidebar. The first time, sign in through your browser and choose your server. Pick a music library if the server has more than one. Plex Home users can choose their profile during sign-in.
 
 Mixamp reopens your saved library on launch. The first time a library is prepared, browsing is disabled until setup finishes. Later launches show saved tracks immediately while reconnecting, then compare lightweight library metadata in the background for additions, removals, and edits. Playback and other server actions wait for the connection. Open **Connect to Plex…** again to reopen it manually, change libraries, or switch accounts. At home or away, Mixamp automatically tries the available connections. To use only remote connections, check **Remote only** when opening the saved library or choosing a server. Mixamp remembers this setting for that server. The server needs to be reachable through Plex Remote Access or Relay. [Plex remote connection guide](https://support.plex.tv/articles/216766168-accessing-a-server-through-relay/)
+
+## Music sources
+
+Choose **Add source…** in the sidebar to connect Plex, add local audio files, or connect Navidrome. For Navidrome, enter your server URL (including its base path if it has one), username, and password. Mixamp saves the login in macOS Keychain or with Windows user-account encryption.
+
+Each configured source has a collapsible group. Open **Navidrome → Library** to browse and play tracks, **Playlists** to open a server playlist, or **Radio** to play an internet station configured on the server. **Up Next** is shared across sources.
 
 ## Offline playback
 
@@ -26,7 +32,7 @@ Downloads use your Plex connection and save audio on this computer. A shared lib
 - Click an artist or album name in the track list, track details, or Now Playing to browse its tracks. Artist pages show **Popular** tracks and a **Discography** with albums, singles and EPs, and compilations. Select a cover to open that release, or **All tracks** to browse the complete track list. Popular uses Plex listener counts when available and play history for local files.
 - Toggle **A–Z** above the track list and choose a letter to jump to its first match in the current sort and search. Artist sorts skip a leading “The”.
 - Choose a color under **View → Themes → Clicktunes** to set the selection highlight.
-- Open **Local library → Local options** to add audio files from your device. Mixamp plays the original files in place. Select tracks and choose **Add to local playlist…** to save a playlist on this device. Expand **Local playlists** below **Playlists** in the sidebar and select its name to play it without signing in to Plex.
+- Open **Local → Library → Local options** to add audio files from your device. Mixamp plays the original files in place. Select tracks and choose **Add to local playlist…** to save a playlist on this device. Expand **Local → Playlists** in the sidebar and select its name to play it without signing in to Plex.
 - On Windows, **Delete** in a playlist removes the selected entries from that playlist, keeping the tracks and audio files in your library. **Delete tracks from server** remains available as an explicit command.
 - Use the **Back** and **Forward** arrows (or **Alt+Left** and **Alt+Right**) on Windows to revisit library views and playlists without changing playback.
 - Double-click a track to play it. Use the arrow keys to browse, **Enter** to play, and **Space** to pause or resume.

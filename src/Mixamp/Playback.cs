@@ -116,7 +116,7 @@ sealed class Playback : IPlayback
             media = random == null ? MediaSource.CreateFromUri(uri!) : MediaSource.CreateFromStream(random, mime);
             Route = direct ? "Direct play"
                 : uri?.IsFile == true ? "Local file · Windows media engine"
-                : "Internet radio · live";
+                : t.Id.StartsWith("nav:",StringComparison.Ordinal) && t.Guid!="nav-radio" ? "Navidrome stream" : "Internet radio · live";
             begin = cue.Start ?? 0;
             end = cue.End ?? t.Duration;
             genre = t.Genre;

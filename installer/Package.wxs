@@ -5,7 +5,7 @@
     <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
     <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
     <Property Id="WIXUI_EXITDIALOGOPTIONALTEXT" Value="Open Mixamp from the Windows Start menu to connect your music library." />
-    <MediaTemplate EmbedCab="yes" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
     <Icon Id="MixampIcon" SourceFile="$(var.Icon)" />
     <Property Id="ARPPRODUCTICON" Value="MixampIcon" />
     <Property Id="ARPURLINFOABOUT" Value="https://github.com/mwgaillardetz/mixamp" />
