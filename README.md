@@ -1,10 +1,9 @@
 # Mixamp
-
-I wanted my 50K+ track Plex library in one list, like old iTunes. Mixamp opens to Songs and loads more tracks from Plex as I scroll.
+A music player for Plex inspired by classic iTunes. The player can also play and manage local music. 
 
 [Download Mixamp for Windows or Mac](https://github.com/mwgaillardetz/mixamp/releases/latest)
 
-On Windows 11, run `Mixamp-win-x64.msi`, then open Mixamp from Start. The installer supports upgrades and uninstalling through Windows Settings. A portable ZIP is also available: extract it completely and open `Mixamp.exe`. On macOS 14 or newer, unzip the download and open `Mixamp.app`. Pick `mac-silicon` for an M-series Mac or `mac-intel` for an Intel Mac.
+On Windows 11, run `Mixamp-win-x64.msi`. The installer supports upgrades and uninstalling through Windows Settings. A portable ZIP is also available: extract it completely and open `Mixamp.exe`. On macOS 14 or newer, unzip the download and open `Mixamp.app`. Pick `mac-silicon` for an M-series Mac or `mac-intel` for an Intel Mac.
 
 ## Connect your library
 
