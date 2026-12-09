@@ -2,7 +2,7 @@
 
 # Mixamp
 
-A music player for Plex inspired by classic iTunes. The player can also play and manage local music. 
+A music player for Plex inspired by classic iTunes + Winamp. The player can also play and manage local music. 
 
 [Download Mixamp for Windows or Mac](https://github.com/mwgaillardetz/mixamp/releases/latest)
 
