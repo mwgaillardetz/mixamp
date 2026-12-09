@@ -1,4 +1,5 @@
-<img src="docs/mixtape.png" alt="Mixamp cassette icon" width="96" height="96"> 
+<img src="docs/mixtape.png" alt="Mixamp cassette icon" width="96" height="96">
+
 # Mixamp
 
 A music player for Plex inspired by classic iTunes. The player can also play and manage local music. 
