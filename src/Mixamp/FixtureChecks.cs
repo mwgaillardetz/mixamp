@@ -396,7 +396,7 @@ public partial class MainWindow
             foreach (MenuItem option in themeMenu.Items)
             {
                 var name = (string)option.Header;
-                if (name == ThemeCatalog.Clicktunes)
+                if (name is ThemeCatalog.Clicktunes or ThemeCatalog.ClicktunesDark)
                 {
                     var colors = option.Items.Cast<MenuItem>().ToArray();
                     if (!colors.Select(m => (string)m.Header).SequenceEqual(ThemeCatalog.ClicktunesAccents.Select(a => a.Name)) || colors.Any(m => m.HasItems))

@@ -10,9 +10,9 @@ On Windows 11, run `Mixamp-win-x64.msi`. The installer supports upgrades and uni
 
 ## Connect your library
 
-Choose **Library → Connect to Plex…**, or choose **Add source… → Plex** in the sidebar. The first time, sign in through your browser and choose your server. Pick a music library if the server has more than one. Plex Home users can choose their profile during sign-in.
+Choose **Library → Plex connection…**, or choose **Add source… → Plex** in the sidebar. The first time, sign in through your browser and choose your server. Pick a music library if the server has more than one. Plex Home users can choose their profile during sign-in.
 
-Mixamp reopens your saved library on launch. The first time a library is prepared, browsing is disabled until setup finishes. Later launches show saved tracks immediately while reconnecting, then compare lightweight library metadata in the background for additions, removals, and edits. Playback and other server actions wait for the connection. Open **Connect to Plex…** again to reopen it manually, change libraries, or switch accounts. At home or away, Mixamp automatically tries the available connections. To use only remote connections, check **Remote only** when opening the saved library or choosing a server. Mixamp remembers this setting for that server. The server needs to be reachable through Plex Remote Access or Relay. [Plex remote connection guide](https://support.plex.tv/articles/216766168-accessing-a-server-through-relay/)
+Mixamp reopens your saved library on launch. The first time a library is prepared, browsing is disabled until setup finishes. Later launches show saved tracks immediately while reconnecting, then compare lightweight library metadata in the background for additions, removals, and edits. Playback and other server actions wait for the connection. Open **Plex connection…** again to reopen it manually, change libraries, or switch accounts. At home or away, Mixamp automatically tries the available connections. To use only remote connections, check **Remote only** when opening the saved library or choosing a server. Mixamp remembers this setting for that server. The server needs to be reachable through Plex Remote Access or Relay. [Plex remote connection guide](https://support.plex.tv/articles/216766168-accessing-a-server-through-relay/)
 
 ## Music sources
 

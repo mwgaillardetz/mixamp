@@ -30,6 +30,12 @@ internal static partial class MacTitleBar
             if (Marshal.PtrToStringUTF8(Get(title, sel_registerName("UTF8String"))) != "Mixamp") continue;
             var web=WebView(Get(window,sel_registerName("contentView")),objc_getClass("WKWebView"));
             if(web==0)continue;
+            if(!checkWindow && !frameConfigured)
+            {
+                ObjectArg(window,sel_registerName("setFrameUsingName:"),NativeString("MixampLibrary"));
+                ObjectArg(window,sel_registerName("setFrameAutosaveName:"),NativeString("MixampLibrary"));
+                frameConfigured=true;
+            }
             if(!headOnly && headWindow!=0)SetHeadWindow(window,web,false);
             var rgb = Convert.FromHexString(theme.Palette.DeckTop[1..]);
             var color = Color(objc_getClass("NSColor"), sel_registerName("colorWithSRGBRed:green:blue:alpha:"),
@@ -75,6 +81,7 @@ internal static partial class MacTitleBar
     }
 
     static nint headWindow, savedFrame, savedMask;
+    static bool frameConfigured;
     static Point savedMinimum;
     [DllImport(ObjC,EntryPoint="objc_msgSend")] static extern Point GetSize(nint obj,nint selector);
     [DllImport(ObjC,EntryPoint="objc_msgSend")] static extern void SetSize(nint obj,nint selector,Point size);
@@ -84,6 +91,11 @@ internal static partial class MacTitleBar
         if(enable && headWindow==0)
         {
             headWindow=window;
+            if(frameConfigured)
+            {
+                SetObject(window,sel_registerName("saveFrameUsingName:"),NativeString("MixampLibrary"));
+                ObjectArg(window,sel_registerName("setFrameAutosaveName:"),NativeString(""));
+            }
             savedFrame=Get(Get(window,sel_registerName("stringWithSavedFrame")),sel_registerName("retain"));
             savedMask=Get(window,sel_registerName("styleMask"));
             savedMinimum=GetSize(window,sel_registerName("minSize"));
@@ -96,6 +108,7 @@ internal static partial class MacTitleBar
             SetObject(window,sel_registerName("setStyleMask:"),savedMask);
             SetSize(window,sel_registerName("setMinSize:"),savedMinimum);
             SetObject(window,sel_registerName("setFrameFromString:"),savedFrame);
+            if(frameConfigured)ObjectArg(window,sel_registerName("setFrameAutosaveName:"),NativeString("MixampLibrary"));
             SendVoid(savedFrame,sel_registerName("release"));
             headWindow=savedFrame=0;drawerLeft=0;
         }

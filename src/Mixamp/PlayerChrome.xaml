@@ -28,7 +28,7 @@
  <LinearGradientBrush x:Key="ClicktunesLcd" StartPoint="0,0" EndPoint="0,1">
   <GradientStop Color="#D8DCC1" Offset="0"/><GradientStop Color="#E4E7D0" Offset="1"/>
  </LinearGradientBrush>
- <SolidColorBrush x:Key="ClicktunesLcdRim" Color="#494C40"/>
+ <SolidColorBrush x:Key="ClicktunesLcdRim" Color="#999C8D"/>
  <LinearGradientBrush x:Key="ClicktunesKey" StartPoint="0,0" EndPoint="0,1">
   <GradientStop Color="#EEEEEE" Offset="0"/><GradientStop Color="#DFDFDF" Offset=".42"/>
   <GradientStop Color="#CCCCCC" Offset=".58"/><GradientStop Color="#ACACAC" Offset="1"/>
@@ -83,7 +83,7 @@
   </ControlTemplate></Setter.Value></Setter>
  </Style>
  <Style x:Key="SeekFader" TargetType="Slider">
-  <Setter Property="Height" Value="28"/>
+  <Setter Property="Height" Value="18"/>
   <Setter Property="Cursor" Value="Hand"/>
   <Setter Property="SmallChange" Value="1000"/>
   <Setter Property="LargeChange" Value="10000"/>
@@ -91,17 +91,17 @@
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Slider">
    <Grid Background="Transparent">
     <Border x:Name="focus" CornerRadius="5" BorderThickness="2"/>
-    <Border Height="7" Margin="4,0" CornerRadius="3.5" Background="{DynamicResource Muted}" Opacity=".6"/>
+    <Border Height="4" Margin="4,0" CornerRadius="2" Background="{DynamicResource Muted}" Opacity=".6"/>
     <Track x:Name="PART_Track" Margin="3,0">
      <Track.DecreaseRepeatButton><RepeatButton Focusable="False" Command="Slider.DecreaseLarge">
       <RepeatButton.Template><ControlTemplate TargetType="RepeatButton">
-       <Grid Background="Transparent"><Border Height="7" CornerRadius="3.5,0,0,3.5" Background="{DynamicResource Accent}"/></Grid>
+       <Grid Background="Transparent"><Border Height="4" CornerRadius="2,0,0,2" Background="{DynamicResource Accent}"/></Grid>
       </ControlTemplate></RepeatButton.Template>
      </RepeatButton></Track.DecreaseRepeatButton>
      <Track.IncreaseRepeatButton><RepeatButton Focusable="False" Command="Slider.IncreaseLarge" Opacity="0"/></Track.IncreaseRepeatButton>
-     <Track.Thumb><Thumb Width="19"><Thumb.Template><ControlTemplate TargetType="Thumb">
-      <Grid Background="Transparent"><Ellipse Height="17" Width="17" Fill="{DynamicResource Paper}" Stroke="{DynamicResource Ink}"/>
-       <Ellipse Height="12" Width="12" Fill="{DynamicResource Accent}"/></Grid>
+     <Track.Thumb><Thumb Width="12"><Thumb.Template><ControlTemplate TargetType="Thumb">
+      <Grid Background="Transparent"><Ellipse Height="12" Width="12" Fill="{DynamicResource Paper}" Stroke="{DynamicResource Ink}"/>
+       <Ellipse Height="8" Width="8" Fill="{DynamicResource Accent}"/></Grid>
      </ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
     </Track>
    </Grid>

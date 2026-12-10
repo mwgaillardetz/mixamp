@@ -18,7 +18,7 @@ public sealed class DownloadedMarker : IMultiValueConverter
 public sealed class PlayingMarker : IMultiValueConverter
 {
     public object Convert(object[] values, Type targetType, object parameter, System.Globalization.CultureInfo culture) =>
-        values is [string id,string current] && id.Length>0 && id==current ? "▶" : "";
+        values is [string id,string current,true] && id.Length>0 && id==current ? Visibility.Visible : Visibility.Collapsed;
     public object[] ConvertBack(object value, Type[] types, object parameter, System.Globalization.CultureInfo culture) =>
         throw new NotSupportedException();
 }
@@ -61,6 +61,7 @@ public partial class MainWindow : Window
         }
         vm = new(new Store(dir,useCatalog:false), new Playback());
         DataContext = vm;
+        RememberWindowLayout();
         InitializeCoverRotation();
         vm.ReadListOffset = () => Songs.IsVisible ? FindChild<ScrollViewer>(Songs)?.VerticalOffset ?? 0 : 0;
         vm.RestoreListOffset = offset =>
@@ -95,7 +96,7 @@ public partial class MainWindow : Window
                 m.Items.Add(Item(c));
             return m;
         }
-        Menu("_Library", "Connect to Plex…", "Downloads", "Download playlist", "Download selected tracks", "Remove downloaded playlist…", "Cancel", "Sync", "Import music…", "Choose import folder…", "File access settings…", "Local clip");
+        Menu("_Library", "Plex connection…", "Downloads", "Download playlist", "Download selected tracks", "Remove downloaded playlist…", "Cancel", "Sync", "Import music…", "Choose import folder…", "File access settings…", "Local clip");
         Menu(
             "_Edit",
             "Undo",
@@ -238,7 +239,7 @@ public partial class MainWindow : Window
             var option = new MenuItem { Header = entry.Name, FontWeight = FontWeights.Normal,
                 IsCheckable = true, ToolTip = entry.Description, Padding = new Thickness(9,3,8,3) };
             themeMenu.Items.Add(option);
-            if (entry.Name != ThemeCatalog.Clicktunes)
+            if (entry.Name is not (ThemeCatalog.Clicktunes or ThemeCatalog.ClicktunesDark))
             {
                 option.Click += (_, _) => Apply(entry.Name);
                 continue;
@@ -250,7 +251,7 @@ public partial class MainWindow : Window
                 color.Click += (_, _) => {
                     clicktunesAccent = accent;
                     vm.Store.Set("installation","clicktunesAccent",accent.Name);
-                    Apply(ThemeCatalog.Clicktunes);
+                    Apply(entry.Name);
                 };
             }
         }
@@ -277,7 +278,7 @@ public partial class MainWindow : Window
             DisplayLimeView();
             RefreshLimeControls();
             NowBars.Visibility = style == VisualizerStyles.Off || LimeShell.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
-            SpectrumColumn.Width = new GridLength(style == VisualizerStyles.Off ? 0 : 1, GridUnitType.Star);
+            SpectrumColumn.Width = new GridLength(style == VisualizerStyles.Off && theme == "Bitstream 98" && !SystemParameters.HighContrast ? 0 : 1, GridUnitType.Star);
             foreach (MenuItem item in meterMenu.Items) item.IsChecked = Equals(item.Header, style);
             NowBars.InvalidateVisual();
         }
@@ -332,7 +333,6 @@ public partial class MainWindow : Window
             {
                 Content = n=="Songs"?"Library":n,
                 Style = (Style)FindResource("Navigation"),
-                Tag = n switch { "Songs" => "\uE8D6", "Radio" => "\uE93C", "Downloads" => "\uE896", _ => "\uE8FD" },
                 FontWeight = n == vm.Section ? FontWeights.SemiBold : FontWeights.Normal,
                 HorizontalContentAlignment = HorizontalAlignment.Left,
                 Command = vm.Action,
@@ -534,14 +534,52 @@ public partial class MainWindow : Window
         column.SortMemberPath==nameof(Mixamp.Core.Track.AlbumArtistSortKey) ? nameof(Mixamp.Core.Track.Artist) :
         column is DataGridBoundColumn { Binding: Binding binding } ? binding.Path.Path : column.SortMemberPath;
 
+    void RememberWindowLayout()
+    {
+        if(vm.Store.Get("installation","windowBounds") is {} saved)
+        {
+            Rect bounds;
+            try { bounds=Rect.Parse(saved); }
+            catch(FormatException){bounds=Rect.Empty;}
+            catch(InvalidOperationException){bounds=Rect.Empty;}
+            if(!bounds.IsEmpty && double.IsFinite(bounds.Width) && double.IsFinite(bounds.Height) &&
+                double.IsFinite(bounds.X) && double.IsFinite(bounds.Y))
+            {
+                double left=SystemParameters.VirtualScreenLeft,top=SystemParameters.VirtualScreenTop;
+                Width=Math.Clamp(bounds.Width,MinWidth,Math.Max(MinWidth,SystemParameters.VirtualScreenWidth));
+                Height=Math.Clamp(bounds.Height,MinHeight,Math.Max(MinHeight,SystemParameters.VirtualScreenHeight));
+                WindowStartupLocation=WindowStartupLocation.Manual;
+                Left=Math.Clamp(bounds.X,left,left+Math.Max(0,SystemParameters.VirtualScreenWidth-Width));
+                Top=Math.Clamp(bounds.Y,top,top+Math.Max(0,SystemParameters.VirtualScreenHeight-Height));
+            }
+        }
+        bool maximized=vm.Store.Get("installation","windowMaximized")=="yes";
+        if(maximized)WindowState=WindowState.Maximized;
+        StateChanged+=(_,_)=>{if(WindowState!=WindowState.Minimized)maximized=WindowState==WindowState.Maximized;};
+        Closing+=(_,_)=>{
+            var bounds=RestoreBounds;
+            if(bounds.IsEmpty)return;
+            if(Body.Visibility==Visibility.Collapsed && normalHeight>=260)bounds.Height=normalHeight;
+            vm.Store.Set("installation","windowBounds",bounds.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            vm.Store.Set("installation","windowMaximized",maximized?"yes":"no");
+        };
+    }
+
     void ConfigureColumns()
     {
         var menu = new ContextMenu();
         var settings = vm.Store.Get("installation", "songColumns");
         var visible = settings?.Split('|').ToHashSet();
+        var lengthConverter=new DataGridLengthConverter();
+        var order=vm.Store.Get("installation","songColumnOrder")?.Split('|') ?? [];
+        int nextIndex=0;
+        foreach(var key in order.Distinct())
+            if(Songs.Columns.FirstOrDefault(c=>ColumnKey(c)==key) is {} ordered)ordered.DisplayIndex=nextIndex++;
         foreach (var column in Songs.Columns)
         {
             string key = ColumnKey(column);
+            if(vm.Store.Get("installation","songColumnWidth/"+key) is {} width)
+                column.Width=(DataGridLength)lengthConverter.ConvertFromInvariantString(width)!;
             if (visible != null)
                 column.Visibility = visible.Contains(key) ? Visibility.Visible : Visibility.Collapsed;
             var toggle = new MenuItem { Header = column.Header, IsCheckable = true,
@@ -566,6 +604,11 @@ public partial class MainWindow : Window
         var headers = new Style(typeof(DataGridColumnHeader), (Style)FindResource(typeof(DataGridColumnHeader)));
         headers.Setters.Add(new Setter(ContextMenuProperty, menu));
         Songs.ColumnHeaderStyle = headers;
+        Closing+=(_,_)=>{
+            foreach(var column in Songs.Columns)
+                vm.Store.Set("installation","songColumnWidth/"+ColumnKey(column),lengthConverter.ConvertToInvariantString(column.Width)!);
+            vm.Store.Set("installation","songColumnOrder",string.Join("|",Songs.Columns.OrderBy(c=>c.DisplayIndex).Select(ColumnKey)));
+        };
     }
 
     async Task PlaylistAction(Func<Task> action)
@@ -831,8 +874,7 @@ public partial class MainWindow : Window
         foreach (MenuItem item in themeMenu.Items)
         {
             item.IsChecked = Equals(item.Header, theme);
-            if (Equals(item.Header, ThemeCatalog.Clicktunes))
-                foreach (MenuItem color in item.Items) color.IsChecked = Equals(color.Header, clicktunesAccent.Name);
+            foreach (MenuItem color in item.Items) color.IsChecked = Equals(color.Header, clicktunesAccent.Name);
         }
         var p = selected.Palette;
         var dict = new ResourceDictionary
@@ -864,14 +906,14 @@ public partial class MainWindow : Window
             dict["FooterFace"] = BrushedSilver((Brush)dict["FooterFace"]);
         }
         dict["FooterText"] = dict[clicktunes ? "Ink" : "Muted"];
-        dict["NavSelection"] = clicktunes ? Gradient(darkTunes ? "#386CA0" : clicktunesAccent.Top,darkTunes ? "#28517E" : clicktunesAccent.Bottom) : dict["Tint"];
-        dict["NavSelectionText"] = clicktunes && !darkTunes ? Paint(clicktunesAccent.Text) : dict["Ink"];
-        dict["SelectedChip"] = clicktunes && !darkTunes ? dict["NavSelection"] : dict["Ink"];
-        dict["SelectedChipText"] = clicktunes && !darkTunes ? dict["NavSelectionText"] : dict["Paper"];
-        dict["PlayerChoice"] = clicktunes && !darkTunes ? dict["NavSelection"] : dict["Tint"];
-        dict["PlayerChoiceText"] = clicktunes && !darkTunes ? dict["NavSelectionText"] : dict["Ink"];
-        dict["PlayerChoiceMeta"] = clicktunes && !darkTunes ? dict["NavSelectionText"] : dict["Muted"];
-        dict["PlayerChoiceMarker"] = clicktunes && !darkTunes ? dict["NavSelectionText"] : dict["Accent"];
+        dict["NavSelection"] = clicktunes ? Gradient(clicktunesAccent.Top,clicktunesAccent.Bottom) : dict["Tint"];
+        dict["NavSelectionText"] = clicktunes ? Paint(clicktunesAccent.Text) : dict["Ink"];
+        dict["SelectedChip"] = clicktunes ? dict["NavSelection"] : dict["Ink"];
+        dict["SelectedChipText"] = clicktunes ? dict["NavSelectionText"] : dict["Paper"];
+        dict["PlayerChoice"] = clicktunes ? dict["NavSelection"] : dict["Tint"];
+        dict["PlayerChoiceText"] = clicktunes ? dict["NavSelectionText"] : dict["Ink"];
+        dict["PlayerChoiceMeta"] = clicktunes ? dict["NavSelectionText"] : dict["Muted"];
+        dict["PlayerChoiceMarker"] = clicktunes ? dict["NavSelectionText"] : dict["Accent"];
         Songs.Resources[SystemColors.HighlightBrushKey] = dict["NavSelection"];
         Songs.Resources[SystemColors.InactiveSelectionHighlightBrushKey] = dict["NavSelection"];
         Application.Current.Resources["ScrollRail"] = dict["Side"];
@@ -899,21 +941,18 @@ public partial class MainWindow : Window
         Grid.SetRow(TransportKeys, amp ? 1 : 0);
         Grid.SetRow(VolumePanel, amp ? 1 : 0);
         PlayerScreen.Margin = amp ? new Thickness(0,0,0,4) : new Thickness(18,0,18,0);
-        if (amp && SeekBar.Parent == PlayerContent)
+        if (amp && SeekBar.Parent == SeekRow)
         {
-            PlayerContent.Children.Remove(SeekBar);
-            Grid.SetColumnSpan(SeekBar,1);
+            SeekRow.Children.Remove(SeekBar);
             DeckLayout.Children.Add(SeekBar);
             Grid.SetRow(SeekBar, 1);
-            Grid.SetColumn(SeekBar, 1);
             SeekBar.Margin = new Thickness(14,0,18,0);
         }
         else if (!amp && SeekBar.Parent == DeckLayout)
         {
             DeckLayout.Children.Remove(SeekBar);
-            PlayerContent.Children.Add(SeekBar);
-            Grid.SetColumn(SeekBar,0);
-            Grid.SetColumnSpan(SeekBar,2);
+            Grid.SetRow(SeekBar,0);
+            SeekRow.Children.Add(SeekBar);
             SeekBar.Margin = new Thickness(0);
         }
         bool silverScreen = clicktunes && !darkTunes;
@@ -924,7 +963,22 @@ public partial class MainWindow : Window
         TrackDisplay.SetResourceReference(TextBlock.ForegroundProperty, clicktunes ? "ClicktunesLcdText" : amp ? "Accent" : "Ink");
         TimeDisplay.SetResourceReference(TextBlock.ForegroundProperty, clicktunes ? "ClicktunesLcdText" : "Accent");
         TimeDisplay.FontSize = amp ? 32 : 18;
-        DockPanel.SetDock(TimeDisplay, amp ? Dock.Left : Dock.Right);
+        var clockLine = amp ? RecordLine : MeterLine;
+        if (TimeDisplay.Parent != clockLine)
+        {
+            ((DockPanel)TimeDisplay.Parent).Children.Remove(TimeDisplay);
+            clockLine.Children.Insert(amp ? 1 : 0, TimeDisplay);
+        }
+        DockPanel.SetDock(TimeDisplay, Dock.Left);
+        SpectrumColumn.Width = new GridLength(amp && NowBars.MeterStyle == VisualizerStyles.Off ? 0 : 1, GridUnitType.Star);
+        Grid.SetRowSpan(RecordLine, amp ? 1 : 2);
+        NowBars.Height = amp ? 26 : 36;
+        double coverSize = amp ? 28 : 40;
+        CoverArt.Width = CoverArt.Height = coverSize;
+        CoverArt.Clip = new EllipseGeometry(new Point(coverSize/2, coverSize/2), coverSize/2, coverSize/2);
+        if (amp) TrackDisplay.ClearValue(FontSizeProperty);
+        else TrackDisplay.FontSize = FontSize * 1.3;
+        TrackCredits.FontSize = amp ? 11 : 14;
         TimeDisplay.Margin = amp ? new Thickness(0,0,12,0) : new Thickness(0);
         foreach (Button button in TransportKeys.Children)
         {

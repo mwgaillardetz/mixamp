@@ -260,7 +260,8 @@ sealed partial class Session : INotifyPropertyChanged
         (uint)index < Queue.Count && Queue[index].Id == Current?.Id ? index : -1;
     public string PlayingAlbumTitle => cast.CurrentSong?.Album ?? Current?.Album ?? "";
     public string Clock => Cue.Format(Position);
-    public long Position => cast.DeviceName==null ? audio.Position : (long)(cast.Position*1000);
+    long? resumePosition;
+    public long Position => cast.DeviceName==null ? resumePosition ?? audio.Position : (long)(cast.Position*1000);
     public bool Seekable => cast.DeviceName==null && Current?.Duration > 0;
     Cue activeCue = new();
     bool previewing;
@@ -306,7 +307,7 @@ sealed partial class Session : INotifyPropertyChanged
         Action = new Command(
             Run,
             s => Status = s,
-            cmd => (!initializing || cmd is "Cancel" or "Connect to Plex…") &&
+            cmd => (!initializing || cmd is "Cancel" or "Plex connection…") &&
                 (cmd switch
                 {
                     "Add to local playlist…" => Selected is {} localTrack && Store.IsLocal(localTrack),
@@ -403,6 +404,12 @@ sealed partial class Session : INotifyPropertyChanged
     public void Seek(long ms)
     {
         if(cast.DeviceName!=null)return;
+        if(resumePosition.HasValue)
+        {
+            resumePosition=Math.Clamp(ms,Minimum,Maximum);
+            UpdatePlayer();
+            return;
+        }
         audio.Seek(ms);
         Changed(nameof(Position));
         _ = Report(audio.Playing ? "playing" : "paused");
@@ -413,7 +420,7 @@ sealed partial class Session : INotifyPropertyChanged
 
     async Task Report(string state)
     {
-        if (Current == null || Api == null || external != null || playingDownload)
+        if (resumePosition.HasValue || Current == null || Api == null || external != null || playingDownload)
             return;
         var track = Current;
         var id = currentQueue;
@@ -462,6 +469,7 @@ sealed partial class Session : INotifyPropertyChanged
     {
         if (Store.Get("installation", "lastScope") is not { } value)
         {
+            RestoreQueue();
             if(Store.HasLocalMusic)OpenLocal("Local library");
             else if(HasNav)await OpenNav(NavSongs);
             else {Section="Up Next";Show(Queue);}
@@ -469,6 +477,7 @@ sealed partial class Session : INotifyPropertyChanged
         }
         var saved=JsonSerializer.Deserialize<Scope>(value)!;
         Scope=saved;
+        RestoreQueue();
         RefreshDownloadMarkers();
         if (Store.ReadLaunchSongs(saved,order,descending) is { } last)
         {
@@ -498,20 +507,23 @@ sealed partial class Session : INotifyPropertyChanged
         finally {restoring=null;}
     }
 
-    record QueueState(Track[] Tracks, int Index, string QueueId, bool Repeat, string? StationName = null,bool Sonic=false,string Cursor="");
+    record QueueState(Track[] Tracks, int Index, string QueueId, bool Repeat, string? StationName = null,bool Sonic=false,string Cursor="",Track? Current=null,long Position=0);
+    bool queueInitialized;
 
     void SaveQueue()
     {
-        if (Api != null)
+        if (queueInitialized || Current!=null || Queue.Count>0)
             Store.Set(
                 Scope.Key,
                 "queue",
-                JsonSerializer.Serialize(new QueueState(Queue.ToArray(), index, queueId, Repeat, stationName, sonicRadio, radioCursor))
+                JsonSerializer.Serialize(new QueueState(Queue.ToArray(), index, queueId, Repeat, stationName, sonicRadio, radioCursor,
+                    !previewing && Current?.Id.Length>0 ? Current : null,resumePosition ?? audio.Position))
             );
     }
 
     void RestoreQueue()
     {
+        queueInitialized=true;
         if (Store.Get(Scope.Key, "queue") is not { } json)
             return;
         var state = JsonSerializer.Deserialize<QueueState>(json)!;
@@ -522,6 +534,14 @@ sealed partial class Session : INotifyPropertyChanged
         SetStationName(state.StationName ?? (queueId.Length > 0 ? "Radio" : ""),state.Sonic);
         radioCursor=state.Cursor;
         Repeat = state.Repeat;
+        if(state.Current is { } track)
+        {
+            Current=track;
+            activeCue=new();
+            resumePosition=track.Duration>0 && state.Position<track.Duration ? Math.Max(0,state.Position) : 0;
+            UpdatePlayer();
+            _ = LoadArt(track, playback.Token);
+        }
     }
 
     internal Task ConnectFixture() => Connect(true);
@@ -866,6 +886,7 @@ sealed partial class Session : INotifyPropertyChanged
 
     void Stop()
     {
+        resumePosition=null;
         playback.Cancel();
         timer.Stop();
         audio.Stop();
@@ -895,7 +916,7 @@ sealed partial class Session : INotifyPropertyChanged
             Changed(n);
     }
 
-    async Task Start(Track track, bool full = false, Uri? uri = null, Cue? preview = null)
+    async Task Start(Track track, bool full = false, Uri? uri = null, Cue? preview = null,long? fromPosition=null)
     {
         if(cast.DeviceName!=null)await cast.Control("stop");
         bool navMusic=IsNav(track.Id);
@@ -916,6 +937,7 @@ sealed partial class Session : INotifyPropertyChanged
         playback.Cancel();
         playback = new();
         var ct = playback.Token;
+        resumePosition=null;
         audio.Stop();
         Current = null;
         external = null;
@@ -947,6 +969,7 @@ sealed partial class Session : INotifyPropertyChanged
             cue.Validate(track.Duration);
         await audio.Start(track, cue, Api, uri, ct);
         ct.ThrowIfCancellationRequested();
+        if(fromPosition is long ms && ms>(cue.Start??0) && ms<(cue.End??track.Duration))audio.Seek(ms);
         if(localMusic)Store.RecordLocalPlay(track.Id);
         playingDownload=download!=null || localMusic || navMusic;
         external = playingDownload ? null : uri;
@@ -1333,8 +1356,8 @@ sealed partial class Session : INotifyPropertyChanged
 
     public async Task Run(string cmd)
     {
-        if (initializing && cmd is not ("Cancel" or "Connect to Plex…")) return;
-        if (restoring is { IsCompleted: false } && cmd is not ("Cancel" or "Connect to Plex…")) await restoring;
+        if (initializing && cmd is not ("Cancel" or "Plex connection…")) return;
+        if (restoring is { IsCompleted: false } && cmd is not ("Cancel" or "Plex connection…")) await restoring;
         switch (cmd)
         {
             case "Add source…": await AddSource();break;
@@ -1377,7 +1400,7 @@ sealed partial class Session : INotifyPropertyChanged
                 if (MessageBox.Show($"Remove {remove.Length} downloaded tracks from this device?", "Remove downloads", MessageBoxButton.OKCancel)==MessageBoxResult.OK)
                 { Downloads.Remove(remove); RefreshDownloadMarkers(); OpenDownloads(false); }
                 break;
-            case "Connect to Plex…":
+            case "Plex connection…":
                 await OpenPlex();
                 break;
             case "Cancel":
@@ -1532,6 +1555,15 @@ sealed partial class Session : INotifyPropertyChanged
                 break;
             case "Toggle":
                 if(cast.DeviceName!=null){await cast.Control("toggle");break;}
+                if(resumePosition is long savedPosition && Current is {} savedTrack)
+                {
+                    try { await Start(savedTrack,fromPosition:savedPosition); }
+                    catch when(Current==null && !playback.IsCancellationRequested)
+                    {
+                        Current=savedTrack; resumePosition=savedPosition; UpdatePlayer(); throw;
+                    }
+                    break;
+                }
                 if (Current == null && Selected == null && Queue.Count > 0)
                 {
                     index = Math.Clamp(index, 0, Queue.Count-1);

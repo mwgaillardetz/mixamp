@@ -15,7 +15,7 @@ public sealed class Deletion(Plex api, Scope scope, bool owner)
     public async Task<DeletionReview> Review(string id)
     {
         if (!owner)
-            throw new IOException("Track deletion requires the server owner account. In a Plex Home, select its admin profile under Connect to Plex… → Switch account.");
+            throw new IOException("Track deletion requires the server owner account. In a Plex Home, select its admin profile under Library → Plex connection… → Switch account.");
         var root = await api.Call("/");
         if (root.Str("machineIdentifier") != scope.Server)
             throw new IOException("The connected Plex server changed. Open the library again.");

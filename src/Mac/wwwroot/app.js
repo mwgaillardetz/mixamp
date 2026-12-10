@@ -137,6 +137,25 @@ function configureWingGrip(button,key,direction){
 }
 configureWingGrip($("resizeBrowse"),"browseWidth",-1);
 configureWingGrip($("resizeLibrary"),"libraryWidth",1);
+function configureSidebarWidth(saved){
+  const rail=$("sourcesRail");
+  let width=Number(saved),pending,writer;
+  if(Number.isInteger(width) && width>=132)rail.style.width=width+"px";
+  // Native CSS resizing sets an inline width. Viewport constraints only change the rendered width.
+  new MutationObserver(()=>{
+    const next=Math.round(parseFloat(rail.style.width));
+    if(!Number.isFinite(next) || next<132 || next===width)return;
+    width=pending=next;
+    if(!writer)writer=run(async()=>{
+      try{
+        while(pending!=null){
+          const value=String(pending);pending=null;
+          await call("setting",{id:"sidebarWidth",value});
+        }
+      }finally{writer=null;}
+    })();
+  }).observe(rail,{attributes:true,attributeFilter:["style"]});
+}
 function displayLimeDrawers(){
   const root=document.documentElement;
   root.classList.toggle("limeNavOpen",limeNavOpen);
@@ -282,10 +301,10 @@ function applyClicktunesAccent(accent){
   style.setProperty("--ct-accent-bottom",accent.bottom);
   style.setProperty("--ct-accent-text",accent.text);
 }
-async function chooseClicktunesAccent(accent){
+async function chooseClicktunesAccent(theme,accent){
   await call("setting",{id:"clicktunesAccent",value:accent.name});
   applyClicktunesAccent(accent);
-  await chooseTheme("Clicktunes");
+  await chooseTheme(theme);
 }
 const fontChoices={ubuntu:"Ubuntu",barlow:"Barlow",atkinson:"Atkinson Hyperlegible Next",theme:"Theme font"};
 function applyFont(key){
@@ -880,7 +899,7 @@ function render(){
     const t=trackAt(i),row=document.createElement("div");row.className="row"+(selection.has(i)?" selected":"");if(t)row.dataset.index=i;
     else{row.classList.add("pending");missing.add(i-i%songPageSize);frag.append(row);continue;}
     row.draggable=connected && !isNav(t) && !isLocal(t) && !!t.id;
-    if(t.id && t.id===currentTrackId())row.classList.add("current");
+    if(t.id && t.id===currentTrackId())row.setAttribute("aria-current","true");
     for(const [key] of shown){const cell=document.createElement("span");cell.dataset.field=key;cell.textContent=key==="artist"?t.albumArtistDisplay:key==="filePath"?(t.parts?.[0]?.file??""):(t[key]??"");if(["artist","artistDisplay","album"].includes(key))creditText(cell,t,key,cell.textContent);if(key===(columns.has("title")?"title":shown[0][0]))markDownloaded(cell,t);row.append(cell);}
     frag.append(row);
   }
@@ -1140,19 +1159,46 @@ async function refreshAlbum(track){
 $("by").onclick=run(()=>openCredit(creditFor(albumTrack,"artistDisplay")));
 $("album").onclick=run(()=>openCredit(creditFor(albumTrack,"album")));
 $("cover").onclick=()=>{albumExpanded=!albumExpanded;refreshAlbum(albumTrack);};
-let openingTrack=null;
+let openingTrack=null, resumePoint=null, playingScope="", playbackWrite=Promise.resolve(), lastSavedSecond=-1;
+function savePlayback(includeQueue=false){
+  if(!playing || castDevice || opening || playingScope!==downloadScope)return;
+  const seconds=resumePoint?.seconds ?? audio.currentTime;
+  if(!Number.isFinite(seconds) || (!includeQueue && Math.floor(seconds)===lastSavedSecond))return;
+  const value=includeQueue?JSON.stringify({track:playing,queue,index:queueAt}):"";
+  const params={id:playingScope,extra:playing.id,seconds,value};
+  lastSavedSecond=Math.floor(seconds);
+  playbackWrite=playbackWrite.then(()=>call("savePlayback",params)).catch(()=>{lastSavedSecond=-1;});
+}
+function restorePlayback(config){
+  if(!config.playbackQueue || playing || opening)return;
+  let saved,clock;
+  try{saved=JSON.parse(config.playbackQueue);clock=JSON.parse(config.playbackClock||"null");}catch{return;}
+  if(!saved?.track?.id || !Array.isArray(saved.queue))return;
+  replaceQueue(saved.queue,saved.index);
+  playingScope=config.scope;
+  const seconds=clock?.track===saved.track.id && Number.isFinite(clock.seconds)?clock.seconds:0;
+  stagePlayback(saved.track,seconds);
+}
+function stagePlayback(track,seconds){
+  playing=track;resumePoint={seconds};
+  $("now").textContent=$("now").title=track.title;
+  $("by").textContent=track.artistDisplay||"";
+  refreshAlbum(track);showPosition(seconds,track.duration/1000);updateTransport(false);
+}
 function clearLocalPlayer(){
+  resumePoint=null;
   audio.pause();audio.removeAttribute("src");audio.load();playing=null;clipEnd=null;
   $("now").textContent=$("now").title="Ready to play";$("by").textContent=$("by").title="";
   showCover(null);refreshAlbum(null);updateTransport(false);showPosition(0,0);
   if(navigator.mediaSession)navigator.mediaSession.metadata=null;
 }
-async function start(track){
+async function start(track,fromSeconds=0){
   if(castDevice)await castControl("stop");
   const seq=++sequence;
   opening?.abort();
   const controller=new AbortController(),signal=controller.signal;
-  opening=controller;openingTrack=track;
+  opening=controller;openingTrack=track;resumePoint=null;
+  const scopeAtStart=downloadScope;
   audio.pause();audio.removeAttribute("src");audio.load();playing=null;clipEnd=null;
   seekPreview=false;showPosition(0,0);
   $("now").textContent=$("now").title=track.title;
@@ -1174,7 +1220,8 @@ async function start(track){
     playing=track.offlineScope?{...data.track,offlineScope:track.offlineScope}:data.track;clipEnd=data.cue.end==null?null:data.cue.end/1000;
     audio.onloadedmetadata=()=>{
       if(seq!==sequence)return;
-      if(data.cue.start!=null)audio.currentTime=data.cue.start/1000;
+      const begin=(data.cue.start??0)/1000,end=clipEnd??audio.duration;
+      if(begin || fromSeconds>0)audio.currentTime=fromSeconds>begin && fromSeconds<end?fromSeconds:begin;
       showPosition(audio.currentTime,audio.duration);
     };
     audio.src=data.url;audio.volume=Number($("volume").value);
@@ -1186,6 +1233,7 @@ async function start(track){
       navigator.mediaSession.metadata=new MediaMetadata({title:playing.title,artist:playing.artistDisplay,album:playing.album});
     await Promise.all([audio.play(),resume]);
     if(seq===sequence && !signal.aborted){
+      playingScope=scopeAtStart;
       if(isLocal(playing))void call("localPlayed",{id:playing.id}).catch(()=>{});
       if($("status").textContent===openingMessage)$("status").textContent="";
       run(()=>setTone())();
@@ -1197,7 +1245,7 @@ async function start(track){
     controller.abort();
     clearLocalPlayer();
     throw signal.reason==="timeout"?Error("The source took too long to start this track. Press Play to retry."):e;
-  }finally{clearTimeout(timer);if(opening===controller){opening=null;openingTrack=null;}}
+  }finally{clearTimeout(timer);if(opening===controller){opening=null;openingTrack=null;savePlayback(true);}}
 }
 let shuffleOn=false, shuffleBusy=false, playbackRange=null, naturalQueue=null;
 let queueStep=Promise.resolve();
@@ -1358,6 +1406,7 @@ async function advanceQueue(step){const n=queueAt+step;
     refreshQueue();
   }if(n<0||n>=queue.length){if(step>0)audio.pause();return;}queueAt=n;return queue[n];}
 function refreshQueue(){
+  if(queue[queueAt]?.id===playing?.id)savePlayback(true);
   updateShuffleButton();
   if(!$("albumPanel").hidden&&playerTab==="queue")refreshPlayerList();
   if(!inQueue())return;
@@ -1367,6 +1416,14 @@ function refreshQueue(){
 async function addQueue(){const t=await chosen(selectedEntries(),true);queue.push(...t);if(naturalQueue)naturalQueue.push(...t);$("status").textContent="Added "+t.length+" to Up Next";refreshQueue();}
 async function resumeAudio(){
   if(castDevice)return castControl("play");
+  if(resumePoint && playing){
+    const track=playing,point=resumePoint,scope=playingScope;
+    try{return await start(track,point.seconds);}
+    catch(error){
+      if(!playing && !opening && scope===downloadScope)stagePlayback(track,point.seconds);
+      throw error;
+    }
+  }
   if(playing && audio.error)return start(playing);
   if(!playing){
     if(selection.size)return startSelection();
@@ -1388,7 +1445,8 @@ function markPlaying(){
   renderLimeTracks();
   for(const row of $("rows").children){
     const id=trackAt(Number(row.dataset.index))?.id;
-    row.classList.toggle("current",!!id && id===currentTrackId());
+    if(id && id===currentTrackId())row.setAttribute("aria-current","true");
+    else row.removeAttribute("aria-current");
   }
 }
 function updateTransport(active){
@@ -1415,14 +1473,17 @@ function showPosition(position,duration){
 }
 seekBar.oninput=()=>{
   if(!playing || castDevice)return;
-  seekPreview=true;showPosition(seekBar.valueAsNumber,audio.duration);
+  seekPreview=true;showPosition(seekBar.valueAsNumber,resumePoint?playing.duration/1000:audio.duration);
 };
 seekBar.onchange=()=>{
   seekPreview=false;
+  if(resumePoint){resumePoint.seconds=seekBar.valueAsNumber;savePlayback(true);return;}
   if(playing && !castDevice && Number.isFinite(audio.duration))audio.currentTime=seekBar.valueAsNumber;
 };
 seekBar.onpointercancel=()=>{seekPreview=false;if(!castDevice)showPosition(audio.currentTime,audio.duration);};
 audio.ontimeupdate=()=>{if(castDevice)return;
+  if(resumePoint)return;
+  savePlayback();
   if(!seekPreview)showPosition(audio.currentTime,audio.duration);
   if(clipEnd!==null && !audio.ended && audio.currentTime>=clipEnd){clipEnd=null;audio.pause();run(()=>advance(1))();}};
 audio.onended=run(()=>{if(castDevice || !playing || !audio.ended)return;updateTransport(false);return advance(1);});
@@ -1726,6 +1787,7 @@ $("radio").onclick=$("queueBack").onclick=run(browseRadio);
 $("folders").ontoggle=run(async()=>{if(connected && $("folders").open)await loadLists();});
 function setSource(result){
   if(result?.scope && result.scope!==downloadScope){
+    if(resumePoint){clearLocalPlayer();replaceQueue([],-1);}
     downloadScope=result.scope;downloadedIds.clear();run(refreshDownloadMarkers)();
   }
   resetPlaybackOrder();
@@ -2015,7 +2077,7 @@ tool("eq",()=>[...["Auto","Flat","Warm","Clarity","Punch"].map(m=>[(m===eqMode?"
 let connecting=false;
 async function connectToPlex(reason=""){
   if(connecting)return;
-  connecting=true;$("connectPlex").disabled=true;
+  connecting=true;
   setSetupBusy(true);
   try{
     if(reconnecting)await reconnecting;
@@ -2039,7 +2101,7 @@ async function connectToPlex(reason=""){
     $("status").textContent="Connection canceled.";
   }finally{
     try{await call("endConnect");}
-    finally{connecting=false;$("connectPlex").disabled=false;setSetupBusy(false);}
+    finally{connecting=false;setSetupBusy(false);}
   }
 }
 async function choosePlexLibrary(switchAccount){
@@ -2054,7 +2116,6 @@ async function choosePlexLibrary(switchAccount){
   $("status").textContent="Loading your music library…";
   return call("library",{id});
 }
-$("connectPlex").onclick=run(()=>connectToPlex());
 let importing=false;
 async function importMusic(folderOnly=false){
   if(importing)return;
@@ -2072,7 +2133,7 @@ async function importMusic(folderOnly=false){
   }finally{importing=false;$("importMusic").disabled=!connected;}
 }
 $("importMusic").onclick=run(()=>importMusic());
-tool("library",()=>[["Connect to Plex…",()=>connectToPlex()],["Downloads",()=>openDownloads()],["Download selected tracks",()=>downloadMusic()],["Import music…",()=>importMusic()],["Choose import folder…",()=>importMusic(true)],["Sync",async()=>{if(!connected)throw Error("Connect to Plex first.");await reload();}],
+tool("library",()=>[["Plex connection…",()=>connectToPlex()],["Downloads",()=>openDownloads()],["Download selected tracks",()=>downloadMusic()],["Import music…",()=>importMusic()],["Choose import folder…",()=>importMusic(true)],["Sync",async()=>{if(!connected)throw Error("Connect to Plex first.");await reload();}],
   ["File access settings…",()=>call("fileAccessSettings")],
   ["New playlist",newList]]);
 const textSizes=["85","100","115","130"];
@@ -2099,8 +2160,8 @@ function installNativeMenus(){
   function item(label,action){const id=String(commands.size);commands.set(id,action);return {label,id};}
   function actions(entries){return entries.map(([raw,fn])=>item(raw.replace(/^✓ /,""),fn));}
   function themeItem(theme){
-    if(theme.name!=="Clicktunes")return item(theme.name,()=>chooseTheme(theme.name));
-    return {label:theme.name,id:"clicktunesGroup",children:clicktunesAccents.map(a=>item(a.name,()=>chooseClicktunesAccent(a)))};
+    if(!["Clicktunes","Clicktunes Dark"].includes(theme.name))return item(theme.name,()=>chooseTheme(theme.name));
+    return {label:theme.name,id:theme.name,children:clicktunesAccents.map(a=>item(a.name,()=>chooseClicktunesAccent(theme.name,a)))};
   }
   const groups=[
     {label:"Library",children:actions(toolEntries.get("library")())},
@@ -2219,6 +2280,7 @@ document.onkeydown=run(async e=>{
   else if((i+1)*rowHeight+headerHeight>grid.scrollTop+grid.clientHeight)grid.scrollTop=(i+1)*rowHeight+headerHeight-grid.clientHeight;
 });
 run(async()=>{const config=await call("config");initializeSources(config);themes=config.themes;glassWanted=config.glass;
+  configureSidebarWidth(config.sidebarWidth);
   clicktunesAccents=config.clicktunesAccents;
   applyClicktunesAccent(clicktunesAccents.find(a=>a.name===config.clicktunesAccent));
   for(const key of Object.keys(wingWidths)){
@@ -2230,7 +2292,7 @@ run(async()=>{const config=await call("config");initializeSources(config);themes
   if(config.columns){const saved=config.columns.split("|").filter(k=>fields.some(f=>f[0]===k));if(saved.length)columns=new Set(saved);}
   const [key,order]=(config.songSort??"").split("|");
   if(fields.some(f=>f[0]===key) && (order==="1"||order==="-1")){songSort=key;songDirection=Number(order);}
-  downloadScope=config.scope;installNativeMenus();show("Songs",[]);await refreshDownloadMarkers();
+  downloadScope=config.scope;installNativeMenus();show("Songs",[]);restorePlayback(config);await refreshDownloadMarkers();
   const cached=await call("launchSongs",{id:songSort,extra:String(songDirection)});
   if(cached && inSongs() && !$("search").value){
     exactCount=cached.total!=null || !cached.more;
