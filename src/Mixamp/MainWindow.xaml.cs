@@ -484,6 +484,44 @@ public partial class MainWindow : Window
             FontSize = SystemFonts.MessageFontSize;
         }
         Closed += (s, e) => vm.Dispose();
+        var settingsMenu=Menu("_Settings");
+        var checkUpdates=new MenuItem { Header="Check for Updates…" };
+        var updatePreferences=new MenuItem { Header="Update preferences…" };
+        settingsMenu.Items.Add(checkUpdates);
+        settingsMenu.Items.Add(updatePreferences);
+        bool StartupUpdates()=>vm.Store.Get("installation","startupUpdates")=="on";
+        updatePreferences.Click+=(_,_)=>{
+            var panel=new StackPanel { Margin=new Thickness(16) };
+            var startup=new RadioButton { Content="Check on startup",IsChecked=StartupUpdates(),Margin=new Thickness(0,0,0,8) };
+            var manual=new RadioButton { Content="Check manually only",IsChecked=startup.IsChecked!=true };
+            panel.Children.Add(startup);panel.Children.Add(manual);
+            startup.Checked+=(_,_)=>vm.Store.Set("installation","startupUpdates","on");
+            manual.Checked+=(_,_)=>vm.Store.Set("installation","startupUpdates","off");
+            var dialog=Dialogs.Window("Update preferences",panel,320);
+            var done=new Button { Content="Done",IsDefault=true,HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,12,0,0) };
+            done.Click+=(_,_)=>dialog.Close();panel.Children.Add(done);
+            dialog.ShowDialog();
+        };
+        async Task CheckUpdates(bool manual)
+        {
+            if(!checkUpdates.IsEnabled)return;
+            checkUpdates.IsEnabled=false;
+            try
+            {
+                var result=await AppUpdates.Check();
+                if(!IsLoaded || (!manual && !StartupUpdates()))return;
+                var owner=Application.Current.Windows.OfType<Window>().FirstOrDefault(w=>w.IsActive) ?? this;
+                if(result.Available)
+                {
+                    if(MessageBox.Show(owner,$"Mixamp {result.Latest} is available. You have {result.Installed}. Open the release page to download the update?",
+                        "Mixamp update",MessageBoxButton.YesNo,MessageBoxImage.Information)==MessageBoxResult.Yes)AppUpdates.OpenReleasePage();
+                }
+                else if(manual)MessageBox.Show(owner,$"Mixamp {result.Installed} is up to date.","Check for Updates");
+            }
+            catch(Exception ex){if(manual)vm.Status="Could not check for updates. "+Session.Message(ex);}
+            finally{checkUpdates.IsEnabled=true;}
+        }
+        checkUpdates.Click+=async (_,_)=>await CheckUpdates(true);
         Loaded += async (s, e) =>
         {
             try
@@ -503,6 +541,7 @@ public partial class MainWindow : Window
                     await Probe(args[1], args[2], args[3]);
                     return;
                 }
+                if(StartupUpdates())_ = CheckUpdates(false);
                 await vm.Resume();
                 if(vm.HasNav && vm.Section!="Navidrome library")await vm.RefreshNavStations();
             }

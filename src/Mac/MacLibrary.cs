@@ -229,6 +229,12 @@ sealed partial class MacLibrary : IDisposable
                 return credit.Local ? credit.Ordered(store.LocalTracks())
                     : await (browse ?? throw new IOException("Connect to Plex first.")).Library.CreditTracks(credit,ct);
         }
+        if(r.Action=="checkUpdates")
+        {
+            var (installed,latest,available)=await AppUpdates.Check(ct);
+            return new { installed,latest,available };
+        }
+        if(r.Action=="openUpdate"){AppUpdates.OpenReleasePage();return true;}
         if (r.Action=="savePlayback")
         {
             if(r.Id!=scope.Key || !double.IsFinite(r.Seconds) || r.Seconds<0)return false;
@@ -247,7 +253,8 @@ sealed partial class MacLibrary : IDisposable
         // Preferences can be saved while a Plex request is in flight.
         if (r.Action=="setting")
         {
-            if (r.Id is not ("sourceGroups" or "eq" or "columns" or "theme" or "clicktunesAccent" or "limeStyle" or "browseWidth" or "libraryWidth" or "sidebarWidth" or "font" or "boldText" or "textSize" or "glass" or "songSort" or "nowPlayingVisualizer")) throw new ArgumentException();
+            if (r.Id is not ("sourceGroups" or "eq" or "columns" or "columnWidths" or "theme" or "clicktunesAccent" or "limeStyle" or "browseWidth" or "libraryWidth" or "sidebarWidth" or "font" or "boldText" or "textSize" or "glass" or "songSort" or "nowPlayingVisualizer" or "startupUpdates")) throw new ArgumentException();
+            if(r.Id=="startupUpdates" && r.Value is not ("on" or "off"))throw new ArgumentException("Invalid update preference.");
             if(r.Id=="sidebarWidth" && (!int.TryParse(r.Value,out int sidebarWidth) || sidebarWidth<132))throw new ArgumentException("Invalid sidebar width.");
             if (r.Id=="nowPlayingVisualizer" && !VisualizerStyles.All.Contains(r.Value)) throw new ArgumentException("Unknown visualizer.");
             if (r.Id=="textSize" && r.Value is not ("85" or "100" or "115" or "130")) throw new ArgumentException("Unknown text size.");
@@ -448,6 +455,8 @@ sealed partial class MacLibrary : IDisposable
                     return new { url="/audio/"+remote.Name, cue=playCue, track, artwork=cover == null ? null : "/artwork/"+cover.Id };
                 case "launchSongs": return (object?)store.ReadLaunchSongs(scope,r.Id,r.Extra=="-1") ?? false;
                 case "config": return new { navAddress=store.Get("installation","navAddress"), sourceGroups=store.Get("installation","sourceGroups"), hasPlex=scope.Library.Length>0, hasLocalPlaylists=store.LocalPlaylists().Length>0, hasLocalMusic=store.HasLocalMusic, setupNeeded=scope.Library.Length>0 && !store.HasBrowseCache(scope), hasDownloads=new OfflineLibrary(store,scope).HasTracks, remoteRoute=store.Get("server/"+scope.Server,"route")=="remote", scope=scope.Key, eq=store.Get("installation","eq") ?? "Auto", columns=store.Get("installation","columns"),
+                    startupUpdates=store.Get("installation","startupUpdates")=="on",
+                    columnWidths=store.Get("installation","columnWidths"),
                     playbackQueue=store.Get(scope.Key,"playbackQueue"), playbackClock=store.Get(scope.Key,"playbackClock"),
                     clicktunesAccents=ThemeCatalog.ClicktunesAccents, clicktunesAccent=ThemeCatalog.ResolveClicktunesAccent(store.Get("installation","clicktunesAccent")).Name,
                     visualizerStyles=VisualizerStyles.All, nowPlayingVisualizer=VisualizerStyles.Read(store,"bars"),

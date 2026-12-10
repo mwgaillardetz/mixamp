@@ -31,7 +31,7 @@ internal static partial class MacTitleBar
         return item;
     }
     [DllImport(ObjC, EntryPoint = "objc_msgSend")] static extern void Insert(nint obj, nint selector, nint item, nint index);
-    static void AddEntries(nint parent, MenuEntry[] entries)
+    static void AddEntries(nint parent, MenuEntry[] entries, nint index)
     {
         foreach (var entry in entries)
         {
@@ -39,7 +39,7 @@ internal static partial class MacTitleBar
             if (entry.Id is { } itemId) commandItems[itemId] = item;
             if (entry.Children != null)
             {
-                var sub = Menu(entry.Label); AddEntries(sub, entry.Children);
+                var sub = Menu(entry.Label); AddEntries(sub, entry.Children, 0);
                 SetObject(item, sel_registerName("setSubmenu:"), sub); SendVoid(sub, sel_registerName("release"));
             }
             else if (entry.Id is { } id)
@@ -49,7 +49,7 @@ internal static partial class MacTitleBar
                 SetObject(item, sel_registerName("setTarget:"), target);
                 SetObject(item, sel_registerName("setAction:"), sel_registerName("mixampMenuAction:"));
             }
-            SetObject(parent, sel_registerName("addItem:"), item); SendVoid(item, sel_registerName("release"));
+            Insert(parent, sel_registerName("insertItem:atIndex:"), item, index++); SendVoid(item, sel_registerName("release"));
         }
     }
     public static void InstallMenus(PhotinoWindow window, string json)
@@ -65,6 +65,13 @@ internal static partial class MacTitleBar
             int index = 1;
             foreach (var group in groups)
             {
+                if(group.Label=="Mixamp")
+                {
+                    var appMenu=Get(ObjectArg(bar,sel_registerName("itemAtIndex:"),0),sel_registerName("submenu"));
+                    Insert(appMenu,sel_registerName("insertItem:atIndex:"),Get(objc_getClass("NSMenuItem"),sel_registerName("separatorItem")),0);
+                    AddEntries(appMenu,group.Children!,0);
+                    continue;
+                }
                 var existing = ObjectArg(bar, sel_registerName("itemWithTitle:"), NativeString(group.Label));
                 var item = existing == 0 ? Item(group.Label) : Get(existing, sel_registerName("retain"));
                 var sub = Get(item, sel_registerName("submenu"));
@@ -75,7 +82,7 @@ internal static partial class MacTitleBar
                 }
                 else if (Get(sub, sel_registerName("numberOfItems")) > 0)
                     SetObject(sub, sel_registerName("addItem:"), Get(objc_getClass("NSMenuItem"), sel_registerName("separatorItem")));
-                AddEntries(sub, group.Children!);
+                AddEntries(sub, group.Children!, Get(sub,sel_registerName("numberOfItems")));
                 Insert(bar, sel_registerName("insertItem:atIndex:"), item, index++); SendVoid(item, sel_registerName("release"));
             }
             host = window;
@@ -88,6 +95,9 @@ internal static partial class MacTitleBar
         var bar = Get(app, sel_registerName("mainMenu"));
         string[] names = ["Library", "Edit", "View", "EQ"];
         if (Get(bar, sel_registerName("numberOfItems")) < 5) return false;
+        var appMenu=Get(ObjectArg(bar,sel_registerName("itemAtIndex:"),0),sel_registerName("submenu"));
+        if(ObjectArg(appMenu,sel_registerName("itemWithTitle:"),NativeString("Check for Updates…"))==0 ||
+            ObjectArg(bar,sel_registerName("itemWithTitle:"),NativeString("Updates"))!=0)return false;
         for (int i = 0; i < names.Length; i++)
         {
             var item = ObjectArg(bar, sel_registerName("itemAtIndex:"), i + 1);

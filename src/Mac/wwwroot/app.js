@@ -333,9 +333,56 @@ function ask(title,{value,choices,lines,connection=false,secret=false,confirmLab
     if(control)control.onkeydown=e=>{if(e.key==="Enter")close(true);};
   });
 }
+const columnWidths={},minColumnWidth=44,maxColumnWidth=4096;
+let columnSave=Promise.resolve();
+function layoutColumns(shown){
+  grid.style.setProperty("--cols",shown.map(([key,,min])=>columnWidths[key]!==undefined?
+    columnWidths[key]+"px":`minmax(${min}px,${key==="title"?2:1}fr)`).join(" "));
+  grid.style.setProperty("--width",shown.reduce((sum,[key,,min])=>sum+(columnWidths[key]??min),0)+"px");
+}
+function saveColumnWidths(){
+  const value=JSON.stringify(columnWidths);
+  columnSave=columnSave.catch(()=>{}).then(()=>call("setting",{id:"columnWidths",value}));
+  return columnSave;
+}
+function columnGrip(key,label,shown){
+  const grip=document.createElement("span");
+  grip.className="columnGrip";grip.tabIndex=0;grip.setAttribute("role","separator");
+  grip.setAttribute("aria-orientation","vertical");grip.setAttribute("aria-label","Resize "+label);
+  grip.title="Drag to resize "+label+"; use Left or Right when focused";
+  grip.setAttribute("aria-valuemin",minColumnWidth);grip.setAttribute("aria-valuemax",maxColumnWidth);
+  const width=()=>Math.round(grip.parentElement.getBoundingClientRect().width);
+  function resize(value){
+    // Keep the divider's left-hand neighbors stationary as flexible columns reflow.
+    for(const cell of $("head").children){
+      const field=cell.firstElementChild.dataset.field;
+      if(field===key)break;
+      columnWidths[field]=Math.round(cell.getBoundingClientRect().width);
+    }
+    columnWidths[key]=Math.max(minColumnWidth,Math.min(maxColumnWidth,Math.round(value)));
+    grip.setAttribute("aria-valuenow",columnWidths[key]);layoutColumns(shown);
+  }
+  let drag;
+  grip.onfocus=()=>grip.setAttribute("aria-valuenow",width());
+  grip.onpointerdown=e=>{
+    if(e.button!==0 || drag)return;
+    drag={id:e.pointerId,x:e.clientX,start:width()};grip.setPointerCapture(e.pointerId);
+  };
+  grip.onpointermove=e=>{
+    if(drag?.id===e.pointerId && (e.clientX!==drag.x || drag.moved)){
+      drag.moved=true;resize(drag.start+e.clientX-drag.x);
+    }
+  };
+  grip.onlostpointercapture=run(async()=>{const changed=drag?.moved;drag=null;if(changed)await saveColumnWidths();});
+  grip.onkeydown=run(async e=>{
+    if(e.key!=="ArrowLeft" && e.key!=="ArrowRight")return;
+    e.preventDefault();resize(width()+(e.key==="ArrowLeft"?-8:8));await saveColumnWidths();
+  });
+  return grip;
+}
 function headers(){
-  const shown=fields.filter(f=>columns.has(f[0]));grid.style.setProperty("--cols",shown.map(f=>"minmax("+f[2]+"px,"+(f[0]==="title"?2:1)+"fr)").join(" "));
-  grid.style.setProperty("--width",shown.reduce((n,f)=>n+f[2],0)+"px");$("head").replaceChildren();
+  const shown=fields.filter(f=>columns.has(f[0]));
+  layoutColumns(shown);$("head").replaceChildren();
   for(const [key,label] of shown){const b=document.createElement("button");b.dataset.field=key;b.textContent=label+(sort===key?(direction===1?" ↑":" ↓"):"");b.onclick=run(async()=>{
       direction=sort===key?-direction:1;sort=key;
       if(section==="Songs" && !listId){
@@ -344,7 +391,9 @@ function headers(){
         sortSaved=sortSaved.catch(()=>{}).then(()=>call("setting",{id:"songSort",value}));
         await Promise.all([sortSaved,firstSongs()]);
       }else if(listId)await firstSongs();else refreshView();
-    });$("head").append(b);}
+    });
+    const cell=document.createElement("div");cell.className="columnHeading";
+    cell.append(b,columnGrip(key,label,shown));$("head").append(cell);}
 }
 $("head").oncontextmenu=e=>{e.preventDefault();popup(fields.map(([key,label])=>[(columns.has(key)?"✓ ":"")+label,async()=>{
   if(columns.has(key)&&columns.size>1)columns.delete(key);else columns.add(key);
@@ -2153,6 +2202,23 @@ function applyTextSize(value){
   playerScroll.scrollTop=firstPlayerRow*playerRowHeight;
   render();drawPlayerRows();
 }
+let startupUpdates=false,checkingUpdates=false;
+async function checkUpdates(manual){
+  if(checkingUpdates)return;
+  checkingUpdates=true;
+  try{
+    const result=await call("checkUpdates");
+    if(!result.available){
+      if(manual)$("status").textContent="Mixamp "+result.installed+" is up to date.";
+      return;
+    }
+    if(!manual && !startupUpdates)return;
+    while($("review").open)await new Promise(resolve=>$("review").addEventListener("close",resolve,{once:true}));
+    await ask("Mixamp "+result.latest+" is available",{lines:["You have Mixamp "+result.installed+". Open the release page to download the update?"],confirmLabel:"Open release page"});
+    await call("openUpdate");
+  }catch(error){if(manual && error.message!=="Canceled")$("status").textContent="Could not check for updates. "+error.message;}
+  finally{checkingUpdates=false;}
+}
 function installNativeMenus(){
   const bridge=window.external;
   if(!bridge?.receiveMessage||!bridge?.sendMessage)return;
@@ -2181,7 +2247,12 @@ function installNativeMenus(){
       {label:"Now Playing visualizer",children:visualizerStyles.map(style=>item(style,()=>chooseMeter(style)))},
       item("Glass appearance",toggleGlass)
     ]},
-    {label:"EQ",children:actions(toolEntries.get("eq")())}
+    {label:"EQ",children:actions(toolEntries.get("eq")())},
+    {label:"Mixamp",children:[item("Check for Updates…",()=>checkUpdates(true)),
+      {label:"Update preferences",children:["Check on startup","Check manually only"].map((label,i)=>item(label,async()=>{
+        await call("setting",{id:"startupUpdates",value:i===0?"on":"off"});startupUpdates=i===0;
+      }))}]
+    }
   ];
   function menuOptions(entries){
     return entries.flatMap(entry=>entry.children?[entry,...menuOptions(entry.children)]:[entry]);
@@ -2190,6 +2261,7 @@ function installNativeMenus(){
   function checks(){
     const active=new Set([currentTheme,meterStyle,eqMode.startsWith("Custom|")?"Custom…":eqMode]);
     active.add(clicktunesAccent.name);
+    active.add(startupUpdates?"Check on startup":"Check manually only");
     active.add(textSize+"%");
     active.add(fontChoices[document.documentElement.dataset.font]);
     if(document.documentElement.classList.contains("boldText"))active.add("Bold text");
@@ -2280,7 +2352,17 @@ document.onkeydown=run(async e=>{
   else if((i+1)*rowHeight+headerHeight>grid.scrollTop+grid.clientHeight)grid.scrollTop=(i+1)*rowHeight+headerHeight-grid.clientHeight;
 });
 run(async()=>{const config=await call("config");initializeSources(config);themes=config.themes;glassWanted=config.glass;
+  startupUpdates=config.startupUpdates===true;
   configureSidebarWidth(config.sidebarWidth);
+  if(config.columnWidths){
+    try{
+      const saved=JSON.parse(config.columnWidths);
+      for(const [key] of fields){
+        const width=saved?.[key];
+        if(Number.isInteger(width) && width>=minColumnWidth && width<=maxColumnWidth)columnWidths[key]=width;
+      }
+    }catch{/* Use the default layout if a saved layout cannot be read. */}
+  }
   clicktunesAccents=config.clicktunesAccents;
   applyClicktunesAccent(clicktunesAccents.find(a=>a.name===config.clicktunesAccent));
   for(const key of Object.keys(wingWidths)){
@@ -2343,4 +2425,4 @@ run(async()=>{const config=await call("config");initializeSources(config);themes
     }
   }
   if(connected && $("folders").open)await loadLists();
-})();
+})().then(()=>{if(startupUpdates)void checkUpdates(false);});
