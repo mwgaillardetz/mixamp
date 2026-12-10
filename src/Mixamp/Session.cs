@@ -183,6 +183,8 @@ sealed partial class Session : INotifyPropertyChanged
         get => searchText;
         set
         {
+            if(searchText==value)return;
+            searchEdits++;
             searchText = value;
             Changed();
             ScheduleSearch();
@@ -465,9 +467,61 @@ sealed partial class Session : INotifyPropertyChanged
     }
     public Func<bool> PlaylistsExpanded { get; set; } = () => false;
 
+    int searchEdits;
+    bool loadedLibrarySearch;
+    record LibrarySearch(string Section,string Query,string Field,double Offset,MusicCredit? Credit=null,
+        string ReleaseFilter="all",bool Expanded=false,bool AllTracks=false);
+
+    public void SaveLibrarySearch()
+    {
+        if(!loadedLibrarySearch && searchEdits==0)return;
+        string value=(Section is "Songs" or "Local library" or NavSongs) && !string.IsNullOrWhiteSpace(SearchText)
+            ? JsonSerializer.Serialize(new LibrarySearch(Section,SearchText,SearchField,ReadListOffset())) : "";
+        if(Section is "Artist" or "Album" && creditPage!=null)
+            value=JsonSerializer.Serialize(new LibrarySearch(Section,SearchText,SearchField,ReadListOffset(),creditPage,
+                ReleaseFilter,ReleasesExpanded,ArtistTracksVisible));
+        Store.Set(Scope.Key,"librarySearch",value);
+    }
+
     public async Task Resume()
     {
-        if (Store.Get("installation", "lastScope") is not { } value)
+        var scopeJson=Store.Get("installation","lastScope");
+        var launchScope=scopeJson==null?Scope:JsonSerializer.Deserialize<Scope>(scopeJson)!;
+        LibrarySearch? saved=null;
+        if(Store.Get(launchScope.Key,"librarySearch") is { Length:>0 } json)
+        {
+            try{saved=JsonSerializer.Deserialize<LibrarySearch>(json);}catch(JsonException){}
+        }
+        if(saved?.Section=="Songs" && searchEdits==0)ApplyLibrarySearch(saved);
+        await ResumeLibrary(scopeJson);
+        loadedLibrarySearch=true;
+        if(saved==null || Scope!=launchScope || searchEdits!=0)return;
+        if(saved.Credit is {} credit)
+        {
+            if(!(credit.Local?Store.HasLocalMusic:IsNav(credit.Id)?HasNav:Api!=null))return;
+            await OpenCredit(credit);
+            if(creditPage!=credit || Section!=saved.Section || searchEdits!=0)return;
+            SetArtistView(saved.ReleaseFilter,saved.Expanded,saved.AllTracks);
+            Changed(nameof(ArtistTracksVisible));
+        }
+        if(saved.Section=="Local library" && Store.HasLocalMusic && Section!="Local library")OpenLocal(saved.Section);
+        if(saved.Section==NavSongs && HasNav && Section!=NavSongs)await OpenNav(NavSongs);
+        if(Section!=saved.Section || searchEdits!=0)return;
+        if(Section!="Songs"){ApplyLibrarySearch(saved);FilterQueue();}
+        if(saved.Offset>0 && double.IsFinite(saved.Offset))RestoreListOffset?.Invoke(saved.Offset);
+    }
+
+    void ApplyLibrarySearch(LibrarySearch saved)
+    {
+        SearchField=saved.Field is "artist" or "album" or "title"?saved.Field:"";
+        Changed(nameof(SearchField));
+        searchText=saved.Query;
+        Changed(nameof(SearchText));
+    }
+
+    async Task ResumeLibrary(string? value)
+    {
+        if (value==null)
         {
             RestoreQueue();
             if(Store.HasLocalMusic)OpenLocal("Local library");
@@ -479,7 +533,7 @@ sealed partial class Session : INotifyPropertyChanged
         Scope=saved;
         RestoreQueue();
         RefreshDownloadMarkers();
-        if (Store.ReadLaunchSongs(saved,order,descending) is { } last)
+        if (SearchText.Length==0 && Store.ReadLaunchSongs(saved,order,descending) is { } last)
         {
             var rows = new SongRows();
             rows.Apply(0,last,0,_ => false);

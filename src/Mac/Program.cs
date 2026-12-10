@@ -70,7 +70,7 @@ internal static class Program
             catch(OperationCanceledException) when(requestAborted.IsCancellationRequested || web.Lifetime.ApplicationStopping.IsCancellationRequested)
             { return Results.StatusCode(499); }
             catch(Exception ex) when(r.Action.StartsWith("nav",StringComparison.Ordinal)){return Results.Json(new {offline=ex is HttpRequestException or OperationCanceledException,error=ex is IOException ? ex.Message : "Couldn’t reach Navidrome. Check the server address and connection."},statusCode:502);}
-            catch(OperationCanceledException) {return Results.Json(new {error="Plex timed out."},statusCode:504);}
+            catch(OperationCanceledException) {return Results.Json(new {error=r.Action is "checkUpdates" or "installUpdate"?"The update request timed out.":"Plex timed out."},statusCode:504);}
             catch(Exception ex) when(r.Action is "songs" or "playlist")
             {
                 var reason=ex switch {
@@ -90,6 +90,7 @@ internal static class Program
             string url=web.Urls.Single()+"/launch/"+ticket;
             if(fixture){Console.WriteLine(url);web.WaitForShutdownAsync().GetAwaiter().GetResult();return;}
             var window = new PhotinoWindow().SetTitle("Mixamp").SetUseOsDefaultSize(false).SetSize(1120,720).SetMinSize(740,400);
+            if(!checkWindow)library.QuitForUpdate=()=>window.Invoke(()=>window.Close());
             library.PickMusicFiles = extensions =>
             {
                 string[] files = [];

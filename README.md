@@ -10,6 +10,8 @@ A music player for Plex, Navidrome, and local audio files, inspired by classic i
 
 On Windows 11, run `Mixamp-win-x64.msi`. The installer supports upgrades and uninstalling through Windows Settings. A portable ZIP is also available: extract it completely and open `Mixamp.exe`. On macOS 14 or newer, unzip the download and open `Mixamp.app`. Pick `mac-silicon` for an M-series Mac or `mac-intel` for an Intel Mac.
 
+Choose **Mixamp → Check for Updates…** on Mac or **Settings → Check for Updates…** on Windows. Accept the prompt to download, verify, install, and restart. Windows installer updates may ask for administrator approval; portable copies update in place. To be prompted on launch, select **Check on startup** under **Update preferences**.
+
 ## Connect your library
 
 Choose **Library → Plex connection…**, or choose **Add source… → Plex** in the sidebar. The first time, sign in through your browser and choose your server. Pick a music library if the server has more than one. Plex Home users can choose their profile during sign-in. Only admins can remove track(s).

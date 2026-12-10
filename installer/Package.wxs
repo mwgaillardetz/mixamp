@@ -17,6 +17,7 @@
         <Shortcut Id="MixampShortcut" Name="Mixamp" Target="[INSTALLFOLDER]Mixamp.exe"
                   WorkingDirectory="INSTALLFOLDER" Icon="MixampIcon" />
         <RegistryValue Root="HKLM" Key="Software\Mixamp\Installer" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
+        <RegistryValue Root="HKLM" Key="Software\Mixamp\Installer" Name="Directory" Type="string" Value="[INSTALLFOLDER]" />
       </Component>
     </StandardDirectory>
     <Feature Id="Main" Title="Mixamp">

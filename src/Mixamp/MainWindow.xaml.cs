@@ -484,6 +484,7 @@ public partial class MainWindow : Window
             FontSize = SystemFonts.MessageFontSize;
         }
         Closed += (s, e) => vm.Dispose();
+        Closing += (_,_)=>vm.SaveLibrarySearch();
         var settingsMenu=Menu("_Settings");
         var checkUpdates=new MenuItem { Header="Check for Updates…" };
         var updatePreferences=new MenuItem { Header="Update preferences…" };
@@ -506,6 +507,7 @@ public partial class MainWindow : Window
         {
             if(!checkUpdates.IsEnabled)return;
             checkUpdates.IsEnabled=false;
+            bool installing=false;
             try
             {
                 var result=await AppUpdates.Check();
@@ -513,12 +515,18 @@ public partial class MainWindow : Window
                 var owner=Application.Current.Windows.OfType<Window>().FirstOrDefault(w=>w.IsActive) ?? this;
                 if(result.Available)
                 {
-                    if(MessageBox.Show(owner,$"Mixamp {result.Latest} is available. You have {result.Installed}. Open the release page to download the update?",
-                        "Mixamp update",MessageBoxButton.YesNo,MessageBoxImage.Information)==MessageBoxResult.Yes)AppUpdates.OpenReleasePage();
+                    if(MessageBox.Show(owner,$"Mixamp {result.Latest} is available. Download the update, install it, and restart Mixamp?",
+                        "Mixamp update",MessageBoxButton.YesNo,MessageBoxImage.Information)==MessageBoxResult.Yes)
+                    {
+                        installing=true;
+                        vm.Status=$"Downloading and verifying Mixamp {result.Latest}…";
+                        await WindowsUpdate.Prepare(result.Latest);
+                        Close();
+                    }
                 }
                 else if(manual)MessageBox.Show(owner,$"Mixamp {result.Installed} is up to date.","Check for Updates");
             }
-            catch(Exception ex){if(manual)vm.Status="Could not check for updates. "+Session.Message(ex);}
+            catch(Exception ex){if(manual || installing)vm.Status=(installing?"Update failed. ":"Could not check for updates. ")+Session.Message(ex);}
             finally{checkUpdates.IsEnabled=true;}
         }
         checkUpdates.Click+=async (_,_)=>await CheckUpdates(true);
@@ -642,12 +650,53 @@ public partial class MainWindow : Window
         EnableToggles();
         var headers = new Style(typeof(DataGridColumnHeader), (Style)FindResource(typeof(DataGridColumnHeader)));
         headers.Setters.Add(new Setter(ContextMenuProperty, menu));
+        headers.Setters.Add(new Setter(ToolTipProperty,"Click to sort; drag to resize; Shift-drag to reorder."));
+        headers.Setters.Add(new EventSetter(PreviewMouseLeftButtonDownEvent,new MouseButtonEventHandler(BeginColumnPress)));
         Songs.ColumnHeaderStyle = headers;
+        Songs.PreviewMouseMove+=ResizePressedColumn;
+        Songs.PreviewMouseLeftButtonUp+=(_,e)=>{
+            columnPress=null;
+            if(resizingHeader){resizingHeader=false;Songs.ReleaseMouseCapture();e.Handled=true;}
+        };
+        Songs.LostMouseCapture+=(_,e)=>{if(e.OriginalSource==Songs){resizingHeader=false;columnPress=null;}};
         Closing+=(_,_)=>{
             foreach(var column in Songs.Columns)
                 vm.Store.Set("installation","songColumnWidth/"+ColumnKey(column),lengthConverter.ConvertToInvariantString(column.Width)!);
             vm.Store.Set("installation","songColumnOrder",string.Join("|",Songs.Columns.OrderBy(c=>c.DisplayIndex).Select(ColumnKey)));
         };
+    }
+
+    (DataGridColumn Column,double X,double Width)? columnPress;
+    bool resizingHeader;
+
+    void BeginColumnPress(object sender,MouseButtonEventArgs e)
+    {
+        columnPress=null;
+        var header=(DataGridColumnHeader)sender;
+        if(Keyboard.Modifiers!=ModifierKeys.None || header.Column is not { CanUserResize:true } column)return;
+        // The native edge thumbs keep their resize and double-click-to-fit behavior.
+        for(var part=e.OriginalSource as DependencyObject;part!=null && part!=header;)
+        {
+            if(part is Thumb)return;
+            part=part is FrameworkContentElement text?text.Parent:VisualTreeHelper.GetParent(part);
+        }
+        columnPress=(column,e.GetPosition(Songs).X,column.ActualWidth);
+    }
+
+    void ResizePressedColumn(object sender,MouseEventArgs e)
+    {
+        if(columnPress is not {} press || e.LeftButton!=MouseButtonState.Pressed)return;
+        double dx=e.GetPosition(Songs).X-press.X;
+        if(!resizingHeader)
+        {
+            if(Math.Abs(dx)<SystemParameters.MinimumHorizontalDragDistance)return;
+            if(!Songs.CaptureMouse())return;
+            resizingHeader=true;
+            foreach(var column in Songs.Columns.Where(c=>c.DisplayIndex<press.Column.DisplayIndex && c.Visibility==Visibility.Visible))
+                column.Width=new DataGridLength(column.ActualWidth);
+        }
+        press.Column.Width=new DataGridLength(Math.Clamp(press.Width+dx,press.Column.MinWidth,press.Column.MaxWidth));
+        e.Handled=true;
     }
 
     async Task PlaylistAction(Func<Task> action)
@@ -933,6 +982,9 @@ public partial class MainWindow : Window
         }
         bool clicktunes = (theme is ThemeCatalog.Clicktunes or ThemeCatalog.ClicktunesDark) && !SystemParameters.HighContrast;
         bool darkTunes = clicktunes && theme == ThemeCatalog.ClicktunesDark;
+        dict["PlayingAccent"]=clicktunes
+            ? Paint(clicktunesAccent.Name=="Graphite" ? (darkTunes?"#89BAF2":"#23538A") : darkTunes?clicktunesAccent.Top:clicktunesAccent.Bottom)
+            : dict["Accent"];
         LinearGradientBrush Gradient(string top,string bottom) => new(Paint(top).Color,Paint(bottom).Color,90);
         dict["PlayerDisplay"] = clicktunes ? FindResource(darkTunes ? "ClicktunesDarkLcd" : "ClicktunesLcd") :
             dict[theme is "Bitstream 98" or "LimeWireframe" ? "Paper" : "Side"];

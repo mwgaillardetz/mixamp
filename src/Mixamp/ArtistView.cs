@@ -21,7 +21,7 @@ public partial class MainWindow
         PopularList.ItemsSource=profile.Popular.Select((id,index)=>new PopularRow(index+1,byId[id])).ToArray();
         PopularEmpty.Text=vm.IsLocalArtist ? "Play this artist’s tracks to see your most played here." : "No popularity data for this artist yet.";
         PopularEmpty.Visibility=profile.Popular.Length==0 ? Visibility.Visible : Visibility.Collapsed;
-        PopularReleases.Content=profile.Popular.Length==0 ? "All releases" : "Popular releases";
+        PopularReleases.Content=profile.Popular.Length==0 ? "Recent releases" : "Popular releases";
         RestoreArtistView();
         ArtistPane.ScrollToTop();
         ArtistTracksToggle.Visibility=Visibility.Visible;
@@ -30,7 +30,7 @@ public partial class MainWindow
     void RestoreArtistView()
     {
         foreach (RadioButton chip in DiscFilters.Children)
-            chip.IsChecked = Equals(chip.Tag, vm.ReleaseFilter);
+            chip.IsChecked = !vm.ReleasesExpanded && Equals(chip.Tag, vm.ReleaseFilter);
         DrawArtistReleases();
         ShowArtistTracks(vm.ArtistTracksVisible);
     }
@@ -56,8 +56,8 @@ public partial class MainWindow
     }
     void ToggleReleaseCount(object sender,RoutedEventArgs e)
     {
-        vm.SetArtistView(vm.ReleaseFilter, !vm.ReleasesExpanded, false);
-        DrawArtistReleases();
+        vm.SetArtistView("all", !vm.ReleasesExpanded, false);
+        RestoreArtistView();
     }
     void DrawArtistReleases()
     {
@@ -66,9 +66,10 @@ public partial class MainWindow
         if(vm.ReleaseFilter!="all")
             matches=matches.Where(r=>vm.ReleaseFilter=="short" ? r.Kind is "Single" or "EP" : r.Kind==vm.ReleaseFilter)
                 .OrderByDescending(r=>r.Year).ThenBy(r=>r.Title,StringComparer.CurrentCultureIgnoreCase).ToArray();
-        ReleaseCards.ItemsSource=vm.ReleasesExpanded ? matches : matches.Take(4).ToArray();
+        var visible=vm.ReleaseFilter=="all" && !vm.ReleasesExpanded ? matches.Take(4).ToArray() : matches;
+        ReleaseCards.ItemsSource=visible;
         ShowReleases.Content=vm.ReleasesExpanded ? "Show less" : "Show all";
-        ShowReleases.Visibility=matches.Length>4 ? Visibility.Visible : Visibility.Collapsed;
+        ShowReleases.Visibility=vm.ReleasesExpanded || visible.Length<profile.Releases.Length ? Visibility.Visible : Visibility.Collapsed;
         ReleaseEmpty.Visibility=matches.Length==0 ? Visibility.Visible : Visibility.Collapsed;
     }
 

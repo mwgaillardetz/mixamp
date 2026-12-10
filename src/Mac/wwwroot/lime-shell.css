@@ -40,7 +40,7 @@
 #limeTracks {left:311px;top:120px;width:193px;height:122px;overflow-y:auto;overflow-x:hidden;padding:2px;background:#295b02;color:#f3ffd9;font:12px Geneva,Tahoma,sans-serif}
 #limeTracks button {display:flex;align-items:center;gap:4px;width:100%;height:17px;border:0;padding:0 3px;background:transparent;color:inherit;border-radius:0;font:inherit;text-align:left}
 #limeTracks button::before {content:"♪";font-size:10px;color:#bbfa73}
-:root:has(#play.playing) #limeTracks button.current::before {content:"▶";color:inherit}
+:root:has(#play.playing) #limeTracks button.current::before {content:"▶";color:#e4ff9c}
 #limeTracks button:is(:hover,:focus-visible,.current) {background:#639321;color:white}
 #limeTracks span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
 #limeTracks small {font:inherit;font-variant-numeric:tabular-nums}

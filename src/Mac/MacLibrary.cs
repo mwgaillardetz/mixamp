@@ -234,7 +234,13 @@ sealed partial class MacLibrary : IDisposable
             var (installed,latest,available)=await AppUpdates.Check(ct);
             return new { installed,latest,available };
         }
-        if(r.Action=="openUpdate"){AppUpdates.OpenReleasePage();return true;}
+        if(r.Action=="installUpdate"){await InstallUpdate(r.Value,ct);return true;}
+        if(r.Action=="saveLibrarySearch")
+        {
+            if(r.Id!=scope.Key)return false;
+            store.Set(r.Id,"librarySearch",r.Value);
+            return true;
+        }
         if (r.Action=="savePlayback")
         {
             if(r.Id!=scope.Key || !double.IsFinite(r.Seconds) || r.Seconds<0)return false;
@@ -456,7 +462,7 @@ sealed partial class MacLibrary : IDisposable
                 case "launchSongs": return (object?)store.ReadLaunchSongs(scope,r.Id,r.Extra=="-1") ?? false;
                 case "config": return new { navAddress=store.Get("installation","navAddress"), sourceGroups=store.Get("installation","sourceGroups"), hasPlex=scope.Library.Length>0, hasLocalPlaylists=store.LocalPlaylists().Length>0, hasLocalMusic=store.HasLocalMusic, setupNeeded=scope.Library.Length>0 && !store.HasBrowseCache(scope), hasDownloads=new OfflineLibrary(store,scope).HasTracks, remoteRoute=store.Get("server/"+scope.Server,"route")=="remote", scope=scope.Key, eq=store.Get("installation","eq") ?? "Auto", columns=store.Get("installation","columns"),
                     startupUpdates=store.Get("installation","startupUpdates")=="on",
-                    columnWidths=store.Get("installation","columnWidths"),
+                    columnWidths=store.Get("installation","columnWidths"),librarySearch=store.Get(scope.Key,"librarySearch"),
                     playbackQueue=store.Get(scope.Key,"playbackQueue"), playbackClock=store.Get(scope.Key,"playbackClock"),
                     clicktunesAccents=ThemeCatalog.ClicktunesAccents, clicktunesAccent=ThemeCatalog.ResolveClicktunesAccent(store.Get("installation","clicktunesAccent")).Name,
                     visualizerStyles=VisualizerStyles.All, nowPlayingVisualizer=VisualizerStyles.Read(store,"bars"),
