@@ -3,6 +3,8 @@
 # Mixamp
 
 A music player for Plex, Navidrome, and local audio files, inspired by classic iTunes and Winamp.
+<img width="1162" height="703" alt="image" src="https://github.com/user-attachments/assets/15b562cb-871a-4606-a30d-c321128d4846" />
+
 
 [Download Mixamp for Windows or Mac](https://github.com/mwgaillardetz/mixamp/releases/latest)
 
