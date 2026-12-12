@@ -1222,6 +1222,8 @@ public partial class MainWindow : Window
             Key.Z when Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) => "Redo",
             Key.I when Keyboard.Modifiers == ModifierKeys.Control => "Song Info",
             Key.Delete when Songs.IsKeyboardFocusWithin && vm.Section == "Playlists" => "Remove from playlist",
+            Key.Delete when Songs.IsKeyboardFocusWithin && vm.Section == "Local playlists" => "Remove from local playlist",
+            Key.Delete when Songs.IsKeyboardFocusWithin && vm.Section == "Navidrome playlists" => null,
             Key.Delete when Songs.IsKeyboardFocusWithin => "Delete tracks from server",
             Key.Enter when Songs.IsKeyboardFocusWithin => "Play",
             Key.Space when Keyboard.Modifiers == ModifierKeys.None => "Toggle",

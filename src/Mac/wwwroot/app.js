@@ -830,9 +830,7 @@ function localActions(){
   return [["Add audio files…",async()=>{if(await call("addLocalFiles"))await openLocal();}],
     ["New local playlist…",async()=>openLocal("Local playlists",await newLocalList())],
     ["Add to local playlist…",selection.size?addLocalSelection:null],
-    ...(localPage==="Local playlists" && localPlaylistId?[["Remove from local playlist",selection.size?async()=>{
-      const tracks=await chosen(selectedEntries(),true);await call("removeLocalMembers",{id:localPlaylistId,ids:tracks.map(t=>t.id)});await openLocal(localPage,localPlaylistId);
-    }:null],["Delete local playlist…",async()=>{
+    ...(localPage==="Local playlists" && localPlaylistId?[["Remove from local playlist",selection.size?removePlaylistSelection:null],["Delete local playlist…",async()=>{
       const id=localPlaylistId;
       await ask("Delete local playlist?",{lines:[$("heading").textContent]});
       await call("deleteLocalPlaylist",{id});localListRequest=null;await openLocal("Local playlists");
@@ -2002,6 +2000,24 @@ async function refreshOpenPlaylist(){
   if(playlistView===fresh)await firstSongs();
 }
 
+async function removePlaylistSelection(){
+  const view=radioView, local=localPlaylistId, id=local||listId;
+  if(!id || !selection.size)return;
+  if(!local && lists.some(p=>p.id===id && p.smart))throw Error("Smart playlist membership is managed by its rules.");
+  const tracks=await chosen(selectedEntries(),!!local);
+  if(view!==radioView)return;
+  if(local){
+    await call("removeLocalMembers",{id,ids:tracks.map(t=>t.id)});
+    if(view===radioView)await openLocal("Local playlists",id);
+    return;
+  }
+  const entries=new Set(tracks.map(t=>t.playlistItem));
+  if([...entries].some(entry=>!entry))throw Error("Select a playlist entry.");
+  try{
+    for(const value of entries)await call("removeEntry",{id,value});
+  }finally{if(view===radioView)await refreshOpenPlaylist();}
+}
+
 async function saveTrackEdit(action,id,patch,label){
   if(trackOperationBusy)return;
   trackOperationBusy=true;
@@ -2155,7 +2171,7 @@ function edits(){return [["Undo",()=>historyAction("undo")],["Redo",()=>historyA
     const value=await ask("Edit "+key.toLowerCase(),{value:t[tags[key]]||""});const editor=await call("metadata",{ids:[t.id]});await saveTrackEdit("saveFileMetadata",editor.id,{[key]:value},"“"+t.title+"”");}],
   ["Edit playback range",editRange],
   ["Rename file",()=>review("rename")],["Organize files by artist",()=>review("organize")],["Delete from library…",()=>review("delete")],
-  ...(listId?[["Remove from playlist",async()=>{for(const t of await chosen())await call("removeEntry",{id:listId,value:t.playlistItem});await playlist({id:listId,name:section});}]]:[])];}
+  ...(listId?[["Remove from playlist",removePlaylistSelection]]:[])];}
 async function customEq(){
   const original=eqMode, dlg=$("review"),body=$("reviewBody");
   let values=original.startsWith("Custom|")?original.split("|").slice(1).map(Number):[0,0,0];
@@ -2403,6 +2419,11 @@ document.onkeydown=run(async e=>{
   }
   if(mod && key.toLowerCase()==="z"){e.preventDefault();await historyAction(e.shiftKey?"redo":"undo");return;}
   if(target!==grid || !rowCount())return;
+  if((key==="Delete" || key==="Backspace") && !mod && !e.altKey && !e.shiftKey && (listId || localPlaylistId)){
+    e.preventDefault();
+    if(!e.repeat)await removePlaylistSelection();
+    return;
+  }
   if(key==="Enter"){e.preventDefault();if(!e.repeat)await startSelection();return;}
   const page=Math.max(1,Math.floor((grid.clientHeight-headerHeight)/rowHeight));
   const positions={ArrowDown:cursor+1,ArrowUp:cursor-1,PageDown:cursor+page,PageUp:cursor-page,Home:0,End:rowCount()-1};
