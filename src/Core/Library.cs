@@ -11,7 +11,7 @@ public sealed partial class Library(Plex api, Scope scope)
         System.Text.Json.JsonSerializer.Serialize(new[] { n.Str("updatedAt"), n.Str("title"),
             n.Str("grandparentTitle"), n.Str("parentTitle"), n.Str("originalTitle"),
             n.Str("grandparentRatingKey"), n.Str("parentRatingKey"), n.Str("parentIndex"),
-            n.Str("index"), n.Str("year"), n.Str("duration"), n["Genre"]?.ToJsonString() ?? "" });
+            n.Str("index"), n.Str("year"), n.Str("duration"), n["Genre"]?.ToJsonString() ?? "", n.Str("addedAt") });
 
     public async Task<bool> Sync(Store store, Func<Task> firstPage, CancellationToken ct,
         Action<int,int,bool>? progress = null)

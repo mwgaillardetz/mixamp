@@ -410,13 +410,14 @@ public partial class MainWindow : Window
             }
         };
         Closed += (_, _) => { albumRequest?.Cancel(); memberRequest?.Cancel(); };
+        Songs.IsVisibleChanged += (_, _) => RefreshDetails();
         vm.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(vm.SearchField))
                 SearchField.SelectedItem = SearchField.Items.Cast<ComboBoxItem>().First(item => Equals(item.Tag, vm.SearchField));
             if(headPlayer!=null && limeNavOpen && e.PropertyName==nameof(vm.Section) && vm.Section!="Radio")
             {limeShelfOpen=true;LayoutLimeDrawers();}
-            if(e.PropertyName==nameof(vm.Selected))RefreshDetails();
+            if(e.PropertyName is nameof(vm.Selected) or nameof(vm.PlayingTrackId))RefreshDetails();
             if (e.PropertyName == nameof(vm.Section) && vm.Section == "Local playlists") LocalPlaylistFolder.IsExpanded = true;
             if(e.PropertyName==nameof(vm.Section))ImportMusicButton.Visibility=SearchField.Visibility=vm.Section=="Songs"?Visibility.Visible:Visibility.Collapsed;
             if (e.PropertyName == nameof(vm.Now)) RefreshAlbum();
@@ -596,6 +597,7 @@ public partial class MainWindow : Window
     static string ColumnKey(DataGridColumn column) =>
         column.SortMemberPath==nameof(Mixamp.Core.Track.TrackArtistSortKey) ? nameof(Mixamp.Core.Track.ArtistDisplay) :
         column.SortMemberPath==nameof(Mixamp.Core.Track.AlbumArtistSortKey) ? nameof(Mixamp.Core.Track.Artist) :
+        column.SortMemberPath==nameof(Mixamp.Core.Track.AddedAt) ? nameof(Mixamp.Core.Track.AddedAt) :
         column is DataGridBoundColumn { Binding: Binding binding } ? binding.Path.Path : column.SortMemberPath;
 
     void RememberWindowLayout()

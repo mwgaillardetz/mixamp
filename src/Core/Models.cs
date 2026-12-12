@@ -43,6 +43,10 @@ public record Track(
 {
     public long ListenerCount { get; init; }
     public long PlayCount { get; init; }
+    public long? AddedAt { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public DateTimeOffset? DateAdded => AddedAt is >= -62135596800 and <= 253402300799
+        ? DateTimeOffset.FromUnixTimeSeconds(AddedAt.Value).ToLocalTime() : null;
     public string? ReleaseType { get; init; }
     public bool? HasEmbeddedCover { get; init; }
 
@@ -129,7 +133,8 @@ public record Track(
             n.Str("playlistItemID"),
             CleanKey(n.Str("thumb")) is { Length: > 0 } thumb ? thumb : CleanKey(n.Str("parentThumb")),
             n.Str("librarySectionID")
-        ) { ListenerCount=n.Num("ratingCount"), PlayCount=n.Num("viewCount") };
+        ) { ListenerCount=n.Num("ratingCount"), PlayCount=n.Num("viewCount"),
+            AddedAt=long.TryParse(n.Str("addedAt"),out var addedAt) ? addedAt : null };
     }
 }
 

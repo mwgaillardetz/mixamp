@@ -91,6 +91,7 @@ public sealed partial class Store
         ["FilePath"] = "json_extract(data,'$.Parts[0].File') COLLATE NOCASE",
         ["Format"] = "json_extract(data,'$.Format') COLLATE NOCASE",
         ["Bitrate"] = "json_extract(data,'$.Bitrate')",
+        ["AddedAt"] = "json_extract(data,'$.AddedAt')",
     };
 
     static SqliteConnection Open(string path)

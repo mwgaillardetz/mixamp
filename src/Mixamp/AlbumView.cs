@@ -21,9 +21,14 @@ public partial class MainWindow
     CancellationTokenSource? detailRequest;
     async void RefreshDetails()
     {
+        var track = Inspector.IsVisible
+            ? (Songs.IsVisible && vm.Selected is { Id.Length: > 0 } selected ? selected : vm.NowPlayingTrack)
+            : null;
+        if (ReferenceEquals(DetailContent.DataContext, track)) return;
+        DetailContent.DataContext = track;
         detailRequest?.Cancel();
         DetailArt.Source=null;DetailRange.Text="";
-        if(!Inspector.IsVisible || vm.Api is not {} api || vm.Selected is not {} track || track.Id=="" || Store.IsLocal(track) || Session.IsNav(track.Id))return;
+        if(track==null || vm.Api is not {} api || Store.IsLocal(track) || Session.IsNav(track.Id))return;
         using var request=new CancellationTokenSource();
         detailRequest=request;
         try

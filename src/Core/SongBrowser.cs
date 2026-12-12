@@ -28,6 +28,7 @@ public sealed partial class Library
             "title"=>"track.titleSort", "artistdisplay"=>"track.originalTitle", "artist"=>"artist.titleSort",
             "album"=>"album.titleSort", "disc"=>"track.parentIndex", "number"=>"track.index", "year"=>"album.year",
             "length"=>"track.duration", "genre"=>"track.genre", "filepath"=>"track.file",
+            "addedat"=>"track.addedAt",
             "format"=>"track.audioCodec", "bitrate"=>"track.bitrate", _=>throw new ArgumentException("Unknown sort column.")
         };
         var order = IsArtistColumn(column) ? "id" : field + (descending ? ":desc" : ":asc");

@@ -435,7 +435,8 @@
       </DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
       <DataGridTextColumn Header="Disc" Binding="{Binding Disc}" Width="45"/>
       <DataGridTextColumn Header="#" Binding="{Binding Number}" Width="40"/>
-      <DataGridTextColumn Header="Year" Binding="{Binding Year}" Width="54"/>
+       <DataGridTextColumn Header="Year" Binding="{Binding Year}" Width="54"/>
+       <DataGridTextColumn Header="Date added" Binding="{Binding DateAdded, StringFormat={}{0:d}}" SortMemberPath="AddedAt" Width="110"/>
       <DataGridTextColumn Header="Time" Binding="{Binding Length}" Width="72"><DataGridTextColumn.ElementStyle><Style TargetType="TextBlock"><Setter Property="TextAlignment" Value="Right"/></Style></DataGridTextColumn.ElementStyle></DataGridTextColumn>
       <DataGridTextColumn Header="Genre" Binding="{Binding Genre}" Width="140" Visibility="Collapsed"/>
       <DataGridTextColumn Header="File path" Binding="{Binding FilePath}" Width="320" Visibility="Collapsed"/>
@@ -447,9 +448,11 @@
    </DockPanel></Border>
    <Border Grid.Column="2" x:Name="Inspector" CornerRadius="14" SizeChanged="ClipPane" Margin="6,0,0,0" Padding="14" Background="{DynamicResource Side}" BorderBrush="{DynamicResource Line}" BorderThickness="1" Visibility="Collapsed"><ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"><StackPanel TextElement.Foreground="{DynamicResource Ink}">
     <TextBlock Text="Track details" Foreground="{DynamicResource Muted}" FontWeight="SemiBold" Margin="0,0,0,12"/><Image x:Name="DetailArt" MaxHeight="100" Stretch="Uniform"/>
-    <TextBlock Text="{Binding Selected.Title}" TextWrapping="Wrap" FontSize="18" FontWeight="SemiBold"/><TextBlock TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,4"><Hyperlink Style="{StaticResource CreditLink}" Tag="{Binding Selected, Converter={StaticResource Credit}, ConverterParameter=performer}" Click="OpenCreditLink"><Run Text="{Binding Selected.ArtistDisplay,Mode=OneWay}"/></Hyperlink></TextBlock>
-    <TextBlock Margin="0,8,0,2" TextWrapping="Wrap"><Hyperlink Style="{StaticResource CreditLink}" Tag="{Binding Selected, Converter={StaticResource Credit}, ConverterParameter=album}" Click="OpenCreditLink"><Run Text="{Binding Selected.Album,Mode=OneWay}"/></Hyperlink></TextBlock><TextBlock Text="{Binding Selected.Format}" Foreground="{DynamicResource Muted}"/>
-    <TextBlock Text="{Binding Selected.FilePath}" TextWrapping="Wrap" Margin="0,8" ToolTip="{Binding Selected.FilePath}"/><TextBlock x:Name="DetailRange" TextWrapping="Wrap"/>
+    <StackPanel x:Name="DetailContent" DataContext="{x:Null}">
+     <TextBlock Text="{Binding Title}" TextWrapping="Wrap" FontSize="18" FontWeight="SemiBold"/><TextBlock TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,4"><Hyperlink Style="{StaticResource CreditLink}" Tag="{Binding Converter={StaticResource Credit}, ConverterParameter=performer}" Click="OpenCreditLink"><Run Text="{Binding ArtistDisplay,Mode=OneWay}"/></Hyperlink></TextBlock>
+     <TextBlock Margin="0,8,0,2" TextWrapping="Wrap"><Hyperlink Style="{StaticResource CreditLink}" Tag="{Binding Converter={StaticResource Credit}, ConverterParameter=album}" Click="OpenCreditLink"><Run Text="{Binding Album,Mode=OneWay}"/></Hyperlink></TextBlock><TextBlock Text="{Binding Format}" Foreground="{DynamicResource Muted}"/>
+     <TextBlock Text="{Binding FilePath}" TextWrapping="Wrap" Margin="0,8" ToolTip="{Binding FilePath}"/><TextBlock x:Name="DetailRange" TextWrapping="Wrap"/>
+    </StackPanel>
    </StackPanel></ScrollViewer></Border>
    <GridSplitter x:Name="DetailsSplitter" Grid.Column="2" HorizontalAlignment="Left" VerticalAlignment="Stretch" Width="5" Background="{DynamicResource Line}" Cursor="SizeWE" ToolTip="Drag to resize track details" ResizeDirection="Columns" ResizeBehavior="PreviousAndCurrent" Visibility="{Binding Visibility,ElementName=Inspector}" AutomationProperties.Name="Resize track details pane"/>
    <DockPanel Grid.Column="2" x:Name="DockedQueue" Width="195" Background="{DynamicResource Side}" Visibility="Collapsed"><TextBlock DockPanel.Dock="Top" Text="Up Next" FontWeight="SemiBold" Margin="10"/><ListBox ItemsSource="{Binding Queue}" DisplayMemberPath="Title" Background="{DynamicResource Paper}" Foreground="{DynamicResource Ink}"/></DockPanel>

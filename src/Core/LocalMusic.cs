@@ -38,12 +38,16 @@ public sealed partial class Store
             tracks.Add(new(id,string.IsNullOrWhiteSpace(tag.Title) ? Path.GetFileNameWithoutExtension(path) : tag.Title,
                 performer,artist,album,albumId,artistId,(int)tag.Disc,(int)tag.Track,(int)tag.Year,
                 (long)audio.Properties.Duration.TotalMilliseconds,string.Join(", ",tag.Genres),ext[1..],audio.Properties.AudioBitrate,"",
-                [new("", "", path, new FileInfo(path).Length, ext[1..])]) { ReleaseType=LocalReleaseType(audio), HasEmbeddedCover=tag.Pictures.Length>0 });
+                 [new("", "", path, new FileInfo(path).Length, ext[1..])]) { ReleaseType=LocalReleaseType(audio),
+                     HasEmbeddedCover=tag.Pictures.Length>0, AddedAt=DateTimeOffset.UtcNow.ToUnixTimeSeconds() });
         }
         using var db = Open(settings);
         using var tx = db.BeginTransaction();
         foreach (var track in tracks)
-            Sql(db,"INSERT INTO local_tracks VALUES($id,$data) ON CONFLICT(id) DO UPDATE SET data=excluded.data",
+            Sql(db,"""
+                INSERT INTO local_tracks VALUES($id,$data) ON CONFLICT(id) DO UPDATE SET
+                data=json_set(excluded.data,'$.AddedAt',json_extract(local_tracks.data,'$.AddedAt'))
+                """,
                 ("$id",track.Id),("$data",JsonSerializer.Serialize(track))).ExecuteNonQuery();
         tx.Commit();
     }

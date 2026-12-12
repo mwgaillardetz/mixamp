@@ -255,6 +255,7 @@ sealed partial class Session : INotifyPropertyChanged
         return Current==null ? null : MusicCredit.For(Current,field);
     }
     public Track? Current { get; private set; }
+    public Track? NowPlayingTrack => cast.CurrentSong?.SourceTrack ?? Current;
     public string PlayingAlbumId => cast.CurrentSong?.AlbumId ?? Current?.AlbumId ?? "";
     public string PlayingTrackId => cast.CurrentSong?.Id ?? Current?.Id ?? "";
     public System.Collections.IEnumerable PlayingQueue => cast.DeviceName == null ? Queue : cast.Songs;

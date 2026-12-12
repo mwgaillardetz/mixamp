@@ -52,7 +52,9 @@ public sealed class Navidrome
     string Id(JsonNode n,string key) => n.Str(key) is {Length:>0} id ? Prefix+id : "";
     Track Song(JsonNode n) => new(Id(n,"id"),n.Str("title"),n.Str("artist"),n.Str("artist"),n.Str("album"),
         Id(n,"albumId"),Id(n,"artistId"),(int)n.Num("discNumber"),(int)n.Num("track"),(int)n.Num("year"),
-        n.Num("duration")*1000,n.Str("genre"),n.Str("suffix"),(int)n.Num("bitRate"),"",[],Thumb:Id(n,"coverArt"));
+        n.Num("duration")*1000,n.Str("genre"),n.Str("suffix"),(int)n.Num("bitRate"),"",[],Thumb:Id(n,"coverArt"))
+        { AddedAt=DateTimeOffset.TryParse(n.Str("created"),System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.AssumeUniversal,out var created) ? created.ToUnixTimeSeconds() : null };
     public async Task<Track[]> Songs(CancellationToken ct)
     {
         const int size=500;

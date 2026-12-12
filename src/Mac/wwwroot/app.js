@@ -4,9 +4,10 @@ const audio = $("audio"), grid = $("grid"), menu = $("menu");
 const fields = [
   ["title","Title",230],["artistDisplay","Track artist",155],["artist","Artist",150],
   ["album","Album",160],["genre","Genre",100],["disc","Disc",48],["number","#",52],
-  ["year","Year",58],["length","Time",65],["filePath","File path",300],["format","Format",78],["bitrate","kbps",62]
+  ["year","Year",58],["addedAt","Date added",110],["length","Time",65],["filePath","File path",300],["format","Format",78],["bitrate","kbps",62]
 ];
-let columns = new Set(["title","artist","album","length"]), source=[], visible=[], lists=[], queue=[];
+let columns = new Set(["title","artist","album","length","addedAt"]), source=[], visible=[], lists=[], queue=[];
+const addedDateFormat=new Intl.DateTimeFormat();
 let selection=new Set(), anchor=-1, cursor=-1, section="Songs", listId="", sort="artist", direction=1, playing=null, queueAt=-1;
 let connected=false, songCount=0, songRequest=0, scrollTimer, reconnecting, opening;
 let setupBusy=false;
@@ -471,6 +472,7 @@ function sortedRows(){
       collator.compare(a.album||"",b.album||"") || a.disc-b.disc || a.number-b.number ||
       collator.compare(a.title,b.title) || collator.compare(a.id,b.id));
   }else if(sort==="filePath")rows.sort((a,b)=>direction*collator.compare(a.parts?.[0]?.file||"",b.parts?.[0]?.file||""));
+  else if(sort==="addedAt")rows.sort((a,b)=>direction*((a.addedAt??-Infinity)-(b.addedAt??-Infinity)));
   else if(sort)rows.sort((a,b)=>direction*(typeof a[key]==="number"?a[key]-b[key]:collator.compare(a[key]||"",b[key]||"")));
   return rows;
 }
@@ -989,7 +991,16 @@ function render(){
     else{row.classList.add("pending");missing.add(i-i%songPageSize);frag.append(row);continue;}
     row.draggable=connected && !isNav(t) && !isLocal(t) && !!t.id;
     if(t.id && t.id===currentTrackId())row.setAttribute("aria-current","true");
-    for(const [key] of shown){const cell=document.createElement("span");cell.dataset.field=key;cell.textContent=key==="artist"?t.albumArtistDisplay:key==="filePath"?(t.parts?.[0]?.file??""):(t[key]??"");if(["artist","artistDisplay","album"].includes(key))creditText(cell,t,key,cell.textContent);if(key===(columns.has("title")?"title":shown[0][0]))markDownloaded(cell,t);row.append(cell);}
+    for(const [key] of shown){
+      const cell=document.createElement("span");cell.dataset.field=key;
+      if(key==="addedAt"){
+        const date=t.addedAt==null?null:new Date(t.addedAt*1000);
+        cell.textContent=date && Number.isFinite(date.getTime())?addedDateFormat.format(date):"";
+      }else cell.textContent=key==="artist"?t.albumArtistDisplay:key==="filePath"?(t.parts?.[0]?.file??""):(t[key]??"");
+      if(["artist","artistDisplay","album"].includes(key))creditText(cell,t,key,cell.textContent);
+      if(key===(columns.has("title")?"title":shown[0][0]))markDownloaded(cell,t);
+      row.append(cell);
+    }
     frag.append(row);
   }
   for(const [offset,entry] of pendingSongs){
@@ -1531,8 +1542,10 @@ if(navigator.mediaSession){
     try{navigator.mediaSession.setActionHandler(action,run(handler));}catch(e){if(e.name!=="NotSupportedError")throw e;}
   }
 }
-function currentTrackId(){return castDevice?castTracks[castIndex]?.id:playing?.id;}
+function nowPlayingTrack(){return castDevice?castTracks[castIndex]:playing;}
+function currentTrackId(){return nowPlayingTrack()?.id;}
 function markPlaying(){
+  updateDetails();
   renderLimeTracks();
   for(const row of $("rows").children){
     const id=trackAt(Number(row.dataset.index))?.id;
@@ -2105,7 +2118,11 @@ function detailFact(label,value,track){
   term.textContent=label;description.textContent=value;if(track)creditText(description,track,"album",value);$("detailFacts").append(term,description);
 }
 async function updateDetails(){
-  const track=!$("inspector").hidden && selection.size===1 ? trackAt(selection.values().next().value) : null;
+  let track=null;
+  if(!$("inspector").hidden){
+    if(grid.hidden || !selection.size)track=nowPlayingTrack()??null;
+    else if(selection.size===1)track=trackAt(selection.values().next().value)??null;
+  }
   if(track===detailTrack)return;
   detailRequest?.abort();detailTrack=track;
   $("detailPrompt").hidden=!!track;$("detailContent").hidden=!track;
