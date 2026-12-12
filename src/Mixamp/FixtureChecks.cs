@@ -265,6 +265,200 @@ public partial class MainWindow
         finally { menu.IsSubmenuOpen = false; }
     }
 
+    async Task SmokeAppearance(string destination)
+    {
+        try
+        {
+            Directory.CreateDirectory(destination);
+            var appearance = Menus.Items.OfType<MenuItem>().Single(m => Equals(m.Header, "_View"));
+            string MenuState(MenuItem item)
+            {
+                var source = System.Windows.PresentationSource.FromVisual(item);
+                var popup = item.Template.FindName("PART_Popup", item) as System.Windows.Controls.Primitives.Popup;
+                return $"{item.Header}: loaded={item.IsLoaded}, visible={item.IsVisible}, source={source?.GetType().Name ?? "null"}, open={item.IsSubmenuOpen}, role={item.Role}, popup={popup?.IsOpen.ToString() ?? "null"}, arrow={(item.Template.FindName("arrow", item) as System.Windows.Shapes.Path)?.Visibility.ToString() ?? "null"}";
+            }
+            void Expand(MenuItem item)
+            {
+                var peer = new System.Windows.Automation.Peers.MenuItemAutomationPeer(item);
+                ((System.Windows.Automation.Provider.IExpandCollapseProvider)peer.GetPattern(
+                    System.Windows.Automation.Peers.PatternInterface.ExpandCollapse)!).Expand();
+            }
+            bool activated = Activate();
+            bool capture = System.Windows.Input.Mouse.Capture(Menus, System.Windows.Input.CaptureMode.SubTree);
+            string preflight = $"activate={activated}, IsActive={IsActive}, loaded={IsLoaded}, menusEnabled={Menus.IsEnabled}, menusVisible={Menus.IsVisible}, source={System.Windows.PresentationSource.FromVisual(Menus)?.GetType().Name ?? "null"}, capture={capture}, captured={System.Windows.Input.Mouse.Captured?.GetType().Name ?? "null"}";
+            if (!capture)
+                throw new IOException("Appearance smoke could not capture menu input: " + preflight);
+            async Task Invoke(MenuItem item)
+            {
+                var peer = new System.Windows.Automation.Peers.MenuItemAutomationPeer(item);
+                ((System.Windows.Automation.Provider.IInvokeProvider)peer.GetPattern(
+                    System.Windows.Automation.Peers.PatternInterface.Invoke)!).Invoke();
+                await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            }
+            Expand(appearance);
+            await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            if (!appearance.IsSubmenuOpen)
+                throw new IOException($"_View did not open after automation expansion; {preflight}; {MenuState(appearance)}");
+            Expand(themeMenu);
+            await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            foreach (var option in themeMenu.Items.Cast<MenuItem>())
+            {
+                if (!appearance.IsSubmenuOpen) Expand(appearance);
+                if (!themeMenu.IsSubmenuOpen) Expand(themeMenu);
+                await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                if (option.Items.Count > 0 && (option.IsCheckable || option.Role != MenuItemRole.SubmenuHeader))
+                    throw new IOException("Clicktunes must open as a submenu, not a checkable leaf.");
+                if (option.Items.Count == 0)
+                {
+                    await Invoke(option);
+                }
+                else
+                {
+                    Expand(option);
+                    await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    if (!appearance.IsSubmenuOpen || !themeMenu.IsSubmenuOpen)
+                        throw new IOException($"Menu ancestor closed while opening {option.Header}; {preflight}; {MenuState(appearance)}; {MenuState(themeMenu)}; captured={System.Windows.Input.Mouse.Captured?.GetType().Name ?? "null"}");
+                    var popup = option.Template.FindName("PART_Popup", option) as System.Windows.Controls.Primitives.Popup;
+                    if (!option.IsSubmenuOpen || popup?.IsOpen != true ||
+                        option.Template.FindName("arrow", option) is not System.Windows.Shapes.Path { Visibility: Visibility.Visible } ||
+                        option.Items.Cast<MenuItem>().Any(m => m.Role != MenuItemRole.SubmenuItem))
+                        throw new IOException($"Clicktunes color choices were not reachable in its submenu. {preflight}; captured={System.Windows.Input.Mouse.Captured?.GetType().Name ?? "null"}; {MenuState(appearance)}; {MenuState(themeMenu)}; {MenuState(option)}; children={string.Join(",", option.Items.Cast<MenuItem>().Select(m => $"{m.Header}:{m.Role}/loaded={m.IsLoaded}/visible={m.IsVisible}/source={System.Windows.PresentationSource.FromVisual(m)?.GetType().Name ?? "null"}"))}.");
+                    if (option.Header.Equals(ThemeCatalog.Clicktunes))
+                    {
+                        var popupContent = (FrameworkElement)popup!.Child;
+                        var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(
+                            (int)Math.Ceiling(popupContent.ActualWidth), (int)Math.Ceiling(popupContent.ActualHeight),
+                            96, 96, PixelFormats.Pbgra32);
+                        bitmap.Render(popupContent);
+                        var png = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                        png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+                        using var output = File.Create(Path.Combine(destination, "appearance-clicktunes-menu.png"));
+                        png.Save(output);
+                    }
+                    foreach (var color in option.Items.Cast<MenuItem>())
+                    {
+                        if (!appearance.IsSubmenuOpen) Expand(appearance);
+                        if (!themeMenu.IsSubmenuOpen) Expand(themeMenu);
+                        await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                        Expand(option);
+                        await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                        await Invoke(color);
+                        if (theme != (string)option.Header || !color.IsChecked ||
+                            option.Items.Cast<MenuItem>().Count(m => m.IsChecked) != 1 || !option.IsChecked ||
+                            themeMenu.Items.Cast<MenuItem>().Count(m => m.IsChecked) != 1 ||
+                            vm.Store.Get("installation", "clicktunesAccent") != (string)color.Header)
+                            throw new IOException($"Clicktunes color selection failed: theme={theme}, leaf={color.Header}, checked={color.IsChecked}, checkedLeaves={option.Items.Cast<MenuItem>().Count(m => m.IsChecked)}, parent={option.IsChecked}, parents={themeMenu.Items.Cast<MenuItem>().Count(m => m.IsChecked)}, saved={vm.Store.Get("installation", "clicktunesAccent")}.");
+                    }
+                    option.IsSubmenuOpen = false;
+                }
+                if (theme != (string)option.Header || !option.IsChecked ||
+                    themeMenu.Items.Cast<MenuItem>().Count(m => m.IsChecked) != 1 ||
+                    vm.Store.Get("installation", "theme") != theme)
+                    throw new IOException($"Theme selection was not exclusive and persisted: selected={theme}, item={option.Header}, checked={option.IsChecked}, parents={themeMenu.Items.Cast<MenuItem>().Count(m => m.IsChecked)}, stored={vm.Store.Get("installation", "theme")}.");
+            }
+            var clicktunes = themeMenu.Items.Cast<MenuItem>().Single(m => Equals(m.Header, ThemeCatalog.Clicktunes));
+            if (!appearance.IsSubmenuOpen) Expand(appearance);
+            if (!themeMenu.IsSubmenuOpen) Expand(themeMenu);
+            await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            await Invoke(themeMenu.Items.Cast<MenuItem>().Single(m => Equals(m.Header, "Silver Halide")));
+            if (clicktunes.Items.Cast<MenuItem>().Any(m => m.IsChecked))
+                throw new IOException("Inactive Clicktunes accent remained checked.");
+            var restoredAccent = clicktunes.Items.Cast<MenuItem>().First();
+            if (!appearance.IsSubmenuOpen) Expand(appearance);
+            if (!themeMenu.IsSubmenuOpen) Expand(themeMenu);
+            await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            Expand(clicktunes);
+            await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            await Invoke(restoredAccent);
+            if (!clicktunes.IsChecked || clicktunes.Items.Cast<MenuItem>().Count(m => m.IsChecked) != 1 ||
+                themeMenu.Items.Cast<MenuItem>().Count(m => m.IsChecked) != 1 ||
+                vm.Store.Get("installation", "theme") != ThemeCatalog.Clicktunes ||
+                vm.Store.Get("installation", "clicktunesAccent") != (string)restoredAccent.Header)
+                throw new IOException("Returning to Clicktunes did not restore its selected accent.");
+            themeMenu.IsSubmenuOpen = false;
+            appearance.IsSubmenuOpen = false;
+            System.Windows.Input.Mouse.Capture(null);
+            CoverToggle.IsEnabled = true;
+            CoverArt.Source = new System.Windows.Media.DrawingImage(new System.Windows.Media.DrawingGroup
+            {
+                Children = { new System.Windows.Media.GeometryDrawing(Brushes.CornflowerBlue, null,
+                    new System.Windows.Media.EllipseGeometry(new Point(20, 20), 20, 20)) }
+            });
+            CoverArt.RenderTransform = new RotateTransform(27);
+            CoverArt.Visibility = Visibility.Visible;
+            TrackDisplay.Text = "A very long deterministic title to exercise the Now Playing layout";
+            TrackCredits.Inlines.Clear();
+            TrackCredits.Inlines.Add(new System.Windows.Documents.Run("A long artist byline · Album title · FLAC"));
+            var geometry = new List<object>();
+            foreach (var sample in new[]
+            {
+                (System: 1d, App: 1d, Width: 1100d),
+                (System: 2d, App: 1d, Width: 640d),
+                (System: 2d, App: 1d, Width: 1100d),
+                (System: 1d, App: 1.3, Width: 820d),
+                (System: 2d, App: 1.3, Width: 640d),
+            })
+            {
+                foreach (var sampleTheme in new[] { ThemeCatalog.Clicktunes, ThemeCatalog.ClicktunesDark, "Bitstream 98", "Groovamp" })
+                {
+                    FontSize = 12 * sample.System;
+                    Apply(sampleTheme);
+                    Shell.LayoutTransform = new ScaleTransform(sample.App, sample.App);
+                    Width = sample.Width;
+                    UpdateLayout();
+                    await Dispatcher.InvokeAsync(() => UpdateLayout(), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    foreach (double angle in new[] { 0d, 27d, 90d })
+                    {
+                        CoverArt.RenderTransform = new RotateTransform(angle);
+                        UpdateLayout();
+                        var clip = (EllipseGeometry)CoverArt.Clip;
+                        var transform = CoverArt.TransformToVisual(PlayerContent);
+                        var center = transform.Transform(clip.Center);
+                        var edgeX = transform.Transform(new Point(clip.Center.X + clip.RadiusX, clip.Center.Y));
+                        var edgeY = transform.Transform(new Point(clip.Center.X, clip.Center.Y + clip.RadiusY));
+                        double radius = Math.Max((edgeX - center).Length, (edgeY - center).Length);
+                        var art = new Rect(center.X - radius, center.Y - radius, radius * 2, radius * 2);
+                        var title = TrackDisplay.TransformToVisual(PlayerContent).TransformBounds(
+                            new Rect(0, 0, TrackDisplay.ActualWidth, TrackDisplay.ActualHeight));
+                        var credits = TrackCredits.TransformToVisual(PlayerContent).TransformBounds(
+                            new Rect(0, 0, TrackCredits.ActualWidth, TrackCredits.ActualHeight));
+                        if (art.IntersectsWith(title) || art.IntersectsWith(credits))
+                            throw new IOException($"Rotating artwork overlaps title/byline at system {sample.System:P0}, app {sample.App:P0}, {sample.Width}px, angle {angle}°: art={art}, title={title}, credits={credits}.");
+                        geometry.Add(new
+                        {
+                            theme = sampleTheme, systemScale = sample.System, appScale = sample.App,
+                            width = sample.Width, angle, art = art.ToString(),
+                            title = title.ToString(), credits = credits.ToString()
+                        });
+                        if (angle == 27 &&
+                            ((sampleTheme == ThemeCatalog.Clicktunes && sample.System == 1 && sample.App == 1 && sample.Width == 1100) ||
+                             (sampleTheme == ThemeCatalog.ClicktunesDark && sample.System == 2 && sample.App == 1.3 && sample.Width == 640) ||
+                             (sampleTheme == "Groovamp" && sample.System == 2 && sample.App == 1 && sample.Width == 1100)))
+                        {
+                            var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(
+                                (int)ActualWidth, (int)ActualHeight, 96, 96, PixelFormats.Pbgra32);
+                            bitmap.Render(this);
+                            var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                            encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+                            using var output = File.Create(Path.Combine(destination,
+                                $"appearance-{sampleTheme.Replace(" ", "-")}-{(int)sample.Width}-{sample.App:P0}.png"));
+                            encoder.Save(output);
+                        }
+                    }
+                }
+            }
+            File.WriteAllText(Path.Combine(destination, "appearance-smoke.json"),
+                System.Text.Json.JsonSerializer.Serialize(new { passed = true, geometry }));
+            Application.Current.Shutdown(0);
+        }
+        catch (Exception ex)
+        {
+            System.Windows.Input.Mouse.Capture(null);
+            File.WriteAllText(Path.Combine(destination, "failure.txt"), ex.ToString());
+            Application.Current.Shutdown(1);
+        }
+    }
+
     async Task Smoke(string destination)
     {
         try
@@ -401,8 +595,12 @@ public partial class MainWindow
                     var colors = option.Items.Cast<MenuItem>().ToArray();
                     if (!colors.Select(m => (string)m.Header).SequenceEqual(ThemeCatalog.ClicktunesAccents.Select(a => a.Name)) || colors.Any(m => m.HasItems))
                         throw new IOException("Clicktunes should list its colors directly.");
+                    if (option.IsCheckable || option.Role != MenuItemRole.SubmenuHeader)
+                        throw new IOException("Clicktunes must open as a submenu, not a checkable leaf.");
                     var color = colors.Single(m => Equals(m.Header, clicktunesAccent.Name));
                     color.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    if (!color.IsChecked || colors.Count(m => m.IsChecked) != 1 || !option.IsChecked)
+                        throw new IOException("Clicktunes accent selection must be exclusive while retaining its active-theme check.");
                 }
                 else option.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 if (theme != name || !option.IsChecked || themeMenu.Items.OfType<MenuItem>().Count(m => m.IsChecked) != 1 ||

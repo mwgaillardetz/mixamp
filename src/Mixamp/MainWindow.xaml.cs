@@ -44,11 +44,12 @@ public partial class MainWindow : Window
         );
         var args = Environment.GetCommandLineArgs().Skip(1).ToArray();
         bool smoke = args.FirstOrDefault() == "--smoke-demo" && args.Length == 2;
+        bool appearanceSmoke = args.FirstOrDefault() == "--smoke-appearance" && args.Length == 2;
         bool probe = args.Length == 4 && args[0] == "--probe-media";
         bool benchmark = args.Length == 4 && args[0] == "--bench-demo";
         if (benchmark)
             dir = Path.Combine(Path.GetFullPath(args[1]), "demo-profile");
-        if (smoke || probe)
+        if (smoke || appearanceSmoke || probe)
             dir = Directory.CreateTempSubdirectory("mixamp-smoke-").FullName;
         if (new Uri(dir).IsUnc)
             throw new IOException("Mixamp requires a local user profile for its databases.");
@@ -237,7 +238,8 @@ public partial class MainWindow : Window
         foreach (var entry in ThemeCatalog.All)
         {
             var option = new MenuItem { Header = entry.Name, FontWeight = FontWeights.Normal,
-                IsCheckable = true, ToolTip = entry.Description, Padding = new Thickness(9,3,8,3) };
+                IsCheckable = entry.Name is not (ThemeCatalog.Clicktunes or ThemeCatalog.ClicktunesDark),
+                ToolTip = entry.Description, Padding = new Thickness(9,3,8,3) };
             themeMenu.Items.Add(option);
             if (entry.Name is not (ThemeCatalog.Clicktunes or ThemeCatalog.ClicktunesDark))
             {
@@ -544,6 +546,10 @@ public partial class MainWindow : Window
                     await Smoke(args[1]);
                     return;
                 }
+                if (appearanceSmoke)
+                {
+                    return;
+                }
                 if (probe)
                 {
                     await Probe(args[1], args[2], args[3]);
@@ -558,6 +564,17 @@ public partial class MainWindow : Window
                 vm.Status = Session.Message(ex);
             }
         };
+        if (appearanceSmoke)
+        {
+            EventHandler? rendered = null;
+            rendered = async (_, _) =>
+            {
+                ContentRendered -= rendered;
+                await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                await SmokeAppearance(args[1]);
+            };
+            ContentRendered += rendered;
+        }
         SystemParameters.StaticPropertyChanged += (s, e) =>
         {
             if (e.PropertyName == "HighContrast")
@@ -962,7 +979,9 @@ public partial class MainWindow : Window
         foreach (MenuItem item in themeMenu.Items)
         {
             item.IsChecked = Equals(item.Header, theme);
-            foreach (MenuItem color in item.Items) color.IsChecked = Equals(color.Header, clicktunesAccent.Name);
+            foreach (MenuItem color in item.Items)
+                color.IsChecked = Equals(color.Header, clicktunesAccent.Name) &&
+                    (item.Header is string colorTheme && Equals(colorTheme, theme));
         }
         var p = selected.Palette;
         var dict = new ResourceDictionary
@@ -1066,6 +1085,8 @@ public partial class MainWindow : Window
         NowBars.Height = amp ? 26 : 36;
         double coverSize = amp ? 28 : 40;
         CoverArt.Width = CoverArt.Height = coverSize;
+        CoverToggle.Width = coverSize;
+        CoverToggle.Height = coverSize;
         CoverArt.Clip = new EllipseGeometry(new Point(coverSize/2, coverSize/2), coverSize/2, coverSize/2);
         if (amp) TrackDisplay.ClearValue(FontSizeProperty);
         else TrackDisplay.FontSize = FontSize * 1.3;
