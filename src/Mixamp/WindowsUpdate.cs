@@ -6,15 +6,23 @@ namespace Mixamp;
 
 static class WindowsUpdate
 {
+    internal static (string Root, bool Msi) ResolveLayout(string baseDirectory, string? installed)
+    {
+        var payload=new DirectoryInfo(Path.TrimEndingDirectorySeparator(baseDirectory));
+        bool Registered(string path) => !string.IsNullOrWhiteSpace(installed) &&
+            Path.TrimEndingDirectorySeparator(installed).Equals(path,StringComparison.OrdinalIgnoreCase);
+        // A standalone build can replace the launcher. Only the registered MSI may repair that layout.
+        if(Registered(payload.FullName))return (payload.FullName,true);
+        if(payload.Name.Equals("app",StringComparison.OrdinalIgnoreCase) && payload.Parent is {} parent &&
+            File.Exists(Path.Combine(parent.FullName,"Mixamp.exe")))
+            return (parent.FullName,Registered(parent.FullName));
+        throw new IOException("This standalone build cannot update itself. Install the Windows MSI or extract the complete portable ZIP.");
+    }
+
     public static async Task Prepare(string version)
     {
-        var payload=new DirectoryInfo(AppContext.BaseDirectory);
-        var root=payload.Parent?.FullName;
-        if(root==null || !payload.Name.Equals("app",StringComparison.OrdinalIgnoreCase) ||
-            !File.Exists(Path.Combine(root,"Mixamp.exe")))
-            throw new IOException("Run the installed or extracted copy of Mixamp to update it.");
         var installed=Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Mixamp\Installer","Directory",null) as string;
-        bool msi=installed!=null && Path.TrimEndingDirectorySeparator(installed).Equals(root,StringComparison.OrdinalIgnoreCase);
+        var (root,msi)=ResolveLayout(AppContext.BaseDirectory,installed);
         var stage=Path.Combine(msi?Path.GetTempPath():root,".mixamp-update-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(stage);
         try

@@ -464,6 +464,7 @@ public partial class MainWindow
         try
         {
             Directory.CreateDirectory(destination);
+            CheckUpdateLayouts();
             var firstSetup = vm.ConnectFixture();
             if (!vm.IsInitializing || vm.Action.CanExecute("Songs"))
                 throw new IOException("First setup must disable library commands until ready.");
@@ -666,6 +667,10 @@ public partial class MainWindow
             var originalQueue = vm.Queue.ToArray();
             var originalTrack = vm.Current;
             var originalIndex = vm.PlayingQueueIndex;
+            await CheckTrackHeaderSorting();
+            if(!ReferenceEquals(vm.Current,originalTrack) || vm.PlayingQueueIndex!=originalIndex ||
+               !vm.Queue.SequenceEqual(originalQueue))
+                throw new IOException("Sorting the radio view changed playback or queue order.");
             var wasPlaying = vm.Playing;
             var originalShuffle = vm.IsShuffleEnabled;
             var shuffleButton = VisualChildren<System.Windows.Controls.Primitives.ToggleButton>(LibraryTools)
@@ -679,6 +684,14 @@ public partial class MainWindow
                     !vm.Queue.SequenceEqual(originalQueue))
                     throw new IOException("Toggling shuffle changed playback or the live queue.");
             }
+            vm.SearchText="Session";
+            using(var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(5)))
+                while(Songs.Items.Filter==null)await Task.Delay(20,timeout.Token);
+            Songs.SelectedIndex=0;
+            var chosen=(Track)Songs.SelectedItem;
+            await vm.Run("Play");
+            if(vm.PlayingQueueIndex!=Array.FindIndex(originalQueue,t=>ReferenceEquals(t,chosen)))
+                throw new IOException("Playing a filtered, sorted radio row selected the wrong queue entry.");
             await vm.Run("Radio");
             if (!RadioPane.IsVisible || QueueBack.IsVisible || vm.Queue.Count == 0)
                 throw new IOException("Returning to stations lost the queue.");
@@ -706,6 +719,26 @@ public partial class MainWindow
         return null;
     }
 
+    static void CheckUpdateLayouts()
+    {
+        var folder=Directory.CreateTempSubdirectory("mixamp-update-layout-");
+        try
+        {
+            var root=folder.FullName;
+            var registered=root+Path.DirectorySeparatorChar;
+            var payload=Path.Combine(root,"app")+Path.DirectorySeparatorChar;
+            File.WriteAllBytes(Path.Combine(root,"Mixamp.exe"),[]);
+            if(WindowsUpdate.ResolveLayout(payload,registered)!=(root,true) ||
+               WindowsUpdate.ResolveLayout(registered,registered)!=(root,true) ||
+               WindowsUpdate.ResolveLayout(payload,null)!=(root,false))
+                throw new IOException("Incorrect Windows update package selection.");
+            try { WindowsUpdate.ResolveLayout(registered,null); }
+            catch(IOException) { return; }
+            throw new IOException("An unregistered standalone build must not replace its parent directory.");
+        }
+        finally { folder.Delete(true); }
+    }
+
     async Task CheckLetterNavigation()
     {
         LetterToggle.IsChecked=true;
@@ -731,20 +764,6 @@ public partial class MainWindow
                Songs.ItemContainerGenerator.ContainerFromIndex(target) is not DataGridRow { IsVisible:true })
                 throw new IOException($"{column} jump to {letter} expected row {target}, selected {Songs.SelectedIndex}; {vm.Status}");
         }
-        async Task CheckSortIndicator(string column, System.ComponentModel.ListSortDirection direction)
-        {
-            await Dispatcher.InvokeAsync(()=>{}, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-            Songs.UpdateLayout();
-            if(VisualChildren<FrameworkElement>(Songs).Any(child=>
-                child.Name=="SortIndicator" && child.Visibility==Visibility.Hidden))
-                throw new IOException("Inactive sort indicators must not take space from narrow headers.");
-            var marked=VisualChildren<System.Windows.Controls.Primitives.DataGridColumnHeader>(Songs)
-                .Where(header=>VisualChildren<FrameworkElement>(header).Any(child=>
-                    child.Name=="SortIndicator" && child.IsVisible && child.ActualWidth>0 && child.ActualHeight>0))
-                .ToArray();
-            if(marked.Length!=1 || ColumnKey(marked[0].Column)!=column || marked[0].SortDirection!=direction)
-                throw new IOException($"Expected one visible sort indicator on {column} ({direction}); found {string.Join(", ",marked.Select(h=>$"{h.Content} {h.SortDirection}"))}.");
-        }
         await Jump("Artist","S");
         await CheckSortIndicator("Artist",System.ComponentModel.ListSortDirection.Ascending);
         await vm.Sort("Title");
@@ -756,6 +775,46 @@ public partial class MainWindow
         await vm.Sort("Title");
         await CheckSortIndicator("Title",System.ComponentModel.ListSortDirection.Descending);
         await vm.Sort("Artist");
+    }
+
+    async Task CheckTrackHeaderSorting()
+    {
+        await Dispatcher.InvokeAsync(()=>{},System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        Songs.UpdateLayout();
+        var titles=Songs.Items.Cast<Track>().Select(t=>t.Title).OrderBy(t=>t).ToArray();
+        foreach(var descending in new[]{false,true})
+        {
+            var header=VisualChildren<System.Windows.Controls.Primitives.DataGridColumnHeader>(Songs)
+                .Single(h=>Equals(h.Content,"Title"));
+            if(!header.Column.CanUserSort || !Songs.CanUserSortColumns)
+                throw new IOException($"Title header sorting disabled in {vm.Section}.");
+            var rows=vm.Rows;
+            // Raising Click alone skips DataGridColumnHeader.OnClick's built-in sorting.
+            header.GetType().GetMethod("OnClick",System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.NonPublic)!.Invoke(header,null);
+            await Dispatcher.InvokeAsync(()=>{}, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            while(vm.Section=="Playlists" && ReferenceEquals(rows,vm.Rows))await Task.Delay(20,timeout.Token);
+            await CheckSortIndicator("Title",descending ? System.ComponentModel.ListSortDirection.Descending :
+                System.ComponentModel.ListSortDirection.Ascending);
+            if(!Songs.Items.Cast<Track>().Select(t=>t.Title).SequenceEqual(descending ? titles.Reverse() : titles))
+                throw new IOException($"Title sorting failed in {vm.Section}.");
+        }
+    }
+
+    async Task CheckSortIndicator(string column, System.ComponentModel.ListSortDirection direction)
+    {
+        await Dispatcher.InvokeAsync(()=>{}, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        Songs.UpdateLayout();
+        if(VisualChildren<FrameworkElement>(Songs).Any(child=>
+            child.Name=="SortIndicator" && child.Visibility==Visibility.Hidden))
+            throw new IOException("Inactive sort indicators must not take space from narrow headers.");
+        var marked=VisualChildren<System.Windows.Controls.Primitives.DataGridColumnHeader>(Songs)
+            .Where(header=>VisualChildren<FrameworkElement>(header).Any(child=>
+                child.Name=="SortIndicator" && child.IsVisible && child.ActualWidth>0 && child.ActualHeight>0))
+            .ToArray();
+        if(marked.Length!=1 || ColumnKey(marked[0].Column)!=column || marked[0].SortDirection!=direction)
+            throw new IOException($"Expected one visible sort indicator on {column} ({direction}); found {string.Join(", ",marked.Select(h=>$"{h.Content} {h.SortDirection}"))}.");
     }
 
     async Task ExerciseEditor(Mixamp.Core.Track track)
@@ -841,10 +900,11 @@ public partial class MainWindow
         var track = await vm.Api!.Fresh("1");
         string playlist = (await vm.Library.AddToPlaylist(null, "Delete key regression", track))
             .Items("Metadata").Single().Str("ratingKey");
-        await vm.Library.AddToPlaylist(playlist, "", track);
+        await vm.Library.AddToPlaylist(playlist, "", await vm.Api.Fresh("2"));
         await vm.Library.AddToPlaylist(playlist, "", track);
         await vm.Run("Songs");
         await vm.OpenPlaylist(playlist);
+        await CheckTrackHeaderSorting();
         await vm.Run("Up Next");
         bool wasPlaying = vm.Playing;
         await vm.NavigateHistory(false);

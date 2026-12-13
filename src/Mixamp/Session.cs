@@ -978,11 +978,17 @@ sealed partial class Session : INotifyPropertyChanged
 
     void Show(IReadOnlyList<Track> list)
     {
-        queueView?.DetachFromSourceCollection();
+        var previousView = queueView;
         Rows = list;
         queueView=ReferenceEquals(list,Queue)?new System.Windows.Data.ListCollectionView(Queue):(Section=="Downloads" || IsMusicPage)?new System.Windows.Data.ListCollectionView(list.ToArray()):null;
         FilterQueue();
         Changed(nameof(Rows));Changed(nameof(DisplayRows));
+        // DataGrid clears the old view's sorting while switching ItemsSource.
+        // Keep that view usable until WPF has processed its binding updates,
+        // then unsubscribe it from the queue rather than retaining old views.
+        if (previousView != null)
+            Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ContextIdle,
+                new Action(previousView.DetachFromSourceCollection));
     }
 
     void FilterQueue()
@@ -1281,8 +1287,14 @@ sealed partial class Session : INotifyPropertyChanged
     int SelectedQueueIndex()
     {
         int row = SelectedIndex();
-        if(row>=0 && queueView?.Filter is {} accepts){
-            for(int i=0;i<Queue.Count;i++)if(accepts(Queue[i]) && row--==0)return i;
+        if(row>=0 && queueView != null){
+            if(row>=queueView.Count)return -1;
+            var selected=queueView.GetItemAt(row);
+            int occurrence=0;
+            for(int i=0;i<row;i++)
+                if(ReferenceEquals(queueView.GetItemAt(i),selected))occurrence++;
+            for(int i=0;i<Queue.Count;i++)
+                if(ReferenceEquals(Queue[i],selected) && occurrence--==0)return i;
             return -1;
         }
         if (row >= 0 && row < Queue.Count && ReferenceEquals(Queue[row], Selected)) return row;

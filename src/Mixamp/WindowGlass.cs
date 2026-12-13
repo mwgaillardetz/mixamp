@@ -43,7 +43,9 @@ public partial class MainWindow
         var surface=((SolidColorBrush)FindResource("Canvas")).Color;
         var source=HwndSource.FromHwnd(hwnd);
         if(source?.CompositionTarget!=null)source.CompositionTarget.BackgroundColor=enabled?Colors.Transparent:surface;
-        if(enabled)Background=Brushes.Transparent;
+        // DWM's transient backdrop otherwise contributes its system-blue tint. Keep
+        // the acrylic, but lay the active theme's canvas color over it translucently.
+        if(enabled)Background=new SolidColorBrush(surface){Opacity=.36};
         else SetResourceReference(BackgroundProperty,"Canvas");
         void Surface(DependencyObject control,DependencyProperty property,string key,double opacity)
         {

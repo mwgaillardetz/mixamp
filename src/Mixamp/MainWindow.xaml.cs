@@ -439,7 +439,7 @@ public partial class MainWindow : Window
                     Songs.CurrentCell = new DataGridCellInfo(Songs.Items[0], Songs.Columns.First(c => c.Visibility == Visibility.Visible));
                     Songs.Focus();
                 }));
-            if (e.PropertyName == nameof(vm.Rows) && vm.Section is ("Songs" or "Playlists"))
+            if (e.PropertyName is nameof(vm.DisplayRows) or nameof(vm.Section))
                 Dispatcher.BeginInvoke(new Action(UpdateSongSort));
             if (e.PropertyName == nameof(vm.Playlists))
                 DisplayPlaylists();
@@ -1138,8 +1138,15 @@ public partial class MainWindow : Window
 
     async void RetryBrowse(object sender,RoutedEventArgs e) => await PlaylistAction(vm.RetryBrowse);
 
+    object? songSortSource;
     void UpdateSongSort()
     {
+        if (!ReferenceEquals(songSortSource, Songs.ItemsSource))
+        {
+            songSortSource = Songs.ItemsSource;
+            if (Songs.Items.SortDescriptions.Count > 0) Songs.Items.SortDescriptions.Clear();
+            foreach (var column in Songs.Columns) column.SortDirection = null;
+        }
         if (vm.Section is not ("Songs" or "Playlists")) return;
         foreach (var column in Songs.Columns)
             column.SortDirection = ColumnKey(column) == vm.SortColumn
@@ -1149,29 +1156,30 @@ public partial class MainWindow : Window
 
     async void SortGrid(object s, DataGridSortingEventArgs e)
     {
-        if (vm.Section is not ("Songs" or "Playlists"))
+        e.Handled = true;
+        try
         {
-            if(e.Column.SortMemberPath is nameof(Mixamp.Core.Track.AlbumArtistSortKey) or nameof(Mixamp.Core.Track.TrackArtistSortKey))
+            UpdateSongSort();
+            if (vm.Section is not ("Songs" or "Playlists"))
             {
-                e.Handled=true;
                 var direction=e.Column.SortDirection==System.ComponentModel.ListSortDirection.Ascending
                     ? System.ComponentModel.ListSortDirection.Descending : System.ComponentModel.ListSortDirection.Ascending;
+                var field = ColumnKey(e.Column) == "Length" ? "Duration"
+                    : string.IsNullOrEmpty(e.Column.SortMemberPath) ? ColumnKey(e.Column) : e.Column.SortMemberPath;
                 using(Songs.Items.DeferRefresh())
                 {
                     var sorts=Songs.Items.SortDescriptions;
                     sorts.Clear();
-                    sorts.Add(new(e.Column.SortMemberPath,direction));
-                    foreach(var field in new[]{"Album","Disc","Number","Title","Id"})
-                        sorts.Add(new(field,System.ComponentModel.ListSortDirection.Ascending));
+                    sorts.Add(new(field,direction));
+                    if(field is nameof(Mixamp.Core.Track.AlbumArtistSortKey) or nameof(Mixamp.Core.Track.TrackArtistSortKey))
+                        foreach(var tie in new[]{"Album","Disc","Number","Title","Id"})
+                            sorts.Add(new(tie,System.ComponentModel.ListSortDirection.Ascending));
                 }
                 foreach(var column in Songs.Columns)column.SortDirection=column==e.Column?direction:null;
+                return;
             }
-            return;
-        }
-        e.Handled = true;
-        try
-        {
             await vm.Sort(ColumnKey(e.Column));
+            UpdateSongSort();
         }
         catch (Exception ex)
         {

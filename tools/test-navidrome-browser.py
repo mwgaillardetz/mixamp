@@ -52,7 +52,8 @@ class Server(BaseHTTPRequestHandler):
             data["album"] = {"song": songs[28:30]}
         elif method == "getInternetRadioStations":
             data["internetRadioStations"] = {"internetRadioStation": [{
-                "id": "fm", "name": "Fixture FM", "streamUrl": f"http://127.0.0.1:{self.server.server_port}/station"}]}
+                "id": "fm", "name": "Fixture FM", "streamUrl": f"http://127.0.0.1:{self.server.server_port}/station"},
+                {"id": "am", "name": "Audio AM", "streamUrl": f"http://127.0.0.1:{self.server.server_port}/station"}]}
         elif method == "stream":
             return self.send_bytes(raw.getvalue(), "audio/wav")
         elif method == "getCoverArt":
@@ -114,6 +115,16 @@ def check(dotnet):
                 page.locator("#navPlaylists > summary").click()
                 page.locator("#navLinks button").click()
                 expect(page.locator("#rows .row")).to_have_count(2)
+                def check_title_sort(first, last):
+                    titles = page.locator('#rows [data-field="title"]')
+                    for direction, glyph, expected in (("ascending", "▲", [first, last]), ("descending", "▼", [last, first])):
+                        title_header.click()
+                        expect(sorted_header).to_have_attribute("aria-sort", direction)
+                        expect(sorted_header.locator(".sortIndicator")).to_have_text(glyph)
+                        expect(titles).to_have_text(expected)
+
+                check_title_sort("Track 28", "Track 29")
+                title_header.click()
                 page.locator('#rows [data-field="artist"] button').first.click()
                 expect(page.locator("#releaseCards button")).to_have_count(1)
                 page.locator("#creditBack").click()
@@ -154,7 +165,11 @@ def check(dotnet):
                 expect(page.locator("#playerRows li")).to_have_count(2)
                 page.locator("#queue").click()
                 expect(page.locator("#rows .row")).to_have_count(2)
+                check_title_sort("Track 28", "Track 29")
+                expect(page.locator("#now")).to_have_text("Track 29")
                 page.locator("#navRadio").click()
+                expect(page.locator("#rows .row")).to_have_count(2)
+                check_title_sort("Audio AM", "Fixture FM")
                 page.locator('#rows [data-field="title"]').first.dblclick()
                 expect(page.locator("#now")).to_have_text("Fixture FM")
                 expect(page.locator("#play")).to_have_attribute("aria-label", "Pause")

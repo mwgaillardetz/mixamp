@@ -3,6 +3,21 @@
   <local:PlayingMarker x:Key="PlayingMarker"/>
   <local:DownloadedMarker x:Key="DownloadedMarker"/>
   <local:CreditConverter x:Key="Credit"/>
+  <Style x:Key="PaneSplitter" TargetType="GridSplitter">
+   <Setter Property="Width" Value="12"/><Setter Property="Background" Value="Transparent"/>
+   <Setter Property="Focusable" Value="True"/><Setter Property="Template"><Setter.Value>
+    <ControlTemplate TargetType="GridSplitter">
+     <Grid Background="Transparent">
+      <Border x:Name="grip" Width="1" Margin="0,12" HorizontalAlignment="Center" Background="{DynamicResource Line}" Opacity=".55" CornerRadius="1"/>
+     </Grid>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="grip" Property="Background" Value="{DynamicResource Accent}"/><Setter TargetName="grip" Property="Opacity" Value=".8"/></Trigger>
+      <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="grip" Property="Background" Value="{DynamicResource Accent}"/><Setter TargetName="grip" Property="Opacity" Value="1"/></Trigger>
+      <Trigger Property="IsEnabled" Value="False"><Setter TargetName="grip" Property="Opacity" Value="0"/></Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate>
+   </Setter.Value></Setter>
+  </Style>
   <Style x:Key="CreditLink" TargetType="Hyperlink">
    <Setter Property="Foreground" Value="{Binding Foreground,RelativeSource={RelativeSource AncestorType=TextBlock}}"/>
    <Setter Property="TextDecorations" Value="{x:Null}"/>
@@ -369,7 +384,7 @@
      <Button Content="Add source…" Style="{StaticResource Navigation}" Command="{Binding Action}" CommandParameter="Add source…"/>
     </StackPanel></ScrollViewer>
    </Border>
-   <GridSplitter x:Name="RailSplitter" Grid.Column="0" HorizontalAlignment="Right" VerticalAlignment="Stretch" Width="5" Background="{DynamicResource Line}" Cursor="SizeWE" ToolTip="Drag to resize navigation" ResizeDirection="Columns" ResizeBehavior="CurrentAndNext" AutomationProperties.Name="Resize navigation pane"/>
+    <GridSplitter x:Name="RailSplitter" Style="{StaticResource PaneSplitter}" Grid.Column="0" HorizontalAlignment="Right" VerticalAlignment="Stretch" Cursor="SizeWE" ToolTip="Drag to resize navigation" ResizeDirection="Columns" ResizeBehavior="CurrentAndNext" AutomationProperties.Name="Resize navigation pane"/>
    <Border Grid.Column="1" CornerRadius="14" SizeChanged="ClipPane" Background="{DynamicResource Paper}" BorderBrush="{DynamicResource Line}" BorderThickness="1"><DockPanel>
     <ScrollViewer x:Name="LibraryToolsScroll" DockPanel.Dock="Top" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled">
     <DockPanel><StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="14,8,14,0">
@@ -558,7 +573,7 @@
      <TextBlock Text="{Binding FilePath}" TextWrapping="Wrap" Margin="0,8" ToolTip="{Binding FilePath}"/><TextBlock x:Name="DetailRange" TextWrapping="Wrap"/>
     </StackPanel>
    </StackPanel></ScrollViewer></Border>
-   <GridSplitter x:Name="DetailsSplitter" Grid.Column="2" HorizontalAlignment="Left" VerticalAlignment="Stretch" Width="5" Background="{DynamicResource Line}" Cursor="SizeWE" ToolTip="Drag to resize track details" ResizeDirection="Columns" ResizeBehavior="PreviousAndCurrent" Visibility="{Binding Visibility,ElementName=Inspector}" AutomationProperties.Name="Resize track details pane"/>
+    <GridSplitter x:Name="DetailsSplitter" Style="{StaticResource PaneSplitter}" Grid.Column="2" HorizontalAlignment="Left" VerticalAlignment="Stretch" Cursor="SizeWE" ToolTip="Drag to resize track details" ResizeDirection="Columns" ResizeBehavior="PreviousAndCurrent" Visibility="{Binding Visibility,ElementName=Inspector}" AutomationProperties.Name="Resize track details pane"/>
    <DockPanel Grid.Column="2" x:Name="DockedQueue" Width="195" Background="{DynamicResource Side}" Visibility="Collapsed"><TextBlock DockPanel.Dock="Top" Text="Up Next" FontWeight="SemiBold" Margin="10"/><ListBox ItemsSource="{Binding Queue}" DisplayMemberPath="Title" Background="{DynamicResource Paper}" Foreground="{DynamicResource Ink}"/></DockPanel>
   </Grid>
  </DockPanel>
