@@ -9,15 +9,14 @@ public partial class MainWindow
     CancellationTokenSource? letterRequest;
     Dictionary<string,int> letterOffsets=[];
     bool letterRefreshQueued;
+    Button? pendingLetter;
     int jumpNumber;
 
     void InitializeLetterIndex()
     {
         foreach(char letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ")
         {
-            var button=new Button { Content=letter.ToString(), MinWidth=22, Padding=new Thickness(1,4,1,4),
-                BorderThickness=new Thickness(0), Background=System.Windows.Media.Brushes.Transparent };
-            button.SetResourceReference(ForegroundProperty,"Ink");
+            var button=new Button { Content=letter.ToString() };
             AutomationProperties.SetName(button,"Jump to "+letter);
             button.Click+=JumpToLetter;
             LetterButtons.Children.Add(button);
@@ -62,24 +61,49 @@ public partial class MainWindow
         LetterStrip.Visibility=open ? Visibility.Visible : Visibility.Collapsed;
         using var request=new CancellationTokenSource();
         letterRequest=request;
+        pendingLetter=null;
         try
         {
             letterOffsets=[];
-            foreach(Button b in LetterButtons.Children)b.IsEnabled=false;
             if(!open)return;
+            foreach(Button b in LetterButtons.Children)
+            {
+                b.IsEnabled=true;
+                b.ToolTip="Finding letters…";
+            }
             var offsets=remote ? await vm.RemoteLetterOffsets(request.Token) :
                 TrackLetters.FromKeys(Songs.Items.OfType<Track>().Select(t=>TrackLetters.Key(t,column)));
             if(request.IsCancellationRequested)return;
             letterOffsets=offsets;
-            foreach(Button b in LetterButtons.Children)b.IsEnabled=offsets.ContainsKey((string)b.Content);
         }
         catch(OperationCanceledException) when(request.IsCancellationRequested) { }
         catch(Exception ex){if(!request.IsCancellationRequested)vm.Status=Session.Message(ex);}
-        finally{if(letterRequest==request)letterRequest=null;}
+        finally
+        {
+            if(letterRequest==request)
+            {
+                letterRequest=null;
+                if(open && !request.IsCancellationRequested)
+                {
+                    foreach(Button b in LetterButtons.Children)
+                    {
+                        b.IsEnabled=letterOffsets.ContainsKey((string)b.Content);
+                        b.ToolTip=null;
+                    }
+                    if(pendingLetter is { IsEnabled:true } button)JumpToLetter(button,new RoutedEventArgs());
+                    pendingLetter=null;
+                }
+            }
+        }
     }
 
     async void JumpToLetter(object sender,RoutedEventArgs e)
     {
+        if(letterRequest!=null)
+        {
+            pendingLetter=(Button)sender;
+            return;
+        }
         var offsets=letterOffsets;
         if(!offsets.TryGetValue((string)((Button)sender).Content,out var index))return;
         var jump=++jumpNumber;

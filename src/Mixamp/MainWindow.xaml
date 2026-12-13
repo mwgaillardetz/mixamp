@@ -127,7 +127,35 @@
      </Track></Grid>
    </ControlTemplate></Setter.Value></Setter>
   </Style>
-  <Style TargetType="DataGridColumnHeader"><Setter Property="Background" Value="{DynamicResource ColumnFace}"/><Setter Property="Foreground" Value="{DynamicResource Muted}"/><Setter Property="Padding" Value="7,5"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="BorderThickness" Value="0,0,0,1"/><Setter Property="BorderBrush" Value="{DynamicResource Line}"/></Style>
+  <Style TargetType="DataGridColumnHeader">
+   <Setter Property="Background" Value="{DynamicResource ColumnFace}"/>
+   <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+   <Setter Property="Padding" Value="7,5"/>
+   <Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="BorderThickness" Value="0,0,1,1"/>
+   <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
+   <Setter Property="ContentTemplate">
+    <Setter.Value>
+     <DataTemplate>
+      <DockPanel LastChildFill="True">
+       <Path x:Name="SortIndicator" DockPanel.Dock="Right" Width="9" Height="7" Margin="5,0,0,0"
+             Stretch="Uniform" Fill="{Binding Foreground,RelativeSource={RelativeSource AncestorType=DataGridColumnHeader}}"
+             Visibility="Collapsed" Data="M 0,6 L 4.5,0 L 9,6 Z"/>
+       <TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+      </DockPanel>
+      <DataTemplate.Triggers>
+       <DataTrigger Binding="{Binding SortDirection,RelativeSource={RelativeSource AncestorType=DataGridColumnHeader}}" Value="Ascending">
+        <Setter TargetName="SortIndicator" Property="Visibility" Value="Visible"/>
+       </DataTrigger>
+       <DataTrigger Binding="{Binding SortDirection,RelativeSource={RelativeSource AncestorType=DataGridColumnHeader}}" Value="Descending">
+        <Setter TargetName="SortIndicator" Property="Visibility" Value="Visible"/>
+        <Setter TargetName="SortIndicator" Property="Data" Value="M 0,0 L 4.5,6 L 9,0 Z"/>
+       </DataTrigger>
+      </DataTemplate.Triggers>
+     </DataTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
  </Window.Resources>
  <Grid><DockPanel x:Name="Shell" Background="{DynamicResource Canvas}" IsEnabled="{Binding IsLibraryInteractive}">
   <Menu DockPanel.Dock="Top" x:Name="Menus" Background="{DynamicResource Side}" Foreground="{DynamicResource Ink}" Padding="4,1">
@@ -351,7 +379,25 @@
     <Grid x:Name="LibraryTools" Margin="14,13"><Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
      <StackPanel><Button x:Name="QueueBack" HorizontalAlignment="Left" Visibility="{Binding IsStationQueue,Converter={StaticResource VisibleWhenTrue}}" Content="‹  All stations" Command="{Binding Action}" CommandParameter="Radio" Style="{StaticResource Key}" ToolTip="All stations (Alt+Left)"/><TextBlock Text="{Binding ViewTitle}" FontWeight="SemiBold" FontSize="19"/><TextBlock Text="{Binding Rows.Count,StringFormat={}{0:N0} tracks}" Foreground="{DynamicResource Muted}" FontSize="11"/></StackPanel>
      <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal">
-      <Button Style="{StaticResource Key}" ToolTip="{Binding ShuffleLabel}" AutomationProperties.Name="{Binding ShuffleLabel}" Command="{Binding Action}" CommandParameter="Shuffle"><Path Stroke="{DynamicResource Ink}" StrokeThickness="1.6" Data="M1,4 H4 C8,4 10,14 14,14 H18 M15,11 L18,14 15,17 M1,14 H4 Q6,14 8,11 M11,6 Q13,4 15,4 H18 M15,1 L18,4 15,7"/></Button>
+         <ToggleButton IsChecked="{Binding IsShuffleEnabled,Mode=OneWay}" ToolTip="{Binding ShuffleLabel}" AutomationProperties.Name="{Binding ShuffleLabel}" Command="{Binding Action}" CommandParameter="Shuffle" Padding="12,6" Margin="2" Foreground="{DynamicResource Ink}" Background="{DynamicResource Paper}" BorderBrush="{DynamicResource Line}" BorderThickness="1">
+          <ToggleButton.Template>
+           <ControlTemplate TargetType="ToggleButton">
+            <Border x:Name="rim" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="14" Padding="{TemplateBinding Padding}">
+             <Path x:Name="shuffleGlyph" Stroke="{DynamicResource Ink}" StrokeThickness="1.6" Data="M1,4 H4 C8,4 10,14 14,14 H18 M15,11 L18,14 15,17 M1,14 H4 Q6,14 8,11 M11,6 Q13,4 15,4 H18 M15,1 L18,4 15,7"/>
+            </Border>
+            <ControlTemplate.Triggers>
+             <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="rim" Property="Background" Value="{DynamicResource Tint}"/></Trigger>
+             <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="rim" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+             <Trigger Property="IsChecked" Value="True">
+              <Setter TargetName="rim" Property="Background" Value="{DynamicResource SelectedChip}"/>
+              <Setter TargetName="rim" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+              <Setter TargetName="shuffleGlyph" Property="Stroke" Value="{DynamicResource SelectedChipText}"/>
+             </Trigger>
+             <Trigger Property="IsPressed" Value="True"><Setter TargetName="rim" Property="Opacity" Value=".7"/></Trigger>
+            </ControlTemplate.Triggers>
+           </ControlTemplate>
+          </ToggleButton.Template>
+        </ToggleButton>
       <StackPanel x:Name="TrackSearch" Orientation="Horizontal">
        <Button x:Name="ArtistTracksToggle" Style="{StaticResource Key}" Click="ToggleArtistTracks" Content="All tracks" Visibility="Collapsed"/>
        <Button x:Name="LocalOptions" Content="Local options ▾" Style="{StaticResource Key}" Click="ShowLocalOptions" Visibility="{Binding LocalOptionsVisible,Converter={StaticResource VisibleWhenTrue}}"/>
@@ -360,11 +406,69 @@
        <Button Content="Download playlist" Command="{Binding Action}" CommandParameter="Download playlist">
         <Button.Style><Style TargetType="Button" BasedOn="{StaticResource Key}"><Setter Property="Visibility" Value="Collapsed"/><Style.Triggers><DataTrigger Binding="{Binding Section}" Value="Playlists"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers></Style></Button.Style>
        </Button>
-       <ToggleButton x:Name="LetterToggle" Content="A–Z" AutomationProperties.Name="Show or hide letter index" Padding="5,3" VerticalAlignment="Center" Margin="2"/>
+        <ToggleButton x:Name="LetterToggle" Content="A–Z" AutomationProperties.Name="Show or hide letter index"
+                      Padding="8,4" VerticalAlignment="Center" Margin="2" Background="Transparent"
+                      BorderBrush="{DynamicResource Line}" BorderThickness="1">
+         <ToggleButton.Template>
+          <ControlTemplate TargetType="ToggleButton">
+           <Border x:Name="rim" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                   BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="10" Padding="{TemplateBinding Padding}">
+            <ContentPresenter x:Name="label" HorizontalAlignment="Center" VerticalAlignment="Center"
+                              TextElement.Foreground="{DynamicResource Ink}"/>
+           </Border>
+           <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+             <Setter TargetName="rim" Property="Background" Value="{DynamicResource Tint}"/>
+            </Trigger>
+            <Trigger Property="IsChecked" Value="True">
+             <Setter TargetName="rim" Property="Background" Value="{DynamicResource SelectedChip}"/>
+             <Setter TargetName="rim" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+             <Setter TargetName="label" Property="TextElement.Foreground" Value="{DynamicResource SelectedChipText}"/>
+            </Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True">
+             <Setter TargetName="rim" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+            </Trigger>
+            <Trigger Property="IsEnabled" Value="False">
+             <Setter TargetName="rim" Property="Opacity" Value=".5"/>
+            </Trigger>
+           </ControlTemplate.Triggers>
+          </ControlTemplate>
+         </ToggleButton.Template>
+        </ToggleButton>
        <ComboBox x:Name="SearchField" SelectedIndex="0" SelectionChanged="ChangeSearchField" VerticalAlignment="Center" AutomationProperties.Name="Search field"><ComboBoxItem Tag="" Content="All fields"/><ComboBoxItem Tag="artist" Content="Artist"/><ComboBoxItem Tag="album" Content="Album"/><ComboBoxItem Tag="title" Content="Title"/></ComboBox><Label Target="{Binding ElementName=Search}" Foreground="{DynamicResource Muted}" VerticalAlignment="Center">Search</Label><TextBox x:Name="Search" Background="{DynamicResource Paper}" Foreground="{DynamicResource Ink}" BorderBrush="{DynamicResource Line}" MinWidth="88" MaxWidth="180" VerticalAlignment="Center" Padding="8,5" ToolTip="Search library (Ctrl+F)" AutomationProperties.Name="Search library" Text="{Binding SearchText,UpdateSourceTrigger=PropertyChanged}"/></StackPanel></StackPanel>
     </Grid></DockPanel></ScrollViewer>
     <ScrollViewer x:Name="LetterStrip" DockPanel.Dock="Top" Visibility="Collapsed" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Focusable="False" Margin="6,0,6,3">
-     <UniformGrid x:Name="LetterButtons" Rows="1" MinWidth="572" MinHeight="24" AutomationProperties.Name="Jump to a letter"/>
+       <UniformGrid x:Name="LetterButtons" Rows="1" MinWidth="572" MinHeight="30" AutomationProperties.Name="Jump to a letter">
+        <UniformGrid.Resources><Style TargetType="Button">
+         <Setter Property="MinWidth" Value="0"/><Setter Property="MinHeight" Value="28"/><Setter Property="Margin" Value="0"/><Setter Property="Padding" Value="0,3"/>
+         <Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="Background" Value="Transparent"/><Setter Property="BorderBrush" Value="Transparent"/><Setter Property="BorderThickness" Value="1"/>
+         <Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Cursor" Value="Hand"/>
+         <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+          <Border x:Name="rim" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="5">
+           <ContentPresenter x:Name="label" HorizontalAlignment="Center" VerticalAlignment="Center"
+                             TextElement.Foreground="{DynamicResource Ink}"/>
+          </Border>
+          <ControlTemplate.Triggers>
+           <Trigger Property="IsMouseOver" Value="True">
+            <Setter TargetName="rim" Property="Background" Value="{DynamicResource Tint}"/>
+           </Trigger>
+           <Trigger Property="IsKeyboardFocused" Value="True">
+            <Setter TargetName="rim" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+           </Trigger>
+           <Trigger Property="IsPressed" Value="True">
+            <Setter TargetName="rim" Property="Background" Value="{DynamicResource SelectedChip}"/>
+            <Setter TargetName="label" Property="TextElement.Foreground" Value="{DynamicResource SelectedChipText}"/>
+           </Trigger>
+           <Trigger Property="IsEnabled" Value="False">
+            <Setter TargetName="label" Property="TextElement.Foreground" Value="{DynamicResource Muted}"/>
+            <Setter TargetName="rim" Property="Opacity" Value=".5"/>
+            <Setter Property="Cursor" Value="Arrow"/>
+           </Trigger>
+          </ControlTemplate.Triggers>
+         </ControlTemplate></Setter.Value></Setter>
+       </Style></UniformGrid.Resources>
+      </UniformGrid>
     </ScrollViewer>
     <Border x:Name="VisualizerPanel" DockPanel.Dock="Bottom" Height="76" Margin="12,6" CornerRadius="4" Background="{DynamicResource Deck}" Visibility="Collapsed" ClipToBounds="True">
      <local:Visualizer x:Name="Levels" Margin="8,4" AutomationProperties.Name="Playback level history"/>
@@ -420,7 +524,7 @@
     <DataGrid x:Name="Songs" ItemsSource="{Binding DisplayRows}" SelectedItem="{Binding Selected}" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" HeadersVisibility="Column" SelectionMode="Extended" SelectionUnit="FullRow" EnableRowVirtualization="True" EnableColumnVirtualization="True" VirtualizingPanel.VirtualizationMode="Standard" VirtualizingPanel.ScrollUnit="Item" RowHeight="26" BorderThickness="0" GridLinesVisibility="None" Background="{DynamicResource Paper}" Foreground="{DynamicResource Ink}" RowBackground="{DynamicResource Paper}" AlternatingRowBackground="{DynamicResource Stripe}" MouseDoubleClick="DoubleClick" Sorting="SortGrid">
      <DataGrid.Columns>
       <DataGridTemplateColumn Header="Title" SortMemberPath="Title" Width="2*" MinWidth="140"><DataGridTemplateColumn.CellTemplate><DataTemplate>
-       <DockPanel><Path Style="{StaticResource PlayingIcon}"/>
+       <DockPanel Margin="7,0,0,0"><Path Style="{StaticResource PlayingIcon}"/>
        <Path Style="{StaticResource DownloadIcon}"/>
        <TextBlock Text="{Binding Title}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/></DockPanel>
       </DataTemplate></DataGridTemplateColumn.CellTemplate></DataGridTemplateColumn>
@@ -437,7 +541,7 @@
       <DataGridTextColumn Header="#" Binding="{Binding Number}" Width="40"/>
        <DataGridTextColumn Header="Year" Binding="{Binding Year}" Width="54"/>
        <DataGridTextColumn Header="Date added" Binding="{Binding DateAdded, StringFormat={}{0:d}}" SortMemberPath="AddedAt" Width="110"/>
-      <DataGridTextColumn Header="Time" Binding="{Binding Length}" Width="72"><DataGridTextColumn.ElementStyle><Style TargetType="TextBlock"><Setter Property="TextAlignment" Value="Right"/></Style></DataGridTextColumn.ElementStyle></DataGridTextColumn>
+      <DataGridTextColumn Header="Time" Binding="{Binding Length}" Width="72"><DataGridTextColumn.ElementStyle><Style TargetType="TextBlock"><Setter Property="TextAlignment" Value="Right"/><Setter Property="Margin" Value="0,0,7,0"/></Style></DataGridTextColumn.ElementStyle></DataGridTextColumn>
       <DataGridTextColumn Header="Genre" Binding="{Binding Genre}" Width="140" Visibility="Collapsed"/>
       <DataGridTextColumn Header="File path" Binding="{Binding FilePath}" Width="320" Visibility="Collapsed"/>
       <DataGridTextColumn Header="Format" Binding="{Binding Format}" Width="74" Visibility="Collapsed"/>

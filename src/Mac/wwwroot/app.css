@@ -246,8 +246,12 @@ aside{width:156px;padding:12px 8px}
 #inspect[aria-expanded=true]{background:var(--tint)}
 .row{height:var(--row-height,24px);position:relative}
 .row span{padding:3px 8px}
+#head .columnHeading:not(:first-child){border-left:1px solid var(--line)}
 .columnHeading{position:relative;min-width:0;touch-action:pan-y;user-select:none}
-#head .columnHeading button{width:100%;height:100%;padding-inline-end:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;cursor:col-resize}
+#head .columnHeading button{width:100%;height:100%;padding-inline-end:10px;display:flex;align-items:center;gap:4px;overflow:hidden;white-space:nowrap;cursor:col-resize}
+#head .columnLabel{min-width:0;overflow:hidden;text-overflow:ellipsis}
+#head .sortIndicator{flex:0 0 10px;text-align:center;color:var(--muted);font-size:.72em;line-height:1}
+#head .sortIndicator:empty{display:none}
 .columnGrip{position:absolute;inset:0 0 0 auto;width:8px;cursor:col-resize;touch-action:none;user-select:none}
 .columnGrip::after{content:"";position:absolute;inset:18% 1px 18% auto;width:1px;background:var(--line)}
 .columnGrip:is(:hover,:focus-visible)::after{width:2px;background:var(--accent)}

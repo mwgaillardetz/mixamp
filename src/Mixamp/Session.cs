@@ -199,11 +199,38 @@ sealed partial class Session : INotifyPropertyChanged
         : Section==NavLists ? navPlaylist?.Name ?? Section
         : Section=="Local playlists" ? localPlaylist?.Name ?? Section
         : IsStationQueue ? stationName + " · Up Next" : Section;
-    public string ShuffleLabel => Section switch {
-        "Local library" => "Shuffle local library", "Local playlists" => "Shuffle local playlist",
-        "Album" => "Shuffle album", "Artist" => "Shuffle artist", "Playlists" => "Shuffle playlist", "Radio" => "Shuffle radio",
-        "Up Next" => IsStationQueue ? "Shuffle radio" : "Shuffle queue", _ => "Shuffle library"
-    };
+    bool shuffleEnabled;
+    public bool IsShuffleEnabled
+    {
+        get => shuffleEnabled;
+        private set
+        {
+            if(shuffleEnabled==value)return;
+            shuffleEnabled=value;
+            shuffleHistory.Clear();shuffleVisited.Clear();shuffleHistoryIndex=-1;
+            Changed();
+            Changed(nameof(ShuffleLabel));
+        }
+    }
+    public string ShuffleLabel => IsShuffleEnabled ? "Turn shuffle off" : "Turn shuffle on";
+    readonly List<int> shuffleHistory = [];
+    readonly HashSet<int> shuffleVisited = [];
+    int shuffleHistoryIndex=-1;
+    Func<int,CancellationToken,Task<SongPage>>? shufflePage;
+    int shuffleOffset;
+    Track? shuffleSourceTrack;
+    bool shuffleSourceSkipped;
+
+    void RememberShuffleTrack()
+    {
+        if(!IsShuffleEnabled || (uint)index>=Queue.Count)return;
+        shuffleVisited.Add(index);
+        if(shuffleHistoryIndex>=0 && shuffleHistory[shuffleHistoryIndex]==index)return;
+        if(shuffleHistoryIndex+1<shuffleHistory.Count)
+            shuffleHistory.RemoveRange(shuffleHistoryIndex+1,shuffleHistory.Count-shuffleHistoryIndex-1);
+        shuffleHistory.Add(index);
+        shuffleHistoryIndex=shuffleHistory.Count-1;
+    }
     string radioCursor = "";
     string stationName = "";
     bool sonicRadio;
@@ -310,7 +337,7 @@ sealed partial class Session : INotifyPropertyChanged
         Action = new Command(
             Run,
             s => Status = s,
-            cmd => (!initializing || cmd is "Cancel" or "Plex connection…") &&
+            cmd => (!initializing || cmd is "Cancel" or "Plex connection…" or "Shuffle") &&
                 (cmd switch
                 {
                     "Add to local playlist…" => Selected is {} localTrack && Store.IsLocal(localTrack),
@@ -331,8 +358,8 @@ sealed partial class Session : INotifyPropertyChanged
                     "Remove from playlist" or "Move up" => Section == "Playlists"
                         && Selected?.PlaylistItem.Length > 0,
                     "New playlist" => Api != null,
-                    "Shuffle" when IsMusicPage => Rows.Count>0,
-                    "Shuffle" or "Library Shuffle" => Api != null && (cmd=="Library Shuffle" || Section!="Up Next" || Queue.Count>0),
+                     "Shuffle" => true,
+                     "Library Shuffle" => Api != null,
                     "Shuffle artist" or "Sonically similar radio" => Api != null && Selected != null && Selection().Length == 1,
                     "Edit…" => !batchBusy && Api != null && Selected != null,
                     "Add to playlist" => Api != null && Selected != null,
@@ -347,6 +374,44 @@ sealed partial class Session : INotifyPropertyChanged
             cmd => cast.DeviceName == null && external == null &&
                 (cmd == "Next" && index + 1 < Queue.Count || cmd == "Previous" && index > 0)
         );
+        Queue.CollectionChanged += (_, e) =>
+        {
+            if(e.Action==System.Collections.Specialized.NotifyCollectionChangedAction.Reset)
+            {
+                shuffleHistory.Clear();shuffleVisited.Clear();shuffleHistoryIndex=-1;
+                shufflePage=null;
+                return;
+            }
+            if(shuffleHistory.Count==0 ||
+                e.Action==System.Collections.Specialized.NotifyCollectionChangedAction.Add &&
+                e.NewStartingIndex==Queue.Count-e.NewItems!.Count)return;
+            int Map(int i)
+            {
+                if(e.Action==System.Collections.Specialized.NotifyCollectionChangedAction.Add)
+                    return i>=e.NewStartingIndex ? i+e.NewItems!.Count : i;
+                if(e.Action==System.Collections.Specialized.NotifyCollectionChangedAction.Remove)
+                    return i<e.OldStartingIndex ? i : i<e.OldStartingIndex+e.OldItems!.Count ? -1 : i-e.OldItems.Count;
+                if(e.Action==System.Collections.Specialized.NotifyCollectionChangedAction.Move)
+                {
+                    if(i==e.OldStartingIndex)return e.NewStartingIndex;
+                    if(e.OldStartingIndex<i && i<=e.NewStartingIndex)return i-1;
+                    if(e.NewStartingIndex<=i && i<e.OldStartingIndex)return i+1;
+                }
+                return i;
+            }
+            var visited=shuffleVisited.Select(Map).Where(i=>i>=0).ToArray();
+            shuffleVisited.Clear();shuffleVisited.UnionWith(visited);
+            for(int i=shuffleHistory.Count-1;i>=0;i--)
+            {
+                int mapped=Map(shuffleHistory[i]);
+                if(mapped>=0)shuffleHistory[i]=mapped;
+                else
+                {
+                    shuffleHistory.RemoveAt(i);
+                    if(i<=shuffleHistoryIndex)shuffleHistoryIndex--;
+                }
+            }
+        };
         audio.Ended += () => Action.Execute("Ended");
         audio.Skip += d => Action.Execute(d < 0 ? "Previous" : "Next");
         audio.StateChanged += playing =>
@@ -706,6 +771,8 @@ sealed partial class Session : INotifyPropertyChanged
             SaveQueue();
             sync.Cancel();
             search.Cancel();
+            // Reconnecting from Songs keeps the section, so its setter won't renew this token.
+            search = new();
             generation++;
             Stop();
             Queue.Clear();
@@ -1032,6 +1099,7 @@ sealed partial class Session : INotifyPropertyChanged
         activeCue = cue;
         previewing = preview != null;
         Current = track;
+        if(!previewing && external==null)RememberShuffleTrack();
         UpdatePlayer();
         timer.Start();
         nextReport = DateTime.UtcNow.AddSeconds(10);
@@ -1152,7 +1220,8 @@ sealed partial class Session : INotifyPropertyChanged
         else
         {
             Queue.Clear();
-            if((Section=="Downloads" || IsMusicPage) && selected.Length==1){
+            if((Section=="Downloads" || IsMusicPage ||
+                IsShuffleEnabled && (Section is "Artist" or "Album")) && selected.Length==1){
                 foreach(Track t in DisplayRows)Queue.Add(t);
                 index=SelectedIndex();
                 if(index<0 || index>=Queue.Count)index=Queue.IndexOf(selected[0]);
@@ -1162,8 +1231,51 @@ sealed partial class Session : INotifyPropertyChanged
             }
             queueId = "";
             SetStationName("");
+            if(selected.Length==1 && (Section is "Songs" or "Playlists"))
+            {
+                var sourceLibrary=Library;
+                var query=SearchText;
+                var field=SearchField;
+                var sort=Section=="Playlists" ? playlistSort : order;
+                var reverse=Section=="Playlists" ? playlistDescending : descending;
+                var browser=Section=="Playlists" ? new PlaylistBrowser(sourceLibrary,playlistId) : null;
+                shufflePage=browser==null
+                    ? (offset,ct)=>sourceLibrary.Songs(offset,sort,reverse,query,ct,field)
+                    : (offset,ct)=>browser.Read(offset,query,sort,reverse,ct);
+                shuffleOffset=0;
+                shuffleSourceTrack=selected[0];
+                shuffleSourceSkipped=false;
+            }
         }
         await Start(Queue[index], full);
+    }
+
+    async Task<bool> LoadShufflePage()
+    {
+        while(shufflePage is {} read)
+        {
+            var pendingPlayback=playback;
+            int pendingIndex=index, pendingCount=Queue.Count;
+            var pendingTrack=Current;
+            var page=await read(shuffleOffset,pendingPlayback.Token);
+            if(shufflePage!=read || playback!=pendingPlayback || index!=pendingIndex ||
+                Queue.Count!=pendingCount || Current!=pendingTrack || !IsShuffleEnabled)return false;
+            shuffleOffset+=page.Tracks.Count;
+            if(!page.More || page.Tracks.Count==0)shufflePage=null;
+            foreach(var track in page.Tracks)
+            {
+                if(!shuffleSourceSkipped && track.Id==shuffleSourceTrack?.Id &&
+                    (string.IsNullOrEmpty(shuffleSourceTrack.PlaylistItem) ||
+                        track.PlaylistItem==shuffleSourceTrack.PlaylistItem))
+                {
+                    shuffleSourceSkipped=true;
+                    continue;
+                }
+                if(track.Id!="")Queue.Add(track);
+            }
+            if(Queue.Count>pendingCount)return true;
+        }
+        return true;
     }
 
     int SelectedQueueIndex()
@@ -1206,12 +1318,51 @@ sealed partial class Session : INotifyPropertyChanged
             return;
         }
         int next = index + step;
+        if(IsShuffleEnabled)
+        {
+            RememberShuffleTrack();
+            if(step>0 && shuffleHistoryIndex+1>=shuffleHistory.Count &&
+                !Enumerable.Range(0,Queue.Count).Any(i=>i!=index && !shuffleVisited.Contains(i)))
+            {
+                if(!await LoadShufflePage())return;
+            }
+            if(step<0)
+            {
+                next=-1;
+                while(shuffleHistoryIndex>0)
+                {
+                    next=shuffleHistory[--shuffleHistoryIndex];
+                    if(next>=0)break;
+                }
+                if(next<0)return;
+            }
+            else
+            {
+                next=-1;
+                while(shuffleHistoryIndex+1<shuffleHistory.Count)
+                {
+                    next=shuffleHistory[++shuffleHistoryIndex];
+                    if(next>=0)break;
+                }
+                if(next<0)
+                {
+                    var candidates=Enumerable.Range(0,Queue.Count)
+                        .Where(i=>i!=index && !shuffleVisited.Contains(i)).ToArray();
+                    next=candidates.Length>0 ? candidates[Random.Shared.Next(candidates.Length)] : Queue.Count;
+                }
+            }
+        }
         if (next >= Queue.Count && !sonicRadio && queueId != "" && Queue.Count > 0)
         {
             var last = string.IsNullOrEmpty(radioCursor) ? Queue[^1].QueueItem : radioCursor;
             var pendingQueue=queueId;
+            var pendingIndex=index;
+            var pendingPlayback=playback;
+            var pendingTracks=Queue.ToArray();
             var window=await Library.ContinueQueue(queueId,last);
-            if(queueId!=pendingQueue || next!=index+step)return;
+            if(queueId!=pendingQueue || index!=pendingIndex || playback!=pendingPlayback ||
+                Queue.Count!=pendingTracks.Length ||
+                pendingTracks.Where((track,i)=>!ReferenceEquals(track,Queue[i])).Any())return;
             var batch = window
                 .Items("Metadata")
                 .Select(Track.Read)
@@ -1359,58 +1510,26 @@ sealed partial class Session : INotifyPropertyChanged
         await Start(Queue[0]);
     }
 
-    public RadioOption? ShuffleRadioOption { get; set; }
-
     async Task Shuffle(string command)
     {
-        if(command=="Shuffle" && IsMusicPage)
-        {
-            var rows=DisplayRows.Cast<Track>().ToArray();
-            if(rows.Length==0)return;
-            Random.Shared.Shuffle(rows);
-            Queue.Clear();foreach(var row in rows)Queue.Add(row);
-            index=0;queueId="";SetStationName("");Section="Up Next";Show(Queue);await Start(rows[0]);return;
-        }
         var library=Library;
         var section=Section;
         var playlist=playlistId;
         int request=++radioPlayRequest;
-        var source=command=="Shuffle artist" ? "artist" : command=="Library Shuffle" ? "library" : section switch {
-            "Playlists"=>"playlist", "Radio"=>"radio", "Up Next"=>"queue", _=>"library"
-        };
-        string name="", id="", cursor="";
-        bool sonic=false;
-        List<Track> tracks;
-        if(source=="radio")
-        {
-            var result=await library.ShuffleRadio(Store,ShuffleRadioOption is {} option ? [option] : Stations);
-            var entries=result.Queue.Items("Metadata").Select(Track.Read).ToList();
-            name=result.Station.Name;
-            id=result.Queue.Str("playQueueID");
-            cursor=entries.LastOrDefault()?.QueueItem ?? "";
-            tracks=library.ShuffleTracks(Store,"radio:"+name,entries);
-        }
-        else if(source=="queue")
-        {
-            name=stationName;id=queueId;sonic=sonicRadio;
-            cursor=string.IsNullOrEmpty(radioCursor)?Queue.LastOrDefault()?.QueueItem ?? "":radioCursor;
-            tracks=library.ShuffleTracks(Store,"queue:"+name,Queue);
-        }
-        else
-        {
-            var key=source=="artist"?(await SelectedTracks()).Single().ArtistId:source=="playlist"?playlist:"";
-            tracks=await library.ShuffleCollection(Store,source,key);
-        }
+        var source=command=="Shuffle artist" ? "artist" : "library";
+        var key=source=="artist" ? (await SelectedTracks()).Single().ArtistId : "";
+        var tracks=await library.ShuffleCollection(Store,source,key);
         if(library!=this.library || request!=radioPlayRequest || Section!=section || playlistId!=playlist)return;
         Queue.Clear();
         foreach(var track in tracks)Queue.Add(track);
-        index=0;queueId=id;SetStationName(name,sonic);radioCursor=cursor;
+        index=0;queueId="";SetStationName("");
         Section="Up Next";Show(Queue);
         await Start(Queue[0]);
     }
 
     public async Task Run(string cmd)
     {
+        if(cmd=="Shuffle"){IsShuffleEnabled=!IsShuffleEnabled;return;}
         if (initializing && cmd is not ("Cancel" or "Plex connection…")) return;
         if (restoring is { IsCompleted: false } && cmd is not ("Cancel" or "Plex connection…")) await restoring;
         switch (cmd)
@@ -1655,7 +1774,6 @@ sealed partial class Session : INotifyPropertyChanged
                 }
                 break;
             case "Library Shuffle":
-            case "Shuffle":
             case "Shuffle artist":
                 await Shuffle(cmd);
                 break;

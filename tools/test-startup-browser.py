@@ -57,6 +57,7 @@ async def check(dotnet):
                 await command("demo")
                 await command("songs", id="artist", extra="1")
                 for cache_missing in (True, False):
+                    await command("setting", id="startupUpdates", value="on" if cache_missing else "off")
                     if cache_missing:
                         for cache in (profile / "browse-cache").glob("*.json"):
                             cache.unlink()
@@ -64,8 +65,13 @@ async def check(dotnet):
                     errors = []
                     page.on("pageerror", lambda error: errors.append(str(error)))
                     started, release = asyncio.Event(), asyncio.Event()
+                    update_checks = []
 
                     async def delay_resume(route):
+                        if route.request.post_data_json.get("action") == "checkUpdates":
+                            update_checks.append(release.is_set())
+                            await route.fulfill(json={"available": False, "installed": "2.12.0"})
+                            return
                         if route.request.post_data_json.get("action") == "resume":
                             started.set()
                             await release.wait()
@@ -95,6 +101,7 @@ async def check(dotnet):
                     await page.locator("#rows .row").first.wait_for()
                     assert not errors, errors
                     assert await page.evaluate("rowCount()") == 4097
+                    assert update_checks == ([False] if cache_missing else []), update_checks
                     print("PASS " + ("first setup blocks interaction until complete" if cache_missing else
                                      "cached rows can be selected before reconnect completes"), flush=True)
                     await page.close()

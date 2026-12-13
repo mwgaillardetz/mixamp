@@ -506,9 +506,11 @@ public partial class MainWindow : Window
             done.Click+=(_,_)=>dialog.Close();panel.Children.Add(done);
             dialog.ShowDialog();
         };
+        bool checkingUpdates=false;
         async Task CheckUpdates(bool manual)
         {
-            if(!checkUpdates.IsEnabled)return;
+            if(checkingUpdates)return;
+            checkingUpdates=true;
             checkUpdates.IsEnabled=false;
             bool installing=false;
             try
@@ -530,7 +532,7 @@ public partial class MainWindow : Window
                 else if(manual)MessageBox.Show(owner,$"Mixamp {result.Installed} is up to date.","Check for Updates");
             }
             catch(Exception ex){if(manual || installing)vm.Status=(installing?"Update failed. ":"Could not check for updates. ")+Session.Message(ex);}
-            finally{checkUpdates.IsEnabled=true;}
+            finally{checkingUpdates=false;checkUpdates.IsEnabled=true;}
         }
         checkUpdates.Click+=async (_,_)=>await CheckUpdates(true);
         Loaded += async (s, e) =>

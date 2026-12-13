@@ -498,6 +498,10 @@ public partial class MainWindow
                     throw new IOException("Track titles must inherit the same weight as the other columns.");
             }
             FontWeight = FontWeights.Normal;
+            await CheckLetterNavigation();
+            Songs.SelectedIndex = 0;
+            Songs.ScrollIntoView(Songs.SelectedItem);
+            Songs.UpdateLayout();
             await CheckArtistNavigation();
             NavigationScroll.Height = 100;
             UpdateLayout();
@@ -659,6 +663,22 @@ public partial class MainWindow
             UpdateLayout();
             if (ImportMusicButton.IsVisible || !QueueBack.IsVisible || !Songs.IsVisible || Songs.Items.Count == 0 || !ReferenceEquals(vm.Rows,vm.Queue))
                 throw new IOException("Starting a station did not open the live queue.");
+            var originalQueue = vm.Queue.ToArray();
+            var originalTrack = vm.Current;
+            var originalIndex = vm.PlayingQueueIndex;
+            var wasPlaying = vm.Playing;
+            var originalShuffle = vm.IsShuffleEnabled;
+            var shuffleButton = VisualChildren<System.Windows.Controls.Primitives.ToggleButton>(LibraryTools)
+                .Single(button => Equals(button.CommandParameter, "Shuffle"));
+            foreach (var enabled in new[] { !originalShuffle, originalShuffle })
+            {
+                shuffleButton.Command.Execute(shuffleButton.CommandParameter);
+                await Dispatcher.InvokeAsync(() => {}, System.Windows.Threading.DispatcherPriority.DataBind);
+                if (shuffleButton.IsChecked != enabled || vm.IsShuffleEnabled != enabled || vm.Playing != wasPlaying ||
+                    !ReferenceEquals(vm.Current, originalTrack) || vm.PlayingQueueIndex != originalIndex ||
+                    !vm.Queue.SequenceEqual(originalQueue))
+                    throw new IOException("Toggling shuffle changed playback or the live queue.");
+            }
             await vm.Run("Radio");
             if (!RadioPane.IsVisible || QueueBack.IsVisible || vm.Queue.Count == 0)
                 throw new IOException("Returning to stations lost the queue.");
@@ -684,6 +704,58 @@ public partial class MainWindow
                 return nested;
         }
         return null;
+    }
+
+    async Task CheckLetterNavigation()
+    {
+        LetterToggle.IsChecked=true;
+        LetterToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        async Task Jump(string column,string letter)
+        {
+            var button=LetterButtons.Children.OfType<Button>().Single(b=>Equals(b.Content,letter));
+            await Dispatcher.InvokeAsync(()=>{}, System.Windows.Threading.DispatcherPriority.Loaded);
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            Songs.SelectedIndex=-1;
+            if(!button.IsEnabled)throw new IOException($"Cannot request {letter} while loading {column}.");
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            while(letterRefreshQueued || letterRequest!=null)await Task.Delay(20,timeout.Token);
+            UpdateLayout();
+            if(!button.IsVisible || !button.IsEnabled || button.ActualWidth<1 ||
+               !letterOffsets.TryGetValue(letter,out var target))
+                throw new IOException($"{column} index missing {letter}: {string.Join(",",letterOffsets.Keys)}; {vm.Status}");
+            while(Songs.SelectedIndex!=target && !timeout.IsCancellationRequested)await Task.Delay(20);
+            await Dispatcher.InvokeAsync(()=>{}, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            UpdateLayout();
+            if(Songs.SelectedIndex!=target || Songs.SelectedItem is not Track track ||
+               !TrackLetters.Key(track,column).StartsWith(letter,StringComparison.OrdinalIgnoreCase) ||
+               Songs.ItemContainerGenerator.ContainerFromIndex(target) is not DataGridRow { IsVisible:true })
+                throw new IOException($"{column} jump to {letter} expected row {target}, selected {Songs.SelectedIndex}; {vm.Status}");
+        }
+        async Task CheckSortIndicator(string column, System.ComponentModel.ListSortDirection direction)
+        {
+            await Dispatcher.InvokeAsync(()=>{}, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            Songs.UpdateLayout();
+            if(VisualChildren<FrameworkElement>(Songs).Any(child=>
+                child.Name=="SortIndicator" && child.Visibility==Visibility.Hidden))
+                throw new IOException("Inactive sort indicators must not take space from narrow headers.");
+            var marked=VisualChildren<System.Windows.Controls.Primitives.DataGridColumnHeader>(Songs)
+                .Where(header=>VisualChildren<FrameworkElement>(header).Any(child=>
+                    child.Name=="SortIndicator" && child.IsVisible && child.ActualWidth>0 && child.ActualHeight>0))
+                .ToArray();
+            if(marked.Length!=1 || ColumnKey(marked[0].Column)!=column || marked[0].SortDirection!=direction)
+                throw new IOException($"Expected one visible sort indicator on {column} ({direction}); found {string.Join(", ",marked.Select(h=>$"{h.Content} {h.SortDirection}"))}.");
+        }
+        await Jump("Artist","S");
+        await CheckSortIndicator("Artist",System.ComponentModel.ListSortDirection.Ascending);
+        await vm.Sort("Title");
+        await Jump("Title","S");
+        await CheckSortIndicator("Title",System.ComponentModel.ListSortDirection.Ascending);
+        await Jump("Title","A");
+        LetterToggle.IsChecked=false;
+        LetterToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        await vm.Sort("Title");
+        await CheckSortIndicator("Title",System.ComponentModel.ListSortDirection.Descending);
+        await vm.Sort("Artist");
     }
 
     async Task ExerciseEditor(Mixamp.Core.Track track)

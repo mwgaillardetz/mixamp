@@ -16,7 +16,7 @@ public partial class MainWindow
         bool radio = vm.Section == "Radio";
         RadioPane.Visibility = radio ? Visibility.Visible : Visibility.Collapsed;
         TrackSearch.Visibility = Songs.Visibility = radio ? Visibility.Collapsed : Visibility.Visible;
-        vm.ShuffleRadioOption = radioOption = null;
+        radioOption = null;
         radioChoices = [];
         mixSeeds.Clear();
         if (!radio) return;
@@ -47,7 +47,7 @@ public partial class MainWindow
     {
         vm.CancelPendingStation();
         int version = ++radioViewVersion;
-        vm.ShuffleRadioOption = radioOption = option;
+        radioOption = option;
         radioChoices = [];
         mixSeeds.Clear();
         RadioSeeds.Children.Clear();

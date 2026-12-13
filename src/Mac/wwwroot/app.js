@@ -396,7 +396,13 @@ function configureColumnResize(cell,key,label,shown){
 function headers(){
   const shown=fields.filter(f=>columns.has(f[0]));
   layoutColumns(shown);$("head").replaceChildren();
-  for(const [key,label] of shown){const b=document.createElement("button");b.dataset.field=key;b.textContent=label+(sort===key?(direction===1?" ↑":" ↓"):"");b.onclick=run(async()=>{
+  for(const [key,label] of shown){const b=document.createElement("button");b.dataset.field=key;
+     const text=document.createElement("span");text.className="columnLabel";text.textContent=label;
+     const indicator=document.createElement("span");indicator.className="sortIndicator";indicator.setAttribute("aria-hidden","true");indicator.textContent=sort===key?(direction===1?"▲":"▼"):"";
+     b.append(text,indicator);
+     const cell=document.createElement("div");cell.className="columnHeading";cell.setAttribute("role","columnheader");
+     if(sort===key)cell.setAttribute("aria-sort",direction===1?"ascending":"descending");else cell.removeAttribute("aria-sort");
+     b.onclick=run(async()=>{
       direction=sort===key?-direction:1;sort=key;
       if(section==="Songs" && !listId){
         songSort=sort;songDirection=direction;
@@ -405,7 +411,6 @@ function headers(){
         await Promise.all([sortSaved,firstSongs()]);
       }else if(listId)await firstSongs();else refreshView();
     });
-    const cell=document.createElement("div");cell.className="columnHeading";
     cell.append(b);configureColumnResize(cell,key,label,shown);$("head").append(cell);}
 }
 $("head").oncontextmenu=e=>{e.preventDefault();popup(fields.map(([key,label])=>[(columns.has(key)?"✓ ":"")+label,async()=>{
@@ -414,7 +419,7 @@ $("head").oncontextmenu=e=>{e.preventDefault();popup(fields.map(([key,label])=>[
 }]),e.clientX,e.clientY);};
 function searchWords(value){return value.trim().toLowerCase().split(/\s+/u).filter(Boolean);}
 const letterIndex=$("letterIndex"), lettersToggle=$("lettersToggle");
-let lettersOpen=false, letterSource=null, letterRequest, letterOffsets={}, letterJump=0;
+let lettersOpen=false, letterSource=null, letterRequest, letterOffsets={}, letterJump=0, pendingLetter=null;
 function localLetterOffsets(){
   const offsets={};
   visible.forEach((track,i)=>{
@@ -440,21 +445,32 @@ async function updateLetterIndex(){
   lettersToggle.setAttribute("aria-label",lettersToggle.title);
   const key=open ? (ranged() ? (connected && songPages.size ? songRequest : null) : visible) : null;
   if(key===letterSource)return;
-  letterRequest?.abort();letterSource=key;setLetterOffsets({});
+  letterRequest?.abort();letterRequest=null;pendingLetter=null;letterSource=key;setLetterOffsets({});
+  letterIndex.removeAttribute("aria-busy");
   if(key===null)return;
   if(!ranged()){setLetterOffsets(localLetterOffsets());return;}
   const request=new AbortController();letterRequest=request;
+  letterIndex.setAttribute("aria-busy","true");
+  for(const button of letterIndex.children)button.disabled=false;
   try{
     const offsets=listId ? await call("playlistLetters",{id:playlistView,extra:sort,descending:direction<0,value:rangeQuery},request.signal) :
       await call("songLetters",songsParams(rangeQuery,rangeField),request.signal);
     if(!request.signal.aborted)setLetterOffsets(offsets);
-  }catch(error){if(!request.signal.aborted)$("status").textContent=error.message;}
+  }catch(error){if(!request.signal.aborted){setLetterOffsets({});$("status").textContent=error.message;}}
+  finally{
+    if(letterRequest===request){
+      letterRequest=null;
+      letterIndex.removeAttribute("aria-busy");
+      pendingLetter?.click();pendingLetter=null;
+    }
+  }
 }
 lettersToggle.onclick=()=>{lettersOpen=!lettersOpen;void updateLetterIndex();};
 for(const letter of "ABCDEFGHIJKLMNOPQRSTUVWXYZ"){
   const button=document.createElement("button");
   button.textContent=letter;button.setAttribute("aria-label","Jump to "+letter);button.disabled=true;
   button.onclick=run(async()=>{
+    if(letterRequest){pendingLetter=button;return;}
     const index=letterOffsets[letter],view=letterSource,jump=++letterJump;
     if(index===undefined)return;
     if(ranged() && !trackAt(index))await songPage(index-index%songPageSize);
@@ -1348,18 +1364,24 @@ async function start(track,fromSeconds=0){
   }finally{clearTimeout(timer);if(opening===controller){opening=null;openingTrack=null;savePlayback(true);}}
 }
 let shuffleOn=false, shuffleBusy=false, playbackRange=null, naturalQueue=null;
+let shufflePending=false, shuffleRevision=0, shuffleHistory=[], shuffleHistoryAt=-1, shuffleSeen=new Set();
+function resetShuffleHistory(){
+  shuffleHistory=queueAt>=0?[queueAt]:[];shuffleHistoryAt=shuffleHistory.length-1;
+  shuffleSeen=new Set(shuffleHistory);
+}
 let queueStep=Promise.resolve();
 function resetPlaybackOrder(){
-  playbackRange?.close();playbackRange=null;naturalQueue=null;shuffleOn=false;
+  shuffleRevision++;
+  playbackRange?.close();playbackRange=null;naturalQueue=null;shufflePending=false;
+  resetShuffleHistory();
   updateShuffleButton();
 }
 function updateShuffleButton(){
-  const target=localPage || creditPage ? (localPage || creditPage.value).toLowerCase() : listId?"playlist":section==="Radio"||inQueue()&&stationName?"radio":inQueue()?"queue":"library";
   const button=$("shuffle");
-  button.title="Shuffle "+target+" ("+(shuffleOn?"on":"off")+")";
-  button.setAttribute("aria-label","Shuffle "+target);
+  button.title=shuffleOn?"Turn shuffle off":"Turn shuffle on";
+  button.setAttribute("aria-label",button.title);
   button.setAttribute("aria-pressed",String(shuffleOn));
-  button.disabled=shuffleBusy || (navPage || localPage || creditPage ? !visible.length : (!connected && !(inQueue() && queue.some(t=>isNav(t)||isLocal(t)))) || (inQueue()&&!queue.length));
+  button.disabled=shuffleBusy;
 }
 function rangeKey(){
   return JSON.stringify([listId,rangeQuery,sort,direction,rangeQuery?rangeField:""]);
@@ -1392,54 +1414,27 @@ async function shuffledTracks(tracks,key){
   return order.map(i=>tracks[i]);
 }
 function replaceQueue(tracks,at){
+  shuffleRevision++;
   queue=tracks;queueAt=at;
+  resetShuffleHistory();
   if(inQueue())source=queue;
   refreshQueue();
 }
 async function shuffle(kind){
   if(shuffleBusy)return;
+  if(!kind){
+    shuffleRevision++;shuffleOn=!shuffleOn;shufflePending=true;resetShuffleHistory();updateShuffleButton();
+    return;
+  }
   shuffleBusy=true;updateShuffleButton();
   try{
-    const current=queue[queueAt],view=radioView;
-    if(shuffleOn && kind!=="artist"){
-      if(playbackRange){
-        playbackRange.sequential(playbackRange.positions.get(current) ?? -1);
-        replaceQueue(current?[current]:[],current?0:-1);
-      }else if(naturalQueue){
-        replaceQueue(naturalQueue,Math.max(0,naturalQueue.indexOf(current)));
-      }
-      naturalQueue=null;shuffleOn=false;
-      return;
-    }
-    if(kind!=="artist" && (ranged() || inQueue() && playbackRange)){
-      const reuseRange=inQueue() || playbackRange?.key===rangeKey();
-      const range=reuseRange?playbackRange:await captureRange();
-      const position=range.positions.get(current);
-      try{await randomRows(range,position);}catch(error){if(!reuseRange)range.close();throw error;}
-      if(view!==radioView){if(range!==playbackRange)range.close();return;}
-      if(range!==playbackRange)playbackRange?.close();
-      playbackRange=range;radioQueue=stationName=radioCursor="";sonicQueue=false;
-      if(playing && current){shuffleOn=true;replaceQueue([current],0);return;}
-      const batch=await range.nextBatch();
-      if(!batch.length)throw Error("No playable tracks to shuffle.");
-      shuffleOn=true;replaceQueue(batch,0);await start(queue[0]);return;
-    }
-    if(kind!=="artist" && section==="Radio" && !listId){
-      const result=await call("shuffleRadio",{id:radioCategory});
-      return await showStation(result,view,result.name,false,true);
-    }
-    const artist=kind==="artist"?await one():null;
-    const fromPage=!!navPage || !!localPage || !!creditPage;
-    const original=artist?await call("shuffleCollection",{value:"artist",id:artist.artistId}):fromPage?visible.slice():queue.slice();
-    const tracks=artist?original:await shuffledTracks(original,stationName);
+    const view=radioView,artist=await one();
+    const tracks=await call("shuffleCollection",{value:"artist",id:artist.artistId});
     if(view!==radioView)return;
     resetPlaybackOrder();
-    naturalQueue=artist?original.slice().sort((a,b)=>collator.compare(a.album,b.album)||a.disc-b.disc||a.number-b.number):original;
+    naturalQueue=tracks.slice().sort((a,b)=>collator.compare(a.album,b.album)||a.disc-b.disc||a.number-b.number);
     shuffleOn=true;
-    if(artist || fromPage){radioQueue=stationName=radioCursor="";sonicQueue=false;}
-    if(!artist && !fromPage && playing && current){
-      replaceQueue([current,...tracks.filter(t=>t!==current)],0);return;
-    }
+    radioQueue=stationName=radioCursor="";sonicQueue=false;
     replaceQueue(tracks,0);await start(queue[0]);
   }finally{shuffleBusy=false;updateShuffleButton();}
 }
@@ -1450,27 +1445,22 @@ async function startSelection(){
   if(tracks[0]?.offlineScope || isNav(tracks[0]) || isLocal(tracks[0]) || creditPage){
     resetPlaybackOrder();radioQueue=stationName=radioCursor="";sonicQueue=false;
     const ordered=tracks.length===1?visible.slice():tracks;
-    replaceQueue(ordered,ordered.indexOf(tracks[0]));await start(tracks[0]);return;
+    replaceQueue(ordered,ordered.indexOf(tracks[0]));shufflePending=true;resetShuffleHistory();await start(tracks[0]);return;
   }
-  const enabled=shuffleOn;
   if(ranged() && tracks.length===1){
     const index=[...selection][0], range=await captureRange();
     range.positions.set(tracks[0],index);
     try{
-      if(enabled)await randomRows(range,index);
-      else{
-        range.sequential(index);
-        const offset=index-index%songPageSize;
-        if(index+1<offset+(range.pages.get(offset)?.length ?? 0))tracks.push(...await range.nextBatch());
-      }
+      range.sequential(index);
+      const offset=index-index%songPageSize;
+      if(index+1<offset+(range.pages.get(offset)?.length ?? 0))tracks.push(...await range.nextBatch());
     }catch(error){range.close();throw error;}
     resetPlaybackOrder();playbackRange=range;
   }else{
     resetPlaybackOrder();
-    if(enabled){naturalQueue=tracks.slice();tracks=[tracks[0],...await shuffledTracks(tracks.slice(1),"selection")];}
   }
-  shuffleOn=enabled;radioQueue=stationName=radioCursor="";sonicQueue=false;
-  replaceQueue(tracks,0);await start(queue[0]);
+  radioQueue=stationName=radioCursor="";sonicQueue=false;
+  replaceQueue(tracks,0);shufflePending=true;resetShuffleHistory();await start(queue[0]);
 }
 function advance(step){
   if(shuffleBusy)return;
@@ -1487,24 +1477,60 @@ function advance(step){
   queueStep=move.catch(()=>{});
   return move.then(()=>playback);
 }
-async function advanceQueue(step){const n=queueAt+step;
+async function advanceQueue(step){
+  const revision=shuffleRevision,tracks=queue,at=queueAt;
+  const stale=()=>revision!==shuffleRevision || tracks!==queue || at!==queueAt;
+  if(shufflePending){
+    if(playbackRange){
+      const range=playbackRange,current=queue[queueAt],position=range.positions.get(current) ?? -1;
+      if(shuffleOn)await randomRows(range,position);
+      else range.sequential(position);
+      if(stale() || range!==playbackRange)return;
+      queue.splice(queueAt+1);
+    }else if(naturalQueue && !shuffleOn){
+      const current=queue[queueAt];replaceQueue(naturalQueue,Math.max(0,naturalQueue.indexOf(current)));naturalQueue=null;
+    }
+    shufflePending=false;resetShuffleHistory();
+  }
+  if(shuffleOn && !playbackRange){
+    if(shuffleHistory[shuffleHistoryAt]!==queueAt)resetShuffleHistory();
+    if(step<0){
+      if(shuffleHistoryAt<=0)return;
+      queueAt=shuffleHistory[--shuffleHistoryAt];return queue[queueAt];
+    }
+    if(shuffleHistoryAt+1<shuffleHistory.length){
+      queueAt=shuffleHistory[++shuffleHistoryAt];return queue[queueAt];
+    }
+    const available=queue.map((_,i)=>i).filter(i=>!shuffleSeen.has(i));
+    if(available.length){
+      queueAt=available[Math.floor(Math.random()*available.length)];
+      shuffleSeen.add(queueAt);shuffleHistory.push(queueAt);shuffleHistoryAt++;
+      return queue[queueAt];
+    }
+    if(!radioQueue || sonicQueue){audio.pause();return;}
+  }
+  const n=shuffleOn && !playbackRange && step>0 ? queue.length : queueAt+step;
   if(n===queue.length && playbackRange){
     const range=playbackRange,batch=await range.nextBatch();
-    if(range!==playbackRange || n!==queueAt+step)return;
+    if(stale() || range!==playbackRange || n!==queueAt+step)return;
     queue.push(...batch);refreshQueue();
   }
   if(n===queue.length && radioQueue && !sonicQueue && queue.length){
     const id=radioQueue, last=radioCursor || queue.at(-1).queueItem;
     const more=await call("continueRadio",{id,value:last});
-    if(id!==radioQueue || n!==queueAt+step)return;
+    if(stale() || id!==radioQueue)return;
     const anchor=more.findIndex(t=>t.queueItem===last), seen=new Set(queue.map(t=>t.queueItem));
     if(anchor>=0){
       const fresh=more.slice(anchor+1).filter(t=>t.queueItem&&!seen.has(t.queueItem));
+      const next=shuffleOn && fresh.length?await shuffledTracks(fresh,stationName):fresh;
+      if(stale() || id!==radioQueue)return;
       if(naturalQueue)naturalQueue.push(...fresh);
-      queue.push(...(shuffleOn && fresh.length?await shuffledTracks(fresh,stationName):fresh));radioCursor=more.at(-1).queueItem;
+      queue.push(...next);radioCursor=more.at(-1).queueItem;
     }
     refreshQueue();
-  }if(n<0||n>=queue.length){if(step>0)audio.pause();return;}queueAt=n;return queue[n];}
+  }if(n<0||n>=queue.length){if(step>0)audio.pause();return;}queueAt=n;
+  if(shuffleOn && !playbackRange){shuffleSeen.add(n);shuffleHistory.push(n);shuffleHistoryAt=shuffleHistory.length-1;}
+  return queue[n];}
 function refreshQueue(){
   if(queue[queueAt]?.id===playing?.id)savePlayback(true);
   updateShuffleButton();
@@ -1828,9 +1854,10 @@ async function startStation(id,ids,view,name) {
 async function showStation(result,view,name,sonic=false,shuffled=false){
   if(radioView!==view)return;
   if(!result.tracks.length)throw Error("Plex returned an empty station.");
-  resetPlaybackOrder();shuffleOn=shuffled;naturalQueue=shuffled?result.tracks:null;
+  resetPlaybackOrder();if(shuffled)shuffleOn=true;naturalQueue=shuffled?result.tracks:null;
   radioCursor=result.cursor || result.tracks.at(-1).queueItem;
   queue=shuffled?result.order.map(i=>result.tracks[i]):result.tracks;sonicQueue=sonic;radioQueue=result.id;stationName=name;queueAt=0;
+  resetShuffleHistory();updateShuffleButton();
   show("Up Next",queue);grid.focus();select(0,{});
   await start(queue[0]);
 }
@@ -2278,6 +2305,9 @@ function applyTextSize(value){
   render();drawPlayerRows();
 }
 let startupUpdates=false,checkingUpdates=false;
+async function waitForReview(){
+  while($("review").open)await new Promise(resolve=>$("review").addEventListener("close",resolve,{once:true}));
+}
 async function checkUpdates(manual){
   if(checkingUpdates)return;
   checkingUpdates=true;
@@ -2288,8 +2318,8 @@ async function checkUpdates(manual){
       if(manual)$("status").textContent="Mixamp "+result.installed+" is up to date.";
       return;
     }
+    await waitForReview();
     if(!manual && !startupUpdates)return;
-    while($("review").open)await new Promise(resolve=>$("review").addEventListener("close",resolve,{once:true}));
     await ask("Mixamp "+result.latest+" is available",{lines:["Download the update and restart Mixamp to install it?"],confirmLabel:"Install and restart"});
     installing=true;$("status").textContent="Downloading and verifying Mixamp "+result.latest+"…";
     savePlayback(true);await playbackWrite;
@@ -2436,6 +2466,7 @@ document.onkeydown=run(async e=>{
 });
 run(async()=>{const config=await call("config");initializeSources(config);themes=config.themes;glassWanted=config.glass;
   startupUpdates=config.startupUpdates===true;
+  if(startupUpdates)void checkUpdates(false);
   configureSidebarWidth(config.sidebarWidth);
   if(config.columnWidths){
     try{
@@ -2537,7 +2568,7 @@ run(async()=>{const config=await call("config");initializeSources(config);themes
   if(needsReconnect && (localPage || creditPage?.local))return;
   if(needsReconnect && config.hasLocalMusic){await openLocal();return;}
   if(needsReconnect && navConfigured)return;
-  if(needsReconnect){await connectToPlex(reason||"Sign in to reopen your saved library.");return;}
+  if(needsReconnect){await waitForReview();await connectToPlex(reason||"Sign in to reopen your saved library.");return;}
   if(connected && inSongs()){
     const cachedSelection=[...selection].map(i=>[i,trackAt(i)?.id]);
     const generation=songRequest;
@@ -2550,4 +2581,4 @@ run(async()=>{const config=await call("config");initializeSources(config);themes
     }
   }
   if(connected && $("folders").open)await loadLists();
-})().then(()=>{if(startupUpdates)void checkUpdates(false);});
+})();
