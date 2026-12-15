@@ -254,11 +254,29 @@ public sealed partial class Library(Plex api, Scope scope)
     string ServerUri(string path) =>
         E($"server://{scope.Server}/com.plexapp.plugins.library{path}");
 
-    public Task<JsonNode> StationQueue(string key) =>
-        api.Call("/playQueues?type=audio&uri=" + ServerUri(key), HttpMethod.Post);
+    async Task<JsonNode> CreateRadioQueue(string encodedUri, int trackCount)
+    {
+        var queue = await api.Call($"/playQueues?type=audio&window={Store.CheckTrackCount(trackCount)}&uri=" + encodedUri, HttpMethod.Post);
+        if (queue["Metadata"] is JsonArray rows)
+            while (rows.Count > trackCount) rows.RemoveAt(rows.Count - 1);
+        return queue;
+    }
 
-    public Task<JsonNode> ContinueQueue(string id, string last) =>
-        api.Call($"/playQueues/{E(id)}?center={E(last)}&window=50");
+    public Task<JsonNode> StationQueue(string key, int trackCount = 50) =>
+        CreateRadioQueue(ServerUri(key), trackCount);
+
+    public async Task<JsonNode> ContinueQueue(string id, string last, int trackCount = 50)
+    {
+        var queue = await api.Call($"/playQueues/{E(id)}?center={E(last)}&window={Store.CheckTrackCount(trackCount)}");
+        if (queue["Metadata"] is JsonArray rows && rows.Count > trackCount)
+        {
+            // Some servers ignore window. Keep the cursor so callers can resume after it.
+            int cursor = rows.ToList().FindIndex(row => row?.Str("playQueueItemID") == last);
+            int start = Math.Clamp(cursor, 0, rows.Count - trackCount);
+            queue["Metadata"] = new JsonArray(rows.Skip(start).Take(trackCount).Select(row => row?.DeepClone()).ToArray());
+        }
+        return queue;
+    }
 
     public async Task<List<JsonNode>> Playlists(CancellationToken ct=default) =>
         (await api.Call("/playlists?playlistType=audio",ct:ct)).Items("Metadata").ToList();

@@ -517,7 +517,7 @@ function markDownloaded(cell,track){
 }
 let playlistView="",rangeQuery="",rangeField="",artistProgress="",searchFailure="",pendingSearch;
 let radioCursor="", radioCategory="";
-let radioView=0, radioQueue="", stationName="", sonicQueue=false;
+let radioView=0, radioQueue="", stationName="", sonicQueue=false,radioLimit=0,radioRemaining=0;
 function inQueue(){return section==="Up Next" && !listId;}
 let navPage=null, navPageRequest, navConfigured=false, navGeneration=0;
 const groupIds=["plexSource","localSource","navSource"];
@@ -1515,18 +1515,19 @@ async function advanceQueue(step){
     if(stale() || range!==playbackRange || n!==queueAt+step)return;
     queue.push(...batch);refreshQueue();
   }
-  if(n===queue.length && radioQueue && !sonicQueue && queue.length){
+  if(n===queue.length && radioQueue && !sonicQueue && radioRemaining>0 && queue.length){
     const id=radioQueue, last=radioCursor || queue.at(-1).queueItem;
-    const more=await call("continueRadio",{id,value:last});
+    const more=await call("continueRadio",{id,value:last,trackCount:radioLimit});
     if(stale() || id!==radioQueue)return;
     const anchor=more.findIndex(t=>t.queueItem===last), seen=new Set(queue.map(t=>t.queueItem));
-    if(anchor>=0){
-      const fresh=more.slice(anchor+1).filter(t=>t.queueItem&&!seen.has(t.queueItem));
-      const next=shuffleOn && fresh.length?await shuffledTracks(fresh,stationName):fresh;
+    const fresh=anchor<0?[]:more.slice(anchor+1).filter(t=>t.queueItem&&!seen.has(t.queueItem)).slice(0,radioRemaining);
+    if(fresh.length){
+      const ordered=shuffleOn?await shuffledTracks(fresh,stationName):fresh;
       if(stale() || id!==radioQueue)return;
       if(naturalQueue)naturalQueue.push(...fresh);
-      queue.push(...next);radioCursor=more.at(-1).queueItem;
-    }
+      queue.push(...ordered);radioCursor=fresh.at(-1).queueItem;
+      radioRemaining-=fresh.length;
+    }else radioRemaining=0;
     refreshQueue();
   }if(n<0||n>=queue.length){if(step>0)audio.pause();return;}queueAt=n;
   if(shuffleOn && !playbackRange){shuffleSeen.add(n);shuffleHistory.push(n);shuffleHistoryAt=shuffleHistory.length-1;}
@@ -1855,6 +1856,7 @@ async function showStation(result,view,name,sonic=false,shuffled=false){
   if(radioView!==view)return;
   if(!result.tracks.length)throw Error("Plex returned an empty station.");
   resetPlaybackOrder();if(shuffled)shuffleOn=true;naturalQueue=shuffled?result.tracks:null;
+  radioLimit=result.limit;radioRemaining=radioLimit-result.tracks.length;
   radioCursor=result.cursor || result.tracks.at(-1).queueItem;
   queue=shuffled?result.order.map(i=>result.tracks[i]):result.tracks;sonicQueue=sonic;radioQueue=result.id;stationName=name;queueAt=0;
   resetShuffleHistory();updateShuffleButton();
@@ -2284,9 +2286,13 @@ async function importMusic(folderOnly=false){
   }finally{importing=false;$("importMusic").disabled=!connected;}
 }
 $("importMusic").onclick=run(()=>importMusic());
-tool("library",()=>[["Plex connection…",()=>connectToPlex()],["Downloads",()=>openDownloads()],["Download selected tracks",()=>downloadMusic()],["Import music…",()=>importMusic()],["Choose import folder…",()=>importMusic(true)],["Sync",async()=>{if(!connected)throw Error("Connect to Plex first.");await reload();}],
+const libraryActions=()=>[["Plex connection…",()=>connectToPlex()],["Downloads",()=>openDownloads()],["Download selected tracks",()=>downloadMusic()],["Import music…",()=>importMusic()],["Sync",async()=>{if(!connected)throw Error("Connect to Plex first.");await reload();}],
+  ["New playlist",newList]];
+const librarySettings=()=>[
+  ["Choose import folder…",()=>importMusic(true)],
   ["File access settings…",()=>call("fileAccessSettings")],
-  ["New playlist",newList]]);
+];
+tool("library",()=>[...libraryActions(),...librarySettings()]);
 const textSizes=["85","100","115","130"];
 let textSize="100";
 function applyTextSize(value){
@@ -2305,6 +2311,7 @@ function applyTextSize(value){
   render();drawPlayerRows();
 }
 let startupUpdates=false,checkingUpdates=false;
+let generatedTrackCount=50;
 async function waitForReview(){
   while($("review").open)await new Promise(resolve=>$("review").addEventListener("close",resolve,{once:true}));
 }
@@ -2338,9 +2345,9 @@ function installNativeMenus(){
     return {label:theme.name,id:theme.name,children:clicktunesAccents.map(a=>item(a.name,()=>chooseClicktunesAccent(theme.name,a)))};
   }
   const groups=[
-    {label:"Library",children:actions(toolEntries.get("library")())},
+    {label:"Library",children:actions(libraryActions())},
     {label:"Edit",children:actions(edits().filter(([label])=>label!=="Remove from playlist"))},
-    {label:"View",children:[
+    {label:"Settings",children:[
       {label:"Themes",children:themes.map(themeItem)},
       {label:"Font",children:Object.entries(fontChoices).map(([key,label])=>item(label,async()=>{
         await call("setting",{id:"font",value:key});applyFont(key);
@@ -2353,14 +2360,17 @@ function installNativeMenus(){
         await call("setting",{id:"boldText",value:enabled?"on":"off"});root.classList.toggle("boldText",enabled);
       }),
       {label:"Now Playing visualizer",children:visualizerStyles.map(style=>item(style,()=>chooseMeter(style)))},
-      item("Glass appearance",toggleGlass)
-    ]},
-    {label:"EQ",children:actions(toolEntries.get("eq")())},
-    {label:"Mixamp",children:[item("Check for Updates…",()=>checkUpdates(true)),
+      item("Glass appearance",toggleGlass),
+      {label:"EQ presets",children:actions(toolEntries.get("eq")())},
+      {label:"Generated playlist and radio length",children:[25,50,75,100].map(count=>item(count+" tracks",async()=>{
+        await call("setting",{id:"generatedTrackCount",value:String(count)});generatedTrackCount=count;
+      }))},
+      ...actions(librarySettings()),
       {label:"Update preferences",children:["Check on startup","Check manually only"].map((label,i)=>item(label,async()=>{
         await call("setting",{id:"startupUpdates",value:i===0?"on":"off"});startupUpdates=i===0;
-      }))}]
-    }
+      }))}
+    ]},
+    {label:"Mixamp",children:[item("Check for Updates…",()=>checkUpdates(true))]}
   ];
   function menuOptions(entries){
     return entries.flatMap(entry=>entry.children?[entry,...menuOptions(entry.children)]:[entry]);
@@ -2370,6 +2380,7 @@ function installNativeMenus(){
     const active=new Set([currentTheme,meterStyle,eqMode.startsWith("Custom|")?"Custom…":eqMode]);
     active.add(clicktunesAccent.name);
     active.add(startupUpdates?"Check on startup":"Check manually only");
+    active.add(generatedTrackCount+" tracks");
     active.add(textSize+"%");
     active.add(fontChoices[document.documentElement.dataset.font]);
     if(document.documentElement.classList.contains("boldText"))active.add("Bold text");
@@ -2467,6 +2478,7 @@ document.onkeydown=run(async e=>{
 run(async()=>{const config=await call("config");initializeSources(config);themes=config.themes;glassWanted=config.glass;
   startupUpdates=config.startupUpdates===true;
   if(startupUpdates)void checkUpdates(false);
+  generatedTrackCount=config.generatedTrackCount??50;
   configureSidebarWidth(config.sidebarWidth);
   if(config.columnWidths){
     try{

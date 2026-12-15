@@ -74,9 +74,8 @@ public sealed partial class Library
         return result.Items("Directory").Select(n => new RadioChoice(n.Str("key"), n.Str("title"))).ToList();
     }
 
-    async Task<List<string>> SonicTracks(string id)
+    async Task<List<string>> SonicTracks(string id, int stationSize)
     {
-        const int stationSize = 30;
         var seed = await api.Fresh(id);
         if (seed.LibraryId != scope.Library) throw new IOException("Select a track in the connected library.");
         List<string> tracks = [id];
@@ -85,7 +84,7 @@ public sealed partial class Library
         for (int i = 0; i < tracks.Count && tracks.Count < stationSize; i++)
         {
             JsonNode near;
-            try { near = await api.Call("/library/metadata/" + E(tracks[i]) + "/nearest?limit=50"); }
+            try { near = await api.Call("/library/metadata/" + E(tracks[i]) + "/nearest?limit=" + stationSize); }
             catch (HttpRequestException ex) when (ex.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.BadRequest)
             {
                 if (i == 0) throw new IOException("Sonic radio requires a Plex library with completed sonic analysis.", ex);
@@ -106,14 +105,15 @@ public sealed partial class Library
         return tracks;
     }
 
-    public async Task<JsonNode> StartRadio(RadioOption option, IReadOnlyList<string> choices, Store? store)
+    public async Task<JsonNode> StartRadio(RadioOption option, IReadOnlyList<string> choices, Store? store, int trackCount = 50)
     {
-        if (option.Kind == "station") return await StationQueue(option.Key);
-        if (option.Kind == "folder") return await StationQueue(choices.Single());
+        trackCount = store?.GeneratedTrackCount ?? Store.CheckTrackCount(trackCount);
+        if (option.Kind == "station") return await StationQueue(option.Key, trackCount);
+        if (option.Kind == "folder") return await StationQueue(choices.Single(), trackCount);
         string path;
         if (option.Kind == "sonic")
         {
-            var ids = await SonicTracks(choices.Single());
+            var ids = await SonicTracks(choices.Single(), trackCount);
             path = "/library/metadata/" + string.Join(",", ids.Select(E));
         }
         else if (option.Kind is "artist" or "album")
@@ -126,11 +126,11 @@ public sealed partial class Library
                 List<Queue<string>> groups = [];
                 foreach (var seed in choices.Distinct())
                 {
-                    var page = await api.Call($"/library/sections/{E(scope.Library)}/all?type=10&{option.Kind}.id={E(seed)}&sort=random&X-Plex-Container-Size=100");
-                    var group = new Queue<string>(page.Items("Metadata").Select(n => n.Str("ratingKey")).Where(id => id!="").Take(100));
+                    var page = await api.Call($"/library/sections/{E(scope.Library)}/all?type=10&{option.Kind}.id={E(seed)}&sort=random&X-Plex-Container-Size={trackCount}");
+                    var group = new Queue<string>(page.Items("Metadata").Select(n => n.Str("ratingKey")).Where(id => id!="").Take(trackCount));
                     if (group.Count>0) groups.Add(group);
                 }
-                tracks = Store.InterleaveMix(groups);
+                tracks = Store.InterleaveMix(groups, trackCount);
             }
             if (tracks.Count == 0) throw new IOException("No tracks are available for this mix.");
             path = "/library/metadata/" + string.Join(",", tracks.Select(E));
@@ -139,6 +139,6 @@ public sealed partial class Library
             path = $"/library/sections/{E(scope.Library)}/all?type=10&{E(option.Filter)}={E(choices.Single())}&sort=random";
         else throw new ArgumentException("Unknown radio selection.");
         var uri = "library:///directory/" + E(path);
-        return await api.Call("/playQueues?type=audio&uri=" + E(uri), HttpMethod.Post);
+        return await CreateRadioQueue(E(uri), trackCount);
     }
 }

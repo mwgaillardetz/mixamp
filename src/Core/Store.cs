@@ -10,6 +10,14 @@ public sealed partial class Store
         settings;
 
     public string DownloadFolder { get; }
+    static bool ValidTrackCount(int count) => count is 25 or 50 or 75 or 100;
+    internal static int CheckTrackCount(int count) => ValidTrackCount(count) ? count :
+        throw new ArgumentOutOfRangeException(nameof(count), "Choose 25, 50, 75 or 100 tracks.");
+    public int GeneratedTrackCount
+    {
+        get => int.TryParse(Get("installation", "generatedTrackCount"), out var count) && ValidTrackCount(count) ? count : 50;
+        set => Set("installation", "generatedTrackCount", CheckTrackCount(value).ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
     string BrowseCachePath(Scope scope) => Path.Combine(Path.GetDirectoryName(settings)!, "browse-cache",
         Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(scope.Key))) + ".json");
     public bool HasBrowseCache(Scope scope) => File.Exists(BrowseCachePath(scope));
@@ -353,8 +361,8 @@ public sealed partial class Store
         using var db = Open(catalog);
         using var cmd = Sql(
             db,
-            "SELECT data FROM tracks WHERE scope=$s ORDER BY random() LIMIT 100",
-            ("$s", scope.Key)
+            "SELECT data FROM tracks WHERE scope=$s ORDER BY random() LIMIT $limit",
+            ("$s", scope.Key), ("$limit", GeneratedTrackCount)
         );
         using var reader = cmd.ExecuteReader();
         List<Track> result = [];
@@ -387,28 +395,29 @@ public sealed partial class Store
     {
         var column = SeedColumn(kind);
         var unique = seeds.Distinct().ToArray();
+        var trackCount = GeneratedTrackCount;
         if (unique.Length is 0 or > 100) throw new ArgumentException("Choose between 1 and 100 seeds.");
         using var db = Open(catalog);
         List<Queue<string>> groups = [];
         foreach (var seed in unique)
         {
-            using var cmd = Sql(db, $"SELECT id FROM tracks WHERE scope=$s AND {column}=$seed ORDER BY random() LIMIT 100", ("$s",scope.Key), ("$seed",seed));
+            using var cmd = Sql(db, $"SELECT id FROM tracks WHERE scope=$s AND {column}=$seed ORDER BY random() LIMIT $limit", ("$s",scope.Key), ("$seed",seed), ("$limit",trackCount));
             using var reader = cmd.ExecuteReader();
             Queue<string> group = new();
             while (reader.Read()) group.Enqueue(reader.GetString(0));
             if (group.Count > 0) groups.Add(group);
         }
-        return InterleaveMix(groups);
+        return InterleaveMix(groups, trackCount);
     }
 
-    internal static List<string> InterleaveMix(List<Queue<string>> groups)
+    internal static List<string> InterleaveMix(List<Queue<string>> groups, int trackCount)
     {
         Random.Shared.Shuffle(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(groups));
         List<string> result = [];
-        while (result.Count < 100 && groups.Count > 0)
+        while (result.Count < trackCount && groups.Count > 0)
         {
             foreach (var group in groups)
-                if (result.Count < 100) result.Add(group.Dequeue());
+                if (result.Count < trackCount) result.Add(group.Dequeue());
             groups.RemoveAll(group => group.Count == 0);
         }
         return result;

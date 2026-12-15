@@ -270,7 +270,7 @@ public partial class MainWindow
         try
         {
             Directory.CreateDirectory(destination);
-            var appearance = Menus.Items.OfType<MenuItem>().Single(m => Equals(m.Header, "_View"));
+            var appearance = Menus.Items.OfType<MenuItem>().Single(m => Equals(m.Header, "_Settings"));
             string MenuState(MenuItem item)
             {
                 var source = System.Windows.PresentationSource.FromVisual(item);
@@ -298,7 +298,7 @@ public partial class MainWindow
             Expand(appearance);
             await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
             if (!appearance.IsSubmenuOpen)
-                throw new IOException($"_View did not open after automation expansion; {preflight}; {MenuState(appearance)}");
+                throw new IOException($"Settings did not open after automation expansion; {preflight}; {MenuState(appearance)}");
             Expand(themeMenu);
             await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
             foreach (var option in themeMenu.Items.Cast<MenuItem>())
@@ -572,15 +572,27 @@ public partial class MainWindow
             toggle.IsChecked = false;
             toggle.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             await vm.Sort(nameof(Track.Title));
-            var libraryMenu = (MenuItem)Menus.Items[0];
-            var visualizer = libraryMenu.Items.Cast<MenuItem>().Single(m => Equals(m.Header, "Visualizer"));
+            var libraryMenu = Menus.Items.OfType<MenuItem>().Single(m => Equals(m.Header,"_Library"));
+            var settings = Menus.Items.OfType<MenuItem>().Single(m => Equals(m.Header,"_Settings"));
+            var settingsItems = settings.Items.OfType<MenuItem>().ToArray();
+            foreach (var command in new[] { "File access settings…", "Choose import folder…" })
+            {
+                if (settingsItems.Single(m => Equals(m.CommandParameter, command)).Command != vm.Action ||
+                    libraryMenu.Items.OfType<MenuItem>().Any(m => Equals(m.CommandParameter, command)))
+                    throw new IOException($"{command} must use the library command from Settings only.");
+            }
+            var equalizer = settingsItems.Single(m => Equals(m.Header, "Equalizer"));
+            if (!equalizer.Items.OfType<MenuItem>().Select(m => (string)m.Header)
+                    .SequenceEqual(ToneProfile.Modes.Append("Custom…")))
+                throw new IOException("Settings did not expose all equalizer presets and the custom editor.");
+            var visualizer = settings.Items.OfType<MenuItem>().Single(m => Equals(m.Header, "Visualizer"));
             foreach (bool enabled in new[] { true, false })
             {
                 visualizer.IsChecked = enabled;
                 visualizer.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                 UpdateLayout();
                 if (Levels.IsVisible != enabled)
-                    throw new IOException("Visualizer visibility did not follow the Library menu.");
+                    throw new IOException("Visualizer visibility did not follow the Settings menu.");
             }
             Songs.SelectedIndex = 0;
             Songs.Focus();
@@ -653,6 +665,22 @@ public partial class MainWindow
             if (FontFamily.Source != (SystemParameters.HighContrast ? "Segoe UI" : "Tahoma") ||
                 vm.Store.Get("installation","font") != "theme")
                 throw new IOException("Selecting Theme font did not restore the theme font.");
+            var lengthChoices = settings.Items.OfType<MenuItem>()
+                .Single(m => Equals(m.Header,"Generated playlist and radio _length")).Items.Cast<MenuItem>().ToArray();
+            int savedLength=vm.Store.GeneratedTrackCount;
+            if (!lengthChoices.Select(m => (int)m.Tag).SequenceEqual(new[] {25,50,75,100}) ||
+                !Equals(lengthChoices.Single(m => m.IsChecked).Tag,savedLength))
+                throw new IOException("Generated length choices do not reflect the saved preference.");
+            try
+            {
+                foreach (var item in lengthChoices)
+                {
+                    item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                    if (vm.Store.GeneratedTrackCount!=(int)item.Tag || lengthChoices.Single(m => m.IsChecked)!=item)
+                        throw new IOException("Choosing a generated length did not save and select it.");
+                }
+            }
+            finally { lengthChoices.Single(m => Equals(m.Tag,savedLength)).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); }
             var selectedTrack = (Mixamp.Core.Track)selected;
             await ExerciseEditor(selectedTrack);
             var scroll = VisualChildren<System.Windows.Controls.Primitives.ScrollBar>(Songs)

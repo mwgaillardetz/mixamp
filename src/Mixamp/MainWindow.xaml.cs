@@ -97,8 +97,8 @@ public partial class MainWindow : Window
                 m.Items.Add(Item(c));
             return m;
         }
-        Menu("_Library", "Plex connection…", "Downloads", "Download playlist", "Download selected tracks", "Remove downloaded playlist…", "Cancel", "Sync", "Import music…", "Choose import folder…", "File access settings…", "Local clip");
-        Menu(
+        Menu("_Library", "Plex connection…", "Downloads", "Download playlist", "Download selected tracks", "Remove downloaded playlist…", "Cancel", "Sync", "Import music…", "Local clip");
+        var editMenu = Menu(
             "_Edit",
             "Undo",
             "Redo",
@@ -112,7 +112,6 @@ public partial class MainWindow : Window
             "Organize files by artist",
             "Delete tracks from server"
         );
-        var editMenu = (MenuItem)Menus.Items[1];
         editMenu.SubmenuOpened += (_, _) =>
         {
             foreach (var item in editMenu.Items.OfType<MenuItem>().Take(2))
@@ -124,7 +123,7 @@ public partial class MainWindow : Window
                 item.InputGestureText = action == "Redo" ? "Ctrl+Y" : "Ctrl+Z";
             }
         };
-        Menu(
+        var playbackMenu = Menu(
             "_Playback",
             "Toggle",
             "Previous",
@@ -148,9 +147,10 @@ public partial class MainWindow : Window
         CastControls.Items.Add(castMenu);
         var repeat = new MenuItem { Header = "Repeat track", IsCheckable = true };
         repeat.Click += (s, e) => vm.Repeat = repeat.IsChecked;
-        ((MenuItem)Menus.Items[2]).Items.Add(repeat);
+        playbackMenu.Items.Add(repeat);
+        var viewMenu = Menu("_View");
+        var settingsMenu = Menu("_Settings");
         var eqMenu = new MenuItem { Header = "Equalizer" };
-        ((MenuItem)Menus.Items[2]).Items.Add(eqMenu);
         foreach (var mode in ToneProfile.Modes)
         {
             var option = new MenuItem { Header = mode, IsCheckable = true, IsChecked = vm.EqMode == mode };
@@ -193,11 +193,9 @@ public partial class MainWindow : Window
             foreach(MenuItem entry in eqMenu.Items)
                 entry.IsChecked=entry==custom ? vm.EqMode.StartsWith("Custom|") : Equals(entry.Header,vm.EqMode);
         };
-        var appearance = new MenuItem { Header = "_View" };
-        Menus.Items.Add(appearance);
-        appearance.Items.Add(themeMenu);
+        settingsMenu.Items.Add(themeMenu);
         clicktunesAccent = ThemeCatalog.ResolveClicktunesAccent(vm.Store.Get("installation","clicktunesAccent"));
-        appearance.Items.Add(fontMenu);
+        settingsMenu.Items.Add(fontMenu);
         fontKey = vm.Store.Get("installation","font") ?? "ubuntu";
         foreach (var (key, label) in new[]{("ubuntu","Ubuntu"),("barlow","Barlow"),("atkinson","Atkinson Hyperlegible Next"),("theme","Theme font")})
         {
@@ -211,7 +209,7 @@ public partial class MainWindow : Window
             };
         }
         var sizeMenu = new MenuItem { Header = "Text size" };
-        appearance.Items.Add(sizeMenu);
+        settingsMenu.Items.Add(sizeMenu);
         var sizes = new[] { 85, 100, 115, 130 };
         if (!int.TryParse(vm.Store.Get("installation","textSize"),out int percent) || !sizes.Contains(percent))
             percent = 100;
@@ -228,13 +226,13 @@ public partial class MainWindow : Window
             };
         }
         var bold = new MenuItem { Header="Bold text", IsCheckable=true, IsChecked=vm.Store.Get("installation","boldText")=="on" };
-        appearance.Items.Add(bold);
+        settingsMenu.Items.Add(bold);
         FontWeight=bold.IsChecked ? FontWeights.Bold : FontWeights.Normal;
         bold.Click += (_,_) => {
             FontWeight=bold.IsChecked ? FontWeights.Bold : FontWeights.Normal;
             vm.Store.Set("installation","boldText",bold.IsChecked?"on":"off");
         };
-        ConfigureGlass(appearance);
+        ConfigureGlass(settingsMenu);
         foreach (var entry in ThemeCatalog.All)
         {
             var option = new MenuItem { Header = entry.Name, FontWeight = FontWeights.Normal,
@@ -262,7 +260,7 @@ public partial class MainWindow : Window
         vm.RestoreSort(Songs.Columns.Select(ColumnKey));
         var visualizer = new MenuItem { Header = "Visualizer", IsCheckable = true,
             IsChecked = vm.Store.Get("installation", "visualizer") == "on" };
-        ((MenuItem)Menus.Items[0]).Items.Add(visualizer);
+        settingsMenu.Items.Add(visualizer);
         void DisplayVisualizer() => VisualizerPanel.Visibility =
             visualizer.IsChecked ? Visibility.Visible : Visibility.Collapsed;
         DisplayVisualizer();
@@ -272,7 +270,7 @@ public partial class MainWindow : Window
             vm.Store.Set("installation", "visualizer", visualizer.IsChecked ? "on" : "off");
         };
         var meterMenu = new MenuItem { Header = "Now Playing visualizer" };
-        appearance.Items.Add(meterMenu);
+        settingsMenu.Items.Add(meterMenu);
         void DisplayMeter(string style)
         {
             NowBars.MeterStyle = LimeBars.MeterStyle = style;
@@ -299,7 +297,7 @@ public partial class MainWindow : Window
         }
         DisplayMeter(VisualizerStyles.Read(vm.Store, "nowBars"));
         var strip = new MenuItem { Header = "Toggle player strip" };
-        appearance.Items.Add(strip);
+        viewMenu.Items.Add(strip);
         strip.Click += (s, e) =>
         {
             if (Body.IsVisible)
@@ -319,7 +317,7 @@ public partial class MainWindow : Window
             }
         };
         var dock = new MenuItem { Header = "Toggle queue panel" };
-        appearance.Items.Add(dock);
+        viewMenu.Items.Add(dock);
         dock.Click += (s, e) => {
             Inspector.Visibility = Visibility.Collapsed;
             DockedQueue.Visibility = DockedQueue.IsVisible
@@ -488,7 +486,25 @@ public partial class MainWindow : Window
         }
         Closed += (s, e) => vm.Dispose();
         Closing += (_,_)=>vm.SaveLibrarySearch();
-        var settingsMenu=Menu("_Settings");
+        settingsMenu.Items.Add(new Separator());
+        settingsMenu.Items.Add(eqMenu);
+        var generatedLength=new MenuItem { Header="Generated playlist and radio _length" };
+        settingsMenu.Items.Add(generatedLength);
+        foreach(int count in new[] { 25, 50, 75, 100 })
+        {
+            var choice=new MenuItem { Header=$"{count} tracks", Tag=count, IsCheckable=true,
+                IsChecked=vm.Store.GeneratedTrackCount==count };
+            choice.Click+=(_,_)=>{
+                vm.Store.GeneratedTrackCount=count;
+                foreach(MenuItem item in generatedLength.Items)
+                    item.IsChecked=(int)item.Tag==count;
+            };
+            generatedLength.Items.Add(choice);
+        }
+        settingsMenu.Items.Add(new Separator());
+        settingsMenu.Items.Add(Item("File access settings…"));
+        settingsMenu.Items.Add(Item("Choose import folder…"));
+        settingsMenu.Items.Add(new Separator());
         var checkUpdates=new MenuItem { Header="Check for Updates…" };
         var updatePreferences=new MenuItem { Header="Update preferences…" };
         settingsMenu.Items.Add(checkUpdates);

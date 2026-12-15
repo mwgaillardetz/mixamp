@@ -234,12 +234,14 @@ sealed partial class Session : INotifyPropertyChanged
     string radioCursor = "";
     string stationName = "";
     bool sonicRadio;
+    int stationLimit;
     public bool IsStationQueue => Section == "Up Next" && stationName.Length > 0;
-    void SetStationName(string name,bool sonic=false)
+    void SetStationName(string name,bool sonic=false,int limit=0)
     {
         radioCursor = "";
         stationName = name;
         sonicRadio = sonic;
+        stationLimit = limit;
         Changed(nameof(ViewTitle));
         Changed(nameof(IsStationQueue));
         Changed(nameof(ShuffleLabel));
@@ -627,7 +629,7 @@ sealed partial class Session : INotifyPropertyChanged
         finally {restoring=null;}
     }
 
-    record QueueState(Track[] Tracks, int Index, string QueueId, bool Repeat, string? StationName = null,bool Sonic=false,string Cursor="",Track? Current=null,long Position=0);
+    record QueueState(Track[] Tracks, int Index, string QueueId, bool Repeat, string? StationName = null,bool Sonic=false,string Cursor="",Track? Current=null,long Position=0,int StationLimit=0);
     bool queueInitialized;
 
     void SaveQueue()
@@ -637,7 +639,7 @@ sealed partial class Session : INotifyPropertyChanged
                 Scope.Key,
                 "queue",
                 JsonSerializer.Serialize(new QueueState(Queue.ToArray(), index, queueId, Repeat, stationName, sonicRadio, radioCursor,
-                    !previewing && Current?.Id.Length>0 ? Current : null,resumePosition ?? audio.Position))
+                    !previewing && Current?.Id.Length>0 ? Current : null,resumePosition ?? audio.Position,stationLimit))
             );
     }
 
@@ -651,7 +653,8 @@ sealed partial class Session : INotifyPropertyChanged
             Queue.Add(t);
         index = state.Index;
         queueId = state.QueueId;
-        SetStationName(state.StationName ?? (queueId.Length > 0 ? "Radio" : ""),state.Sonic);
+        SetStationName(state.StationName ?? (queueId.Length > 0 ? "Radio" : ""),state.Sonic,
+            state.StationLimit>0 ? state.StationLimit : queueId.Length>0 ? Store.GeneratedTrackCount : 0);
         radioCursor=state.Cursor;
         Repeat = state.Repeat;
         if(state.Current is { } track)
@@ -1364,14 +1367,14 @@ sealed partial class Session : INotifyPropertyChanged
                 }
             }
         }
-        if (next >= Queue.Count && !sonicRadio && queueId != "" && Queue.Count > 0)
+        if (next >= Queue.Count && !sonicRadio && queueId != "" && Queue.Count > 0 && Queue.Count < stationLimit)
         {
             var last = string.IsNullOrEmpty(radioCursor) ? Queue[^1].QueueItem : radioCursor;
             var pendingQueue=queueId;
             var pendingIndex=index;
             var pendingPlayback=playback;
             var pendingTracks=Queue.ToArray();
-            var window=await Library.ContinueQueue(queueId,last);
+            var window=await Library.ContinueQueue(queueId,last,stationLimit);
             if(queueId!=pendingQueue || index!=pendingIndex || playback!=pendingPlayback ||
                 Queue.Count!=pendingTracks.Length ||
                 pendingTracks.Where((track,i)=>!ReferenceEquals(track,Queue[i])).Any())return;
@@ -1383,7 +1386,7 @@ sealed partial class Session : INotifyPropertyChanged
             if (anchor >= 0) radioCursor=batch[^1].QueueItem;
             if (anchor >= 0)
                 foreach (var t in batch.Skip(anchor + 1))
-                    if (t.QueueItem != "" && !Queue.Any(q => q.QueueItem == t.QueueItem))
+                    if (Queue.Count < stationLimit && t.QueueItem != "" && !Queue.Any(q => q.QueueItem == t.QueueItem))
                         Queue.Add(t);
         }
         if (next >= Queue.Count)
@@ -1506,9 +1509,10 @@ sealed partial class Session : INotifyPropertyChanged
         int request = ++radioPlayRequest;
         int browse = stationRequest;
         string originSection = Section;
-        var q = await Library.StartRadio(option, choices, null);
+        int limit=Store.GeneratedTrackCount;
+        var q = await Library.StartRadio(option, choices, null, limit);
         if (api != Api || Section != originSection || browse != stationRequest || request != radioPlayRequest) return;
-        var entries = q.Items("Metadata").Select(Track.Read).ToList();
+        var entries = q.Items("Metadata").Take(limit).Select(Track.Read).ToList();
         if (entries.Count == 0)
             throw new IOException("Plex returned an empty station.");
         Queue.Clear();
@@ -1516,7 +1520,7 @@ sealed partial class Session : INotifyPropertyChanged
             Queue.Add(t);
         index = 0;
         queueId = q.Str("playQueueID");
-        SetStationName(option.Name,option.Kind=="sonic");
+        SetStationName(option.Name,option.Kind=="sonic",limit);
         Section = "Up Next";
         Show(Queue);
         await Start(Queue[0]);

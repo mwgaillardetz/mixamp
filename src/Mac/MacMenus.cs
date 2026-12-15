@@ -89,24 +89,36 @@ internal static partial class MacTitleBar
         }
         window.SendWebMessage("menus-ready");
     }
+    static nint MenuItemNamed(nint menu, string title) =>
+        ObjectArg(menu, sel_registerName("itemWithTitle:"), NativeString(title));
+    static nint SubmenuNamed(nint menu, string title) =>
+        Get(MenuItemNamed(menu, title), sel_registerName("submenu"));
     public static bool CheckMenusAndSelectTheme()
     {
         var app = Get(objc_getClass("NSApplication"), sel_registerName("sharedApplication"));
         var bar = Get(app, sel_registerName("mainMenu"));
-        string[] names = ["Library", "Edit", "View", "EQ"];
-        if (Get(bar, sel_registerName("numberOfItems")) < 5) return false;
+        string[] names = ["Library", "Edit", "Settings"];
+        if (Get(bar, sel_registerName("numberOfItems")) < names.Length + 1) return false;
         var appMenu=Get(ObjectArg(bar,sel_registerName("itemAtIndex:"),0),sel_registerName("submenu"));
-        if(ObjectArg(appMenu,sel_registerName("itemWithTitle:"),NativeString("Check for Updates…"))==0 ||
-            ObjectArg(bar,sel_registerName("itemWithTitle:"),NativeString("Updates"))!=0)return false;
+        if (MenuItemNamed(appMenu,"Check for Updates…")==0 || MenuItemNamed(bar,"Updates")!=0 ||
+            MenuItemNamed(bar,"EQ")!=0) return false;
         for (int i = 0; i < names.Length; i++)
         {
             var item = ObjectArg(bar, sel_registerName("itemAtIndex:"), i + 1);
             var title = Get(item, sel_registerName("title"));
             if (Marshal.PtrToStringUTF8(Get(title, sel_registerName("UTF8String"))) != names[i]) return false;
         }
-        var view = Get(ObjectArg(bar, sel_registerName("itemWithTitle:"), NativeString("View")), sel_registerName("submenu"));
-        var themes = Get(ObjectArg(view, sel_registerName("itemWithTitle:"), NativeString("Themes")), sel_registerName("submenu"));
-        var colors = Get(ObjectArg(themes, sel_registerName("itemWithTitle:"), NativeString(ThemeCatalog.Clicktunes)), sel_registerName("submenu"));
+        var settings = SubmenuNamed(bar,"Settings");
+        var library = SubmenuNamed(bar,"Library");
+        string[] preferences = ["Themes","Font","Text size","Bold text","Now Playing visualizer","Glass appearance",
+            "EQ presets","Generated playlist and radio length","Choose import folder…","File access settings…","Update preferences"];
+        if (preferences.Any(p => MenuItemNamed(settings,p)==0 || MenuItemNamed(library,p)!=0 || MenuItemNamed(appMenu,p)!=0) ||
+            MenuItemNamed(settings,"Check for Updates…")!=0 || MenuItemNamed(library,"Import music…")==0) return false;
+        var lengths = SubmenuNamed(settings,"Generated playlist and radio length");
+        if (new[] {"25 tracks","50 tracks","75 tracks","100 tracks"}.Any(p => MenuItemNamed(lengths,p)==0) ||
+            MenuItemNamed(SubmenuNamed(settings,"EQ presets"),"Custom…")==0 ||
+            MenuItemNamed(SubmenuNamed(settings,"Update preferences"),"Check on startup")==0) return false;
+        var colors = SubmenuNamed(SubmenuNamed(settings,"Themes"),ThemeCatalog.Clicktunes);
         if (Get(colors, sel_registerName("numberOfItems")) != ThemeCatalog.ClicktunesAccents.Count || ThemeCatalog.ClicktunesAccents.Any(a => ObjectArg(colors, sel_registerName("itemWithTitle:"), NativeString(a.Name)) == 0)) return false;
         var choice = ObjectArg(colors, sel_registerName("indexOfItemWithTitle:"), NativeString("Blue"));
         if (choice < 0) return false;
@@ -117,9 +129,9 @@ internal static partial class MacTitleBar
     {
         var app = Get(objc_getClass("NSApplication"), sel_registerName("sharedApplication"));
         var bar = Get(app, sel_registerName("mainMenu"));
-        var view = Get(ObjectArg(bar, sel_registerName("itemWithTitle:"), NativeString("View")), sel_registerName("submenu"));
-        var item = ObjectArg(view, sel_registerName("indexOfItemWithTitle:"), NativeString("Glass appearance"));
-        if(item>=0)SetObject(view,sel_registerName("performActionForItemAtIndex:"),item);
+        var settings = SubmenuNamed(bar,"Settings");
+        var item = ObjectArg(settings, sel_registerName("indexOfItemWithTitle:"), NativeString("Glass appearance"));
+        if(item>=0)SetObject(settings,sel_registerName("performActionForItemAtIndex:"),item);
     }
     sealed record MenuState(string[] Checked,string[] Hidden);
     public static void MenuChecks(string json)

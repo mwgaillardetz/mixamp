@@ -253,6 +253,20 @@ try
     var mix = store.MixTrackIds(mixes,"artist",seedIds);
     Check(seedIds.Count==2 && mix.Count==3 && mix.Take(2).Contains("3") && mix.Distinct().Count()==3,
         "artist mix includes each chosen artist before repeating a seed");
+    Check(store.GeneratedTrackCount == 50, "generated queues default to 50 tracks");
+    var largeMix = scope with { Library = "generated-size" };
+    store.Page(largeMix, Enumerable.Range(1,110).Select(Make).ToList(), "size");
+    foreach (int count in new[] {25,50,75,100})
+    {
+        store.GeneratedTrackCount = count;
+        var reopened = new Store(dir.FullName, useCatalog:false);
+        Check(reopened.GeneratedTrackCount == count && reopened.Sample(largeMix).Count == count &&
+            reopened.MixTrackIds(largeMix,"artist",["g"]).Count == count, $"persist and generate {count}-track samples and mixes");
+    }
+    Reject(() => store.GeneratedTrackCount = 26, "reject unsupported generated track counts");
+    store.Set("installation","generatedTrackCount","26");
+    Check(store.GeneratedTrackCount == 50, "ignore unsupported stored track counts");
+    store.GeneratedTrackCount = 50;
     store.Page(other, [track], "a");
     Check(store.Search(other, "Changed").Count == 0, "server isolation");
     store.Complete(scope, "b", 1);
@@ -635,11 +649,15 @@ try
         var across=await library.Songs(0,"title",false,"tapes night");
         Check(across.Tracks.Count>0 && across.Tracks.All(t=>t.Title.Contains("Night") && t.Album.Contains("Tapes")),
             "search words can match separate title and album fields");
+        store.GeneratedTrackCount=25;
+        var shuffledLibrary=await library.ShuffleCollection(store,"library","");
+        Check(shuffledLibrary.Count==Math.Min(25,fixtureCount),"respect selected size for generated library shuffles");
         var shuffledPlaylist=await library.ShuffleCollection(store,"playlist","fixture-ranges");
         Check(shuffledPlaylist.Count==136 && shuffledPlaylist.Select(t=>t.PlaylistItem).Distinct().Count()==136,
             "shuffle all playable playlist entries across pages, including repeated recordings");
         var shuffledArtist=await library.ShuffleCollection(store,"artist","g");
         Check(shuffledArtist.Count>0 && shuffledArtist.All(t=>t.ArtistId=="g"),"shuffle the selected album artist");
+        store.GeneratedTrackCount=50;
         string[] pair=["1","2"];
         var firstOrder=library.ShuffleOrder(store,"pair",pair);
         var nextOrder=library.ShuffleOrder(new Store(dir.FullName,useCatalog:false),"pair",pair);
@@ -743,8 +761,10 @@ try
         }
         var sonic=await library.StartRadio(new("sonic","","Similar radio"),["1"],store);
         var neighbors=sonic.Items("Metadata").Select(Track.Read).ToArray();
-        Check(neighbors.Select(t=>t.Id).SequenceEqual(Enumerable.Range(1,30).Select(i=>i.ToString())),
-            "sonic radio fills a 30-track queue in proximity order without repeated tracks");
+        Check(neighbors.Select(t=>t.Id).SequenceEqual(Enumerable.Range(1,Math.Min(50,fixtureCount)).Select(i=>i.ToString())),
+            "sonic radio fills the default queue in proximity order without repeated tracks");
+        var shortRadio=await library.StartRadio(new("sonic","","Similar radio"),["1"],null,25);
+        Check(shortRadio.Items("Metadata").Count()==Math.Min(25,fixtureCount),"honor explicit radio size without a catalog");
         var station = (await library.Stations(null)).Single();
         var offers = await library.RadioStations();
         var genre = offers.Single(o=>o.Name=="Genre Radio");

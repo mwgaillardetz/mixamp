@@ -10,7 +10,7 @@ A music player for Plex, Navidrome, and local audio files, inspired by classic i
 
 On Windows 11, run `Mixamp-win-x64.msi`. The installer supports upgrades and uninstalling through Windows Settings. A portable ZIP is also available: extract it completely and open `Mixamp.exe`. On macOS 14 or newer, unzip the download and open `Mixamp.app`. Pick `mac-silicon` for an M-series Mac or `mac-intel` for an Intel Mac.
 
-Choose **Mixamp → Check for Updates…** on Mac or **Settings → Check for Updates…** on Windows. Accept the prompt to download, verify, install, and restart. Windows installer updates may ask for administrator approval; portable copies update in place. To be prompted on launch, select **Check on startup** under **Update preferences**.
+Choose **Mixamp → Check for Updates…** on Mac or **Settings → Check for Updates…** on Windows. Accept the prompt to download, verify, install, and restart. Windows installer updates may ask for administrator approval; portable copies update in place. To be prompted on launch, open **Settings → Update preferences** and select **Check on startup**.
 
 ## Connect your library
 
@@ -35,13 +35,14 @@ Downloads use your Plex connection and save audio on this computer. A shared lib
 - Search by title, artist, or album. You can type words from more than one field in any order. Click a column header to sort. Sorting by **Artist** or **Track artist** groups each artist’s albums alphabetically and keeps the tracks in disc and track order. Right-click a header to choose columns, including **Track artist**, **Genre**, and **File path**.
 - Click an artist or album name in the track list, track details, or Now Playing to browse its tracks. Artist pages show **Popular** tracks and a **Discography** with albums, singles and EPs, and compilations. Select a cover to open that release, or **All tracks** to browse the complete track list. Popular uses Plex listener counts when available and play history for local files.
 - Toggle **A–Z** above the track list and choose a letter to jump to its first match in the current sort and search. Artist sorts skip a leading “The”.
-- Choose a color under **View → Themes → Clicktunes** to set the selection highlight.
+- Open **Settings** to change the theme, font, text size, or equalizer. Choose a color for the Clicktunes theme to set the selection highlight.
 - Open **Local → Library → Local options** to add audio files from your device. Mixamp plays the original files in place. Select tracks and choose **Add to local playlist…** to save a playlist on this device. Expand **Local → Playlists** in the sidebar and select its name to play it without signing in to Plex.
 - On Windows, **Delete** in a playlist removes the selected entries from that playlist, keeping the tracks and audio files in your library. **Delete tracks from server** remains available as an explicit command.
 - Use the **Back** and **Forward** arrows (or **Alt+Left** and **Alt+Right**) on Windows to revisit library views and playlists without changing playback.
 - Double-click a track to play it. Use the arrow keys to browse, **Enter** to play, and **Space** to pause or resume.
 - Drag a track onto a playlist in the sidebar to add it. To add several at once, select them with Shift or Ctrl (Command on Mac), then drag any selected track onto the playlist. You can also right-click and choose **Add to playlist**.
 - Right-click a track and choose **Sonically similar radio** to hear matches from Plex sonic analysis. Open **Radio** to pick a station or start a mix from several artists or albums.
+- Generated playlists and radios default to 50 tracks. In **Settings**, choose **Generated playlist and radio length** to select 25, 50, 75, or 100 tracks for future queues. A mix can be shorter if there aren’t enough matching tracks. Saved playlists and live internet streams aren’t affected.
 
 ## Edit tracks and files
 

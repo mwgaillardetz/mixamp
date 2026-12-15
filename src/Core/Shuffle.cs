@@ -49,14 +49,16 @@ public sealed partial class Library
                 "artist" when id.Length > 0 => "&artist.id=" + E(id),
                 _ => throw new IOException("Choose a library artist to shuffle.")
             };
-            var page = await api.Call($"/library/sections/{E(scope.Library)}/all?type=10{filter}&sort=random&X-Plex-Container-Size=100",ct:ct);
-            tracks.AddRange(page.Items("Metadata").Select(Track.Read).Where(t=>t.Id!="" && (kind!="artist" || t.ArtistId==id)).Take(100));
+            var trackCount = store.GeneratedTrackCount;
+            var page = await api.Call($"/library/sections/{E(scope.Library)}/all?type=10{filter}&sort=random&X-Plex-Container-Size={trackCount}",ct:ct);
+            tracks.AddRange(page.Items("Metadata").Select(Track.Read).Where(t=>t.Id!="" && (kind!="artist" || t.ArtistId==id)).Take(trackCount));
         }
         return ShuffleTracks(store,kind+":"+id,tracks);
     }
 
-    public async Task<(RadioOption Station,JsonNode Queue)> ShuffleRadio(Store store,IReadOnlyList<RadioOption> stations)
+    public async Task<(RadioOption Station,JsonNode Queue)> ShuffleRadio(Store store,IReadOnlyList<RadioOption> stations,int? trackCount=null)
     {
+        int count=trackCount.HasValue ? Store.CheckTrackCount(trackCount.Value) : store.GeneratedTrackCount;
         if(stations.Count==0)throw new IOException("No radio stations are available.");
         var options = stations.Where(s=>s.Kind=="station").ToArray();
         if(options.Length==0)options=stations.ToArray();
@@ -64,9 +66,9 @@ public sealed partial class Library
         foreach(var i in order)
         {
             var option=options[i];
-            if(option.Kind=="station")return (option,await StartRadio(option,[],null));
+            if(option.Kind=="station")return (option,await StartRadio(option,[],null,count));
             var choices=await RadioChoices(option,null);
-            if(choices.Count>0)return (option,await StartRadio(option,[choices[Random.Shared.Next(choices.Count)].Id],null));
+            if(choices.Count>0)return (option,await StartRadio(option,[choices[Random.Shared.Next(choices.Count)].Id],null,count));
         }
         throw new IOException("No radio choices are available.");
     }

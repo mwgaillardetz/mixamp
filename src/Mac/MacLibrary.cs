@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Http;
 
 namespace Mixamp;
 
-sealed record Request(string Action, string Id = "", string Value = "", string Extra = "", string[]? Ids = null, int Offset = 0, bool Descending = false, string SearchField = "", CastSong[]? Songs = null, double Seconds = 0, bool Local = false);
+sealed record Request(string Action, string Id = "", string Value = "", string Extra = "", string[]? Ids = null, int Offset = 0, bool Descending = false, string SearchField = "", CastSong[]? Songs = null, double Seconds = 0, bool Local = false, int? TrackCount = null);
 
 sealed partial class MacLibrary : IDisposable
 {
@@ -259,6 +259,12 @@ sealed partial class MacLibrary : IDisposable
         // Preferences can be saved while a Plex request is in flight.
         if (r.Action=="setting")
         {
+            if (r.Id=="generatedTrackCount")
+            {
+                if (!int.TryParse(r.Value,out int count)) throw new ArgumentException("Choose a track count.");
+                store.GeneratedTrackCount=count;
+                return true;
+            }
             if (r.Id is not ("sourceGroups" or "eq" or "columns" or "columnWidths" or "theme" or "clicktunesAccent" or "limeStyle" or "browseWidth" or "libraryWidth" or "sidebarWidth" or "font" or "boldText" or "textSize" or "glass" or "songSort" or "nowPlayingVisualizer" or "startupUpdates")) throw new ArgumentException();
             if(r.Id=="startupUpdates" && r.Value is not ("on" or "off"))throw new ArgumentException("Invalid update preference.");
             if(r.Id=="sidebarWidth" && (!int.TryParse(r.Value,out int sidebarWidth) || sidebarWidth<132))throw new ArgumentException("Invalid sidebar width.");
@@ -371,9 +377,10 @@ sealed partial class MacLibrary : IDisposable
                 case "shuffleQueue":
                     return Library.ShuffleOrder(store,"queue:"+r.Value,r.Ids ?? []);
                 case "shuffleRadio":
-                    var randomRadio=await Library.ShuffleRadio(store,r.Id=="" ? radioStations : [radioStations[int.Parse(r.Id)]]);
-                    var entries=randomRadio.Queue.Items("Metadata").Select(Track.Read).ToList();
-                    return new { name=randomRadio.Station.Name,id=randomRadio.Queue.Str("playQueueID"),
+                    var shuffleSize=store.GeneratedTrackCount;
+                    var randomRadio=await Library.ShuffleRadio(store,r.Id=="" ? radioStations : [radioStations[int.Parse(r.Id)]],shuffleSize);
+                    var entries=randomRadio.Queue.Items("Metadata").Take(shuffleSize).Select(Track.Read).ToList();
+                    return new { name=randomRadio.Station.Name,id=randomRadio.Queue.Str("playQueueID"),limit=shuffleSize,
                         cursor=entries.LastOrDefault()?.QueueItem,tracks=entries,
                         order=Library.ShuffleOrder(store,"radio:"+randomRadio.Station.Name,entries.Select(t=>t.Id).ToArray()) };
                 case "stations":
@@ -390,17 +397,19 @@ sealed partial class MacLibrary : IDisposable
                         fileTags=editor.Tracks.All(t=>t.Parts.Length==1 && TagEditor.Supported(t.FilePath)) };
                 case "saveMetadata": return await SaveEdit(r,files:false);
                 case "sonic":
-                    var similar = await Library.StartRadio(new("sonic","","Sonic radio"),[r.Id],null);
-                    return new { id=similar.Str("playQueueID"), tracks=similar.Items("Metadata").Select(Track.Read).ToList() };
+                    var sonicSize=store.GeneratedTrackCount;
+                    var similar = await Library.StartRadio(new("sonic","","Sonic radio"),[r.Id],null,sonicSize);
+                    return new { id=similar.Str("playQueueID"),limit=sonicSize, tracks=similar.Items("Metadata").Take(sonicSize).Select(Track.Read).ToList() };
                 case "startRadio":
                     var station = radioStations[int.Parse(r.Id)];
                     var choices = r.Ids ?? [];
                     if (station.Kind != "station" && (station != selectedRadio || choices.Except(radioChoices.Select(c=>c.Id)).Any()))
                         throw new IOException("Reopen this station and choose again.");
-                    var radio = await Library.StartRadio(station,choices,null);
-                    return new { id=radio.Str("playQueueID"), tracks=radio.Items("Metadata").Select(Track.Read).ToList() };
+                    var radioSize=store.GeneratedTrackCount;
+                    var radio = await Library.StartRadio(station,choices,null,radioSize);
+                    return new { id=radio.Str("playQueueID"),limit=radioSize, tracks=radio.Items("Metadata").Take(radioSize).Select(Track.Read).ToList() };
                 case "continueRadio":
-                    return (await Library.ContinueQueue(r.Id,r.Value)).Items("Metadata").Select(Track.Read).ToList();
+                    return (await Library.ContinueQueue(r.Id,r.Value,r.TrackCount ?? store.GeneratedTrackCount)).Items("Metadata").Select(Track.Read).ToList();
                 case "newList": return (await Library.CreatePlaylist(Required(r.Value))).Items("Metadata").Single().Str("ratingKey");
                 case "removeList": await Library.DeletePlaylist(r.Id); return true;
                 case "addList":
@@ -462,6 +471,7 @@ sealed partial class MacLibrary : IDisposable
                 case "launchSongs": return (object?)store.ReadLaunchSongs(scope,r.Id,r.Extra=="-1") ?? false;
                 case "config": return new { navAddress=store.Get("installation","navAddress"), sourceGroups=store.Get("installation","sourceGroups"), hasPlex=scope.Library.Length>0, hasLocalPlaylists=store.LocalPlaylists().Length>0, hasLocalMusic=store.HasLocalMusic, setupNeeded=scope.Library.Length>0 && !store.HasBrowseCache(scope), hasDownloads=new OfflineLibrary(store,scope).HasTracks, remoteRoute=store.Get("server/"+scope.Server,"route")=="remote", scope=scope.Key, eq=store.Get("installation","eq") ?? "Auto", columns=store.Get("installation","columns"),
                     startupUpdates=store.Get("installation","startupUpdates")=="on",
+                    generatedTrackCount=store.GeneratedTrackCount,
                     columnWidths=store.Get("installation","columnWidths"),librarySearch=store.Get(scope.Key,"librarySearch"),
                     playbackQueue=store.Get(scope.Key,"playbackQueue"), playbackClock=store.Get(scope.Key,"playbackClock"),
                     clicktunesAccents=ThemeCatalog.ClicktunesAccents, clicktunesAccent=ThemeCatalog.ResolveClicktunesAccent(store.Get("installation","clicktunesAccent")).Name,
