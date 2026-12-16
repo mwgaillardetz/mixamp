@@ -58,7 +58,7 @@ public partial class MainWindow : Window
             if (Directory.Exists(previous))
                 Directory.Move(previous, dir);
         }
-        vm = new(new Store(dir,useCatalog:false), new Playback());
+        vm = new(new Store(dir,useCatalog:false), smoke ? new SmokePlayback() : new Playback());
         DataContext = vm;
         RememberWindowLayout();
         InitializeCoverRotation();

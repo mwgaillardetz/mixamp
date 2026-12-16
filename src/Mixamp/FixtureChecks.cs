@@ -4,6 +4,40 @@ namespace Mixamp;
 
 public partial class MainWindow
 {
+    // The packaged UI smoke test runs on Windows runners without an audio endpoint.
+    // Keep the real session and command routing; --probe-media still uses Playback.
+    sealed class SmokePlayback : IPlayback
+    {
+        public event Action<bool>? StateChanged;
+        public event Action? Ended { add { } remove { } }
+        public event Action<string>? Failed { add { } remove { } }
+        public event Action<int>? Skip { add { } remove { } }
+        public string EqMode { get; set; } = "Auto";
+        public string EqProfile => EqMode;
+        public string Route => "UI fixture";
+        public bool Playing { get; private set; }
+        public long Position { get; private set; }
+        public double Volume { get; set; } = .7;
+
+        public Task Start(Track track, Cue cue, Plex? server, Uri? source, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            Position = cue.Start ?? 0;
+            Playing = true;
+            return Task.CompletedTask;
+        }
+
+        public void Toggle()
+        {
+            Playing = !Playing;
+            StateChanged?.Invoke(Playing);
+        }
+
+        public void Seek(long ms) => Position = ms;
+        public void Stop() => Playing = false;
+        public void Dispose() => Stop();
+    }
+
     async Task Bench(string phase, string report)
     {
         var process = System.Diagnostics.Process.GetCurrentProcess();
@@ -708,26 +742,26 @@ public partial class MainWindow
             var originalQueue = vm.Queue.ToArray();
             var originalTrack = vm.Current;
             var originalIndex = vm.PlayingQueueIndex;
-            async Task SpaceFrom(Control control, bool expectedPlaying)
+            void SpaceFrom(Control control, bool expectedPlaying)
             {
-                using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                while(vm.Playing==expectedPlaying)await Task.Delay(20,timeout.Token);
+                if (originalTrack == null || vm.Playing == expectedPlaying)
+                    throw new IOException($"Unexpected playback state before Space on {control.Name}.");
                 control.Focus();
                 var key=new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
                     PresentationSource.FromVisual(this),0,System.Windows.Input.Key.Space)
                     { RoutedEvent=System.Windows.Input.Keyboard.PreviewKeyDownEvent };
                 control.RaiseEvent(key);
-                while(vm.Playing!=expectedPlaying)await Task.Delay(20,timeout.Token);
-                if(!key.Handled || !ReferenceEquals(vm.Current,originalTrack) || vm.PlayingQueueIndex!=originalIndex)
-                    throw new IOException("Space in the inspector should toggle the current track, not change the queue selection.");
+                if (!key.Handled || vm.Playing != expectedPlaying ||
+                    !ReferenceEquals(vm.Current,originalTrack) || vm.PlayingQueueIndex != originalIndex)
+                    throw new IOException($"Space on {control.Name} did not toggle the current track. Handled={key.Handled}, playing={vm.Playing}, index={vm.PlayingQueueIndex}.");
             }
             ToggleDetails(this,new RoutedEventArgs());
             UpdateLayout();
-            await SpaceFrom(InspectorView.DetailsTab,false);
+            SpaceFrom(InspectorView.DetailsTab,false);
             InspectorView.QueueTab.IsChecked=true;
             UpdateLayout();
             InspectorView.QueueRows.SelectedIndex=(originalIndex+1)%originalQueue.Length;
-            await SpaceFrom(InspectorView.QueueRows,true);
+            SpaceFrom(InspectorView.QueueRows,true);
             InspectorView.DetailsTab.IsChecked=true;
             CloseInspector();
             await CheckTrackHeaderSorting();
