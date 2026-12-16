@@ -26,10 +26,8 @@ public sealed class PlayingMarker : IMultiValueConverter
 public partial class MainWindow : Window
 {
     readonly Session vm;
-    readonly MenuItem themeMenu = new() { Header = "Themes", FontWeight = FontWeights.Bold };
     SelectionAccent clicktunesAccent = ThemeCatalog.ClicktunesAccents[0];
-    readonly MenuItem fontMenu = new() { Header = "Font" };
-    string fontKey = "ubuntu";
+    string fontKey = "system";
     static readonly FontFamily Ubuntu = new(new Uri("pack://application:,,,/"), "./Fonts/Ubuntu/#Ubuntu");
     string theme = "";
     double normalHeight;
@@ -97,6 +95,10 @@ public partial class MainWindow : Window
                 m.Items.Add(Item(c));
             return m;
         }
+        var mixampMenu = Menu("_Mixamp");
+        var settings = new MenuItem { Header = "_Settings…", InputGestureText = "Ctrl+," };
+        settings.Click += (_, _) => ShowSettings();
+        mixampMenu.Items.Add(settings);
         Menu("_Library", "Plex connection…", "Downloads", "Download playlist", "Download selected tracks", "Remove downloaded playlist…", "Cancel", "Sync", "Import music…", "Local clip");
         var editMenu = Menu(
             "_Edit",
@@ -149,152 +151,20 @@ public partial class MainWindow : Window
         repeat.Click += (s, e) => vm.Repeat = repeat.IsChecked;
         playbackMenu.Items.Add(repeat);
         var viewMenu = Menu("_View");
-        var settingsMenu = Menu("_Settings");
-        var eqMenu = new MenuItem { Header = "Equalizer" };
-        foreach (var mode in ToneProfile.Modes)
-        {
-            var option = new MenuItem { Header = mode, IsCheckable = true, IsChecked = vm.EqMode == mode };
-            eqMenu.Items.Add(option);
-            option.Click += (_, _) =>
-            {
-                vm.EqMode = mode;
-                foreach (MenuItem entry in eqMenu.Items) entry.IsChecked = entry == option;
-            };
-        }
-        var custom = new MenuItem { Header = "Custom…", IsChecked = vm.EqMode.StartsWith("Custom|") };
-        eqMenu.Items.Add(custom);
-        custom.Click += (_, _) =>
-        {
-            var original = vm.EqMode;
-            var preset = ToneProfile.Choose(original.StartsWith("Custom|") ? original :
-                vm.Store.Get("installation", "customEq") ?? "Flat", "");
-            var panel = new StackPanel { Margin = new Thickness(16) };
-            double[] values = [preset.Low,preset.Mid,preset.High];
-            string[] names = ["Bass · 120 Hz","Midrange · 1 kHz","Treble · 6.5 kHz"];
-            string Mode() => ToneProfile.Custom(values[0],values[1],values[2]);
-            for (int i=0;i<values.Length;i++)
-            {
-                int band=i;
-                var label=new TextBlock();
-                void Label() => label.Text = $"{names[band]}    {values[band]:+0.0;-0.0;0} dB";
-                Label();panel.Children.Add(label);
-                var slider = new Slider { Minimum=-6,Maximum=6,TickFrequency=.5,IsSnapToTickEnabled=true,
-                    Value=values[i],Margin=new Thickness(0,4,0,10) };
-                slider.ValueChanged += (_,_)=>{values[band]=slider.Value;Label();vm.PreviewEq(Mode());};
-                panel.Children.Add(slider);
-            }
-            var save=new Button { Content="Apply", IsDefault=true };
-            panel.Children.Add(save);
-            var window=Dialogs.Window("Custom equalizer",panel);
-            save.Click+=(_,_)=>window.DialogResult=true;
-            vm.PreviewEq(Mode());
-            if(window.ShowDialog()==true){vm.EqMode=Mode();vm.Store.Set("installation","customEq",Mode());}
-            else vm.PreviewEq(original);
-            foreach(MenuItem entry in eqMenu.Items)
-                entry.IsChecked=entry==custom ? vm.EqMode.StartsWith("Custom|") : Equals(entry.Header,vm.EqMode);
-        };
-        settingsMenu.Items.Add(themeMenu);
         clicktunesAccent = ThemeCatalog.ResolveClicktunesAccent(vm.Store.Get("installation","clicktunesAccent"));
-        settingsMenu.Items.Add(fontMenu);
-        fontKey = vm.Store.Get("installation","font") ?? "ubuntu";
-        foreach (var (key, label) in new[]{("ubuntu","Ubuntu"),("barlow","Barlow"),("atkinson","Atkinson Hyperlegible Next"),("theme","Theme font")})
-        {
-            var item = new MenuItem { Header=label, Tag=key, IsCheckable=true, IsChecked=key==fontKey };
-            fontMenu.Items.Add(item);
-            item.Click += (_,_) => {
-                fontKey=key;
-                vm.Store.Set("installation","font",key);
-                foreach (MenuItem option in fontMenu.Items) option.IsChecked=option==item;
-                ApplyFont();
-            };
-        }
-        var sizeMenu = new MenuItem { Header = "Text size" };
-        settingsMenu.Items.Add(sizeMenu);
-        var sizes = new[] { 85, 100, 115, 130 };
-        if (!int.TryParse(vm.Store.Get("installation","textSize"),out int percent) || !sizes.Contains(percent))
-            percent = 100;
-        void SetTextSize(int size) => Shell.LayoutTransform = new ScaleTransform(size/100.0,size/100.0);
-        SetTextSize(percent);
-        foreach (int size in sizes)
-        {
-            var item = new MenuItem { Header = $"{size}%", IsCheckable = true, IsChecked = size == percent };
-            sizeMenu.Items.Add(item);
-            item.Click += (_,_) => {
-                SetTextSize(size);
-                vm.Store.Set("installation","textSize",size.ToString());
-                foreach (MenuItem option in sizeMenu.Items) option.IsChecked = option == item;
-            };
-        }
-        var bold = new MenuItem { Header="Bold text", IsCheckable=true, IsChecked=vm.Store.Get("installation","boldText")=="on" };
-        settingsMenu.Items.Add(bold);
-        FontWeight=bold.IsChecked ? FontWeights.Bold : FontWeights.Normal;
-        bold.Click += (_,_) => {
-            FontWeight=bold.IsChecked ? FontWeights.Bold : FontWeights.Normal;
-            vm.Store.Set("installation","boldText",bold.IsChecked?"on":"off");
-        };
-        ConfigureGlass(settingsMenu);
-        foreach (var entry in ThemeCatalog.All)
-        {
-            var option = new MenuItem { Header = entry.Name, FontWeight = FontWeights.Normal,
-                IsCheckable = entry.Name is not (ThemeCatalog.Clicktunes or ThemeCatalog.ClicktunesDark),
-                ToolTip = entry.Description, Padding = new Thickness(9,3,8,3) };
-            themeMenu.Items.Add(option);
-            if (entry.Name is not (ThemeCatalog.Clicktunes or ThemeCatalog.ClicktunesDark))
-            {
-                option.Click += (_, _) => Apply(entry.Name);
-                continue;
-            }
-            foreach (var accent in ThemeCatalog.ClicktunesAccents)
-            {
-                var color = new MenuItem { Header = accent.Name, IsCheckable = true };
-                option.Items.Add(color);
-                color.Click += (_, _) => {
-                    clicktunesAccent = accent;
-                    vm.Store.Set("installation","clicktunesAccent",accent.Name);
-                    Apply(entry.Name);
-                };
-            }
-        }
+        fontKey = vm.Store.Get("installation","font") ?? "system";
+        SetTextSize(TextSizePercent);
+        FontWeight = vm.Store.Get("installation","boldText") == "on" ? FontWeights.Bold : FontWeights.Normal;
+        ConfigureGlass();
+        LibraryToolsScroll.SizeChanged += (_, _) => ArrangeLibraryTools();
         InitializeLetterIndex();
         ConfigureColumns();
         vm.RestoreSort(Songs.Columns.Select(ColumnKey));
-        var visualizer = new MenuItem { Header = "Visualizer", IsCheckable = true,
-            IsChecked = vm.Store.Get("installation", "visualizer") == "on" };
-        settingsMenu.Items.Add(visualizer);
-        void DisplayVisualizer() => VisualizerPanel.Visibility =
-            visualizer.IsChecked ? Visibility.Visible : Visibility.Collapsed;
-        DisplayVisualizer();
-        visualizer.Click += (_, _) =>
-        {
-            DisplayVisualizer();
-            vm.Store.Set("installation", "visualizer", visualizer.IsChecked ? "on" : "off");
-        };
-        var meterMenu = new MenuItem { Header = "Now Playing visualizer" };
-        settingsMenu.Items.Add(meterMenu);
-        void DisplayMeter(string style)
-        {
-            NowBars.MeterStyle = LimeBars.MeterStyle = style;
-            LimeBars.Visibility = style == VisualizerStyles.Off ? Visibility.Collapsed : Visibility.Visible;
-            DisplayLimeView();
-            RefreshLimeControls();
-            NowBars.Visibility = style == VisualizerStyles.Off || LimeShell.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
-            SpectrumColumn.Width = new GridLength(style == VisualizerStyles.Off && theme == "Bitstream 98" && !SystemParameters.HighContrast ? 0 : 1, GridUnitType.Star);
-            foreach (MenuItem item in meterMenu.Items) item.IsChecked = Equals(item.Header, style);
-            NowBars.InvalidateVisual();
-        }
+        DisplayVisualizer(vm.Store.Get("installation", "visualizer") == "on");
         LimeMeterMode.Click += (_,_) => {
             int next=(VisualizerStyles.All.ToList().IndexOf(NowBars.MeterStyle)+1)%VisualizerStyles.All.Count;
-            ((MenuItem)meterMenu.Items[next]).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            SetMeter(VisualizerStyles.All[next]);
         };
-        foreach (var style in VisualizerStyles.All)
-        {
-            var option = new MenuItem { Header = style, IsCheckable = true };
-            meterMenu.Items.Add(option);
-            option.Click += (_, _) => {
-                DisplayMeter(style);
-                vm.Store.Set("installation", "nowPlayingVisualizer", style);
-            };
-        }
         DisplayMeter(VisualizerStyles.Read(vm.Store, "nowBars"));
         var strip = new MenuItem { Header = "Toggle player strip" };
         viewMenu.Items.Add(strip);
@@ -327,19 +197,6 @@ public partial class MainWindow : Window
         LocalOptions.ContextMenu=new ContextMenu();
         foreach(var action in new[]{"Add local audio files…","New local playlist…","Add to local playlist…","Remove from local playlist","Delete local playlist…","Remove from Local library…"})
             LocalOptions.ContextMenu.Items.Add(Item(action));
-        foreach (var n in new[] { "Songs", "Radio", "Downloads" })
-        {
-            var b = new Button
-            {
-                Content = n=="Songs"?"Library":n,
-                Style = (Style)FindResource("Navigation"),
-                FontWeight = n == vm.Section ? FontWeights.SemiBold : FontWeights.Normal,
-                HorizontalContentAlignment = HorizontalAlignment.Left,
-                Command = vm.Action,
-                CommandParameter = n,
-            };
-            Sources.Children.Add(b);
-        }
         foreach(var group in new[]{PlexSource,LocalSource,NavSource}){
             group.IsExpanded=vm.Store.Get("installation",group.Name)!="closed";
             void Save(object sender,RoutedEventArgs e){
@@ -349,32 +206,73 @@ public partial class MainWindow : Window
         }
         void UpdateSourceGroups(){
             PlexSource.Visibility=vm.Api!=null || vm.Store.Get("installation","lastScope")!=null?Visibility.Visible:Visibility.Collapsed;
-            PlexSource.Header=vm.Api==null?"Plex · Offline":"Plex";
+            PlexSource.Header = vm.Api == null ? "Plex · Offline" :
+                string.IsNullOrWhiteSpace(vm.LibraryName) ? "Plex" : $"Plex · {vm.LibraryName}";
             LocalSource.Visibility=vm.Store.HasLocalMusic || vm.SavedLocalPlaylists.Length>0?Visibility.Visible:Visibility.Collapsed;
         }
         UpdateSourceGroups();
         vm.PropertyChanged+=(_,e)=>{
-            if(e.PropertyName is nameof(vm.Section) or nameof(vm.SavedLocalPlaylists))UpdateSourceGroups();
+            if(e.PropertyName is nameof(vm.Section) or nameof(vm.SavedLocalPlaylists) or nameof(vm.LibraryName) or nameof(vm.Caption))UpdateSourceGroups();
         };
         NavListsFolder.Expanded+=async (_,_)=>await PlaylistAction(vm.LoadNavPlaylists);
-        if (int.TryParse(vm.Store.Get("installation", "sidebarWidth"), out int savedWidth))
-            RailWidth.Width = new GridLength(Math.Clamp(savedWidth, 120, 460));
-        void SaveSidebarWidth() => vm.Store.Set("installation", "sidebarWidth", ((int)RailWidth.ActualWidth).ToString());
-        RailSplitter.DragCompleted += (_, _) => SaveSidebarWidth();
-        RailSplitter.KeyUp += (_, _) => SaveSidebarWidth();
-        if (int.TryParse(vm.Store.Get("installation", "detailsWidth"), out int savedDetails))
-            detailsPaneWidth = Math.Clamp(savedDetails, 180, 460);
-        Inspector.IsVisibleChanged += (_, _) => {
-            DetailsWidth.MinWidth = Inspector.IsVisible ? 180 : 0;
-            DetailsWidth.MaxWidth = Inspector.IsVisible ? 460 : double.PositiveInfinity;
-            DetailsWidth.Width = Inspector.IsVisible ? new GridLength(detailsPaneWidth) : GridLength.Auto;
-        };
-        void SaveDetailsWidth() {
-            detailsPaneWidth = Math.Clamp(DetailsWidth.ActualWidth, 180, 460);
-            vm.Store.Set("installation", "detailsWidth", ((int)detailsPaneWidth).ToString());
+        const int minRail = 120, minDetails = 180, maxPane = 720;
+        void ConstrainPanes()
+        {
+            if (Rail.Parent != Body) return; // Lime drawers have their own sizing.
+            // Cap the rendered widths, not the user's preferred pixel widths. Shell is
+            // measured after text zoom and stays within the window even if Body overflows.
+            double available = Shell.ActualWidth - Body.Margin.Left - Body.Margin.Right - LibraryWidth.MinWidth;
+            double reserved = Inspector.IsVisible ? minDetails : DockedQueue.IsVisible ? DockedQueue.Width : 0;
+            double railLimit = Math.Clamp(Math.Floor(available - reserved), 0, maxPane);
+            RailWidth.MinWidth = Math.Min(minRail, railLimit);
+            RailWidth.MaxWidth = railLimit;
+            double rail = Math.Clamp(RailWidth.Width.Value, RailWidth.MinWidth, railLimit);
+            DetailsWidth.MaxWidth = Inspector.IsVisible
+                ? Math.Clamp(Math.Floor(available - rail), minDetails, maxPane)
+                : double.PositiveInfinity;
         }
-        DetailsSplitter.DragCompleted += (_, _) => SaveDetailsWidth();
-        DetailsSplitter.KeyUp += (_, _) => SaveDetailsWidth();
+        Shell.SizeChanged += (_, e) => { if (e.WidthChanged) ConstrainPanes(); };
+        Rail.SizeChanged += (_, e) => { if (e.WidthChanged && Inspector.IsVisible) ConstrainPanes(); };
+        DockedQueue.IsVisibleChanged += (_, _) => ConstrainPanes();
+        void ConfigureSplitter(GridSplitter splitter, ColumnDefinition column, string setting, int minimum, double initial)
+        {
+            double preferred = int.TryParse(vm.Store.Get("installation", setting), out int saved)
+                ? Math.Clamp(saved, minimum, maxPane) : initial;
+            if (column == RailWidth)
+                column.Width = new GridLength(preferred);
+            else
+                Inspector.IsVisibleChanged += (_, _) => {
+                    column.MinWidth = Inspector.IsVisible ? minimum : 0;
+                    column.Width = Inspector.IsVisible ? new GridLength(preferred) : GridLength.Auto;
+                    ConstrainPanes();
+                };
+            void Save(bool reset = false)
+            {
+                if (!splitter.IsVisible || !column.Width.IsAbsolute) return;
+                double requested = reset ? initial : Math.Clamp(Math.Round(column.Width.Value), minimum, maxPane);
+                // A nudge against a temporary limit must not discard a wider saved size.
+                if (!reset && preferred > column.MaxWidth && requested >= column.MaxWidth)
+                    requested = preferred;
+                column.Width = new GridLength(requested);
+                if (requested == preferred) return;
+                preferred = requested;
+                vm.Store.Set("installation", setting, ((int)preferred).ToString());
+            }
+            splitter.DragCompleted += (_, e) => { if (!e.Canceled) Save(); };
+            splitter.KeyUp += (_, e) => { if (e.Key is Key.Left or Key.Right) Save(); };
+            splitter.KeyDown += (_, e) => {
+                if (e.Key != Key.Enter || splitter.IsDragging) return;
+                e.Handled = true;
+                if (!e.IsRepeat) Save(reset: true);
+            };
+            splitter.PreviewMouseDoubleClick += (_, e) => {
+                if (e.ChangedButton != MouseButton.Left) return;
+                e.Handled = true;
+                Save(reset: true);
+            };
+        }
+        ConfigureSplitter(RailSplitter, RailWidth, "sidebarWidth", minRail, RailWidth.Width.Value);
+        ConfigureSplitter(DetailsSplitter, DetailsWidth, "detailsWidth", minDetails, detailsPaneWidth);
         PlaylistLinks.SelectionChanged += async (_, _) =>
         {
             if (PlaylistLinks.SelectedItem is ListBoxItem { Tag: string id } && id != vm.CurrentPlaylistId)
@@ -419,9 +317,6 @@ public partial class MainWindow : Window
             if (e.PropertyName == nameof(vm.Section) && vm.Section == "Local playlists") LocalPlaylistFolder.IsExpanded = true;
             if(e.PropertyName==nameof(vm.Section))ImportMusicButton.Visibility=SearchField.Visibility=vm.Section=="Songs"?Visibility.Visible:Visibility.Collapsed;
             if (e.PropertyName == nameof(vm.Now)) RefreshAlbum();
-            if (e.PropertyName == nameof(vm.Section))
-                foreach (Button link in Sources.Children)
-                    link.FontWeight = Equals(link.CommandParameter, vm.Section) ? FontWeights.SemiBold : FontWeights.Normal;
             if (e.PropertyName == nameof(vm.Section))
                 PlaylistLinks.SelectedItem = PlaylistLinks.Items.Cast<ListBoxItem>().FirstOrDefault(item => Equals(item.Tag, vm.CurrentPlaylistId));
             if (e.PropertyName is nameof(vm.Section) or nameof(vm.Stations)) DisplayRadio();
@@ -474,8 +369,21 @@ public partial class MainWindow : Window
             }
         )
             Songs.ContextMenu.Items.Add(Item(n));
+        var fixMatch = new MenuItem { Header = "Fix match…", Visibility = Visibility.Collapsed };
+        Songs.ContextMenu.Items.Insert(7, fixMatch);
+        (Mixamp.Core.Track Song, Plex? Api, Scope Scope)? matchTarget = null;
+        Songs.ContextMenu.Opened += (_, _) =>
+        {
+            matchTarget = vm.Selection() is [var song] && vm.CanFixMatch(song) ? (song, vm.Api, vm.Scope) : null;
+            fixMatch.Visibility = matchTarget == null ? Visibility.Collapsed : Visibility.Visible;
+        };
+        fixMatch.Click += (_, _) =>
+        {
+            if (matchTarget is { } target && vm.Selection() is [var song] &&
+                ReferenceEquals(song, target.Song) && vm.Api == target.Api && vm.Scope == target.Scope)
+                vm.FixMatch(song);
+        };
         Closed += (_,_) => { var head=headPlayer;headPlayer=null;head?.Close(); };
-        Apply(vm.Store.Get("installation", "theme"));
         try
         {
             FontSize = 12 * new Windows.UI.ViewManagement.UISettings().TextScaleFactor;
@@ -484,44 +392,12 @@ public partial class MainWindow : Window
         {
             FontSize = SystemFonts.MessageFontSize;
         }
+        Apply(vm.Store.Get("installation", "theme"));
         Closed += (s, e) => vm.Dispose();
         Closing += (_,_)=>vm.SaveLibrarySearch();
-        settingsMenu.Items.Add(new Separator());
-        settingsMenu.Items.Add(eqMenu);
-        var generatedLength=new MenuItem { Header="Generated playlist and radio _length" };
-        settingsMenu.Items.Add(generatedLength);
-        foreach(int count in new[] { 25, 50, 75, 100 })
-        {
-            var choice=new MenuItem { Header=$"{count} tracks", Tag=count, IsCheckable=true,
-                IsChecked=vm.Store.GeneratedTrackCount==count };
-            choice.Click+=(_,_)=>{
-                vm.Store.GeneratedTrackCount=count;
-                foreach(MenuItem item in generatedLength.Items)
-                    item.IsChecked=(int)item.Tag==count;
-            };
-            generatedLength.Items.Add(choice);
-        }
-        settingsMenu.Items.Add(new Separator());
-        settingsMenu.Items.Add(Item("File access settings…"));
-        settingsMenu.Items.Add(Item("Choose import folder…"));
-        settingsMenu.Items.Add(new Separator());
         var checkUpdates=new MenuItem { Header="Check for Updates…" };
-        var updatePreferences=new MenuItem { Header="Update preferences…" };
-        settingsMenu.Items.Add(checkUpdates);
-        settingsMenu.Items.Add(updatePreferences);
+        mixampMenu.Items.Add(checkUpdates);
         bool StartupUpdates()=>vm.Store.Get("installation","startupUpdates")=="on";
-        updatePreferences.Click+=(_,_)=>{
-            var panel=new StackPanel { Margin=new Thickness(16) };
-            var startup=new RadioButton { Content="Check on startup",IsChecked=StartupUpdates(),Margin=new Thickness(0,0,0,8) };
-            var manual=new RadioButton { Content="Check manually only",IsChecked=startup.IsChecked!=true };
-            panel.Children.Add(startup);panel.Children.Add(manual);
-            startup.Checked+=(_,_)=>vm.Store.Set("installation","startupUpdates","on");
-            manual.Checked+=(_,_)=>vm.Store.Set("installation","startupUpdates","off");
-            var dialog=Dialogs.Window("Update preferences",panel,320);
-            var done=new Button { Content="Done",IsDefault=true,HorizontalAlignment=HorizontalAlignment.Right,Margin=new Thickness(0,12,0,0) };
-            done.Click+=(_,_)=>dialog.Close();panel.Children.Add(done);
-            dialog.ShowDialog();
-        };
         bool checkingUpdates=false;
         async Task CheckUpdates(bool manual)
         {
@@ -649,6 +525,8 @@ public partial class MainWindow : Window
         };
     }
 
+    DataGridColumnHeader? draggingColumn;
+
     void ConfigureColumns()
     {
         var menu = new ContextMenu();
@@ -687,53 +565,103 @@ public partial class MainWindow : Window
         EnableToggles();
         var headers = new Style(typeof(DataGridColumnHeader), (Style)FindResource(typeof(DataGridColumnHeader)));
         headers.Setters.Add(new Setter(ContextMenuProperty, menu));
-        headers.Setters.Add(new Setter(ToolTipProperty,"Click to sort; drag to resize; Shift-drag to reorder."));
-        headers.Setters.Add(new EventSetter(PreviewMouseLeftButtonDownEvent,new MouseButtonEventHandler(BeginColumnPress)));
+        headers.Setters.Add(new Setter(ToolTipProperty,"Click to sort, drag to reorder, or drag the divider to resize. Drag back or press Esc to cancel a move."));
+        headers.Setters.Add(new EventSetter(LoadedEvent,new RoutedEventHandler(UpdateHeaderGrips)));
+        headers.Setters.Add(new EventSetter(SizeChangedEvent,new SizeChangedEventHandler(UpdateHeaderGrips)));
+        DataGridColumnHeader? pressedHeader=null;
+        double pressX=0;
+        headers.Setters.Add(new EventSetter(PreviewMouseLeftButtonDownEvent,new MouseButtonEventHandler((sender,e)=>{
+            pressedHeader=(DataGridColumnHeader)sender;
+            pressX=e.GetPosition(pressedHeader).X;
+        })));
         Songs.ColumnHeaderStyle = headers;
-        Songs.PreviewMouseMove+=ResizePressedColumn;
-        Songs.PreviewMouseLeftButtonUp+=(_,e)=>{
-            columnPress=null;
-            if(resizingHeader){resizingHeader=false;Songs.ReleaseMouseCapture();e.Handled=true;}
+        Songs.CanUserReorderColumns=true;
+        void SaveOrder()=>vm.Store.Set("installation","songColumnOrder",
+            string.Join("|",Songs.Columns.OrderBy(c=>c.DisplayIndex).Select(ColumnKey)));
+
+        // Keep WPF's floating header and native divider gestures. Offset its
+        // insertion marker only where our earlier snap changes the target.
+        Control? marker=null;
+        var keep=new ToolTip {Content="Keep here",Placement=PlacementMode.Top,IsHitTestVisible=false};
+        double furthest=0;
+        Songs.ColumnReordering+=(_,e)=>{
+            draggingColumn=pressedHeader;
+            furthest=0;
+            keep.PlacementTarget=draggingColumn;
+            marker=e.DropLocationIndicator;
+            PreviewDrop();
         };
-        Songs.LostMouseCapture+=(_,e)=>{if(e.OriginalSource==Songs){resizingHeader=false;columnPress=null;}};
+        Songs.ColumnHeaderDragDelta+=(_,_)=>PreviewDrop();
+        Songs.ColumnHeaderDragCompleted+=(_,e)=>{
+            var column=draggingColumn?.Column;
+            var target=e.Canceled ? null : PreviewDrop();
+            keep.IsOpen=false;
+            keep.PlacementTarget=null;
+            marker=null;
+            draggingColumn=pressedHeader=null;
+            if(column==null || e.Canceled)return;
+            // WPF finishes its own drop after this event, even if the pointer
+            // left the header. Settle on the previewed slot, including no-op.
+            int original=column.DisplayIndex, desired=target?.DisplayIndex ?? original;
+            Dispatcher.InvokeAsync(()=>{
+                if(column.DisplayIndex!=desired)column.DisplayIndex=desired;
+                if(desired!=original)SaveOrder();
+            });
+        };
+        DataGridColumn? PreviewDrop()
+        {
+            if(draggingColumn is not {Column:not null} header)return null;
+            var point=Mouse.GetPosition(header);
+            var (target,shift)=ColumnDrop(header,pressX,point,furthest);
+            if(target!=null)furthest=Math.Max(furthest,Math.Abs(point.X-pressX));
+            keep.IsOpen=target==null;
+            if(marker!=null)
+            {
+                marker.Opacity=target==null ? 0 : 1;
+                marker.RenderTransform=shift==0 ? Transform.Identity : new TranslateTransform(shift,0);
+            }
+            return target;
+        }
         Closing+=(_,_)=>{
             foreach(var column in Songs.Columns)
                 vm.Store.Set("installation","songColumnWidth/"+ColumnKey(column),lengthConverter.ConvertToInvariantString(column.Width)!);
-            vm.Store.Set("installation","songColumnOrder",string.Join("|",Songs.Columns.OrderBy(c=>c.DisplayIndex).Select(ColumnKey)));
         };
     }
 
-    (DataGridColumn Column,double X,double Width)? columnPress;
-    bool resizingHeader;
-
-    void BeginColumnPress(object sender,MouseButtonEventArgs e)
+    (DataGridColumn? Target,double Shift) ColumnDrop(DataGridColumnHeader header,double start,Point point,double furthest=0)
     {
-        columnPress=null;
-        var header=(DataGridColumnHeader)sender;
-        if(Keyboard.Modifiers!=ModifierKeys.None || header.Column is not { CanUserResize:true } column)return;
-        // The native edge thumbs keep their resize and double-click-to-fit behavior.
-        for(var part=e.OriginalSource as DependencyObject;part!=null && part!=header;)
+        var column=header.Column;
+        double x=point.X;
+        // The return zone grows behind the pointer without delaying an initial swap.
+        if(point.Y<0 || point.Y>=header.ActualHeight || Math.Abs(x-start)<Math.Clamp(furthest-3,10,25))return (null,0);
+        int direction=Math.Sign(x-start);
+        double edge=direction>0 ? column.ActualWidth : 0;
+        double nativeEdge=x>=column.ActualWidth/2 ? column.ActualWidth : 0;
+        DataGridColumn? target=null;
+        for(int i=column.DisplayIndex+direction;i>=0 && i<Songs.Columns.Count;i+=direction)
         {
-            if(part is Thumb)return;
-            part=part is FrameworkContentElement text?text.Parent:VisualTreeHelper.GetParent(part);
+            var next=Songs.ColumnFromDisplayIndex(i);
+            if(next.Visibility!=Visibility.Visible)continue;
+            // Swap once after a short tug, then only when the pointer enters
+            // another header. WPF itself switches at each header's midpoint.
+            double into=(x-edge)*direction;
+            if(target!=null && into<12)break;
+            edge+=direction*next.ActualWidth;
+            if(into>=next.ActualWidth/2)nativeEdge=edge;
+            target=next;
         }
-        columnPress=(column,e.GetPosition(Songs).X,column.ActualWidth);
+        return (target,target==null ? 0 : edge-nativeEdge);
     }
 
-    void ResizePressedColumn(object sender,MouseEventArgs e)
+    static void UpdateHeaderGrips(object sender,RoutedEventArgs _)
     {
-        if(columnPress is not {} press || e.LeftButton!=MouseButtonState.Pressed)return;
-        double dx=e.GetPosition(Songs).X-press.X;
-        if(!resizingHeader)
-        {
-            if(Math.Abs(dx)<SystemParameters.MinimumHorizontalDragDistance)return;
-            if(!Songs.CaptureMouse())return;
-            resizingHeader=true;
-            foreach(var column in Songs.Columns.Where(c=>c.DisplayIndex<press.Column.DisplayIndex && c.Visibility==Visibility.Visible))
-                column.Width=new DataGridLength(column.ActualWidth);
-        }
-        press.Column.Width=new DataGridLength(Math.Clamp(press.Width+dx,press.Column.MinWidth,press.Column.MaxWidth));
-        e.Handled=true;
+        // Native left grip resizes the previous visible column. Leave a
+        // usable center for dragging and sorting even on Disc and #.
+        var header=(DataGridColumnHeader)sender;
+        double width=Math.Clamp((header.ActualWidth-24)/2,4,24);
+        foreach(var name in new[]{"PART_LeftHeaderGripper","PART_RightHeaderGripper"})
+            if(header.Template?.FindName(name,header) is Thumb grip)
+                grip.Width=width;
     }
 
     async Task PlaylistAction(Func<Task> action)
@@ -765,6 +693,14 @@ public partial class MainWindow : Window
     }
 
     static SolidColorBrush Paint(string hex) => new((Color)ColorConverter.ConvertFromString(hex));
+
+    static SolidColorBrush MixPaint(string accent, string paper, double amount)
+    {
+        var a = Paint(accent).Color;
+        var b = Paint(paper).Color;
+        byte Mix(byte color, byte background) => (byte)Math.Round(color * amount + background * (1 - amount));
+        return new(Color.FromRgb(Mix(a.R,b.R), Mix(a.G,b.G), Mix(a.B,b.B)));
+    }
 
     [DllImport("dwmapi.dll")]
     static extern int DwmSetWindowAttribute(nint window, int attribute, ref int value, int size);
@@ -801,6 +737,15 @@ public partial class MainWindow : Window
 
     async void BrowseBackward(object sender, RoutedEventArgs e) => await PlaylistAction(() => vm.NavigateHistory(false));
     async void BrowseForwardClick(object sender, RoutedEventArgs e) => await PlaylistAction(() => vm.NavigateHistory(true));
+
+    void ArrangeLibraryTools()
+    {
+        // Keep the title and search reachable when either splitter narrows the library.
+        bool narrow = LibraryToolsScroll.ActualWidth < 670 + (FontSize - 12) * 20;
+        Grid.SetColumn(TrackSearch, narrow ? 0 : 1);
+        Grid.SetRow(TrackSearch, narrow ? 1 : 0);
+        TrackSearch.Margin = new Thickness(0, narrow ? 6 : 0, 0, 0);
+    }
 
     readonly ColumnDefinition foldedRail=new(){Width=new GridLength(0)};
     void ToggleLimeNav(object sender,RoutedEventArgs e){limeNavOpen=!limeNavOpen;LayoutLimeDrawers();}
@@ -873,8 +818,18 @@ public partial class MainWindow : Window
     void CloseLime(object sender,RoutedEventArgs e)=>Close();
     void DragLimeHead(object sender,MouseButtonEventArgs e)
     {
-        if(e.OriginalSource is Image && headPlayer!=null)headPlayer.DragMove();
-        else if(e.OriginalSource is Canvas && headPlayer!=null)headPlayer.DragMove();
+        if (theme != "LimeWireframe" || SystemParameters.HighContrast || e.LeftButton != MouseButtonState.Pressed) return;
+        var window = sender == PlayerDeck ? this : headPlayer;
+        if (window == null) return;
+        // A caption may be a Run inside a link, or artwork inside a button.
+        for (var part = e.OriginalSource as DependencyObject; part != null && part != sender;)
+        {
+            if (part is Control or System.Windows.Documents.Hyperlink ||
+                part == BrowseScreen || part == LibraryScreen || part == AlbumPanel) return;
+            part = part is FrameworkContentElement text ? text.Parent : VisualTreeHelper.GetParent(part);
+        }
+        e.Handled = true;
+        window.DragMove();
     }
     void OpenLimeHead()
     {
@@ -886,6 +841,7 @@ public partial class MainWindow : Window
         bodyIndex=Shell.Children.IndexOf(Body);
         Shell.Children.Remove(Body);
         Body.Children.Remove(Rail);
+        RailSplitter.Visibility=Visibility.Collapsed;
         Body.ColumnDefinitions.Remove(RailWidth);
         Body.ColumnDefinitions.Insert(0,foldedRail);
         if(int.TryParse(vm.Store.Get("installation","browseWidth"),out int left) && left is >=190 and <=4096)BrowseWing.Width=left;
@@ -907,6 +863,7 @@ public partial class MainWindow : Window
         };
         foreach(var palette in Resources.MergedDictionaries)head.Resources.MergedDictionaries.Add(palette);
         head.SetResourceReference(ForegroundProperty,"Ink");
+        head.PreviewKeyDown+=PlaybackKey;
         headPlayer=head;
         LayoutLimeDrawers();
         head.Closed+=(_,_)=>{if(headPlayer==head){headPlayer=null;Close();}};
@@ -923,13 +880,14 @@ public partial class MainWindow : Window
         BrowseScreen.Child=LibraryScreen.Child=null;
         BrowseWing.Visibility=LibraryWing.Visibility=Visibility.Collapsed;
         Body.ColumnDefinitions[1].MinWidth=220;
-        Rail.Padding=new Thickness(10,15,10,15);
+        Rail.Padding=new Thickness(8,12,8,12);
         Rail.SetResourceReference(Border.BackgroundProperty,"Side");
         LibraryToolsScroll.HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled;
-        LibraryTools.Margin=new Thickness(14,13,14,13);
+        LibraryTools.Margin=new Thickness(12,10,12,10);
         Body.ColumnDefinitions.Remove(foldedRail);
         Body.ColumnDefinitions.Insert(0,RailWidth);
         Body.Children.Insert(0,Rail);
+        RailSplitter.Visibility=Visibility.Visible;
         if(RadioPane.Parent==NavigationStack)RestoreRadioPane();
         Rail.Visibility=Body.Visibility=Visibility.Visible;
         Body.ClearValue(Panel.BackgroundProperty);
@@ -973,20 +931,13 @@ public partial class MainWindow : Window
         try { await vm.Run("Stop"); } catch(Exception ex){vm.Status=Session.Message(ex);}
     }
 
-    static DrawingBrush BrushedSilver(Brush face)
+    DrawingBrush BrushedSilver(Brush face, double height)
     {
-        // Paint the four-unit grain over the metal gradient at the scale of the player deck.
-        var grain = new DrawingGroup();
-        grain.Children.Add(new GeometryDrawing(new SolidColorBrush(Color.FromArgb(12,255,255,255)), null,
-            new RectangleGeometry(new Rect(0,0,1,1))));
-        grain.Children.Add(new GeometryDrawing(new SolidColorBrush(Color.FromArgb(8,0,0,0)), null,
-            new RectangleGeometry(new Rect(0,3,1,1))));
-        var tile = new DrawingBrush(grain) { TileMode = TileMode.Tile, ViewportUnits = BrushMappingMode.Absolute,
-            Viewport = new Rect(0,0,1,4) };
-        var surface = new RectangleGeometry(new Rect(0,0,1,64));
+        // Give the grain a similar pitch on the narrow menu and the much taller player.
+        var surface = new RectangleGeometry(new Rect(0,0,960,height));
         var layers = new DrawingGroup();
         layers.Children.Add(new GeometryDrawing(face, null, surface));
-        layers.Children.Add(new GeometryDrawing(tile, null, surface));
+        layers.Children.Add(new GeometryDrawing((Brush)FindResource("ClicktunesGrain"), null, surface));
         var result = new DrawingBrush(layers);
         result.Freeze();
         return result;
@@ -996,16 +947,13 @@ public partial class MainWindow : Window
     {
         var selected = ThemeCatalog.Resolve(name);
         theme = selected.Name;
-        foreach (MenuItem item in themeMenu.Items)
-        {
-            item.IsChecked = Equals(item.Header, theme);
-            foreach (MenuItem color in item.Items)
-                color.IsChecked = Equals(color.Header, clicktunesAccent.Name) &&
-                    (item.Header is string colorTheme && Equals(colorTheme, theme));
-        }
         var p = selected.Palette;
+        // The window tracks Windows text scaling. The user's app zoom is applied separately to Shell.
+        double scale = FontSize / 12d;
         var dict = new ResourceDictionary
         {
+            ["HeadingSize"] = 22 * scale, ["PlayingSize"] = 17 * scale, ["SidebarSize"] = 14 * scale,
+            ["RowSize"] = 13 * scale, ["SectionSize"] = 11 * scale, ["MetaSize"] = 12 * scale,
             ["Canvas"] = Paint(p.Canvas), ["Side"] = Paint(p.Side), ["Paper"] = Paint(p.Paper),
             ["Stripe"] = Paint(p.Stripe), ["Ink"] = Paint(p.Ink), ["Muted"] = Paint(p.Muted),
             ["Accent"] = Paint(p.Accent), ["Tint"] = Paint(p.Tint), ["Line"] = Paint(p.Line),
@@ -1021,39 +969,91 @@ public partial class MainWindow : Window
         }
         bool clicktunes = (theme is ThemeCatalog.Clicktunes or ThemeCatalog.ClicktunesDark) && !SystemParameters.HighContrast;
         bool darkTunes = clicktunes && theme == ThemeCatalog.ClicktunesDark;
-        dict["PlayingAccent"]=clicktunes
-            ? Paint(clicktunesAccent.Name=="Graphite" ? (darkTunes?"#89BAF2":"#23538A") : darkTunes?clicktunesAccent.Top:clicktunesAccent.Bottom)
-            : dict["Accent"];
+        bool silver = clicktunes && !darkTunes;
+        dict["SourceReady"] = SystemParameters.HighContrast ? dict["Ink"] : Paint("#6A9976");
+        dict["SourceWarning"] = SystemParameters.HighContrast ? dict["Ink"] : Paint("#BC853E");
+        dict["NavHover"] = clicktunes ? MixPaint(p.Tint,p.Side,.54) : dict["Tint"];
+        string marker = clicktunesAccent.Name == "Graphite" ? (darkTunes ? "#89BAF2" : "#23538A") :
+            darkTunes ? clicktunesAccent.Top : clicktunesAccent.Bottom;
+        dict["PlayingAccent"] = silver ? MixPaint(marker,p.Ink,.5) : darkTunes ? Paint(marker) : dict["Accent"];
         LinearGradientBrush Gradient(string top,string bottom) => new(Paint(top).Color,Paint(bottom).Color,90);
         dict["PlayerDisplay"] = clicktunes ? FindResource(darkTunes ? "ClicktunesDarkLcd" : "ClicktunesLcd") :
             dict[theme is "Bitstream 98" or "LimeWireframe" ? "Paper" : "Side"];
         if (clicktunes) dict["ClicktunesLcdText"] = Paint(darkTunes ? "#E1E8CA" : "#313329");
-        dict["ColumnFace"] = clicktunes ? Gradient(darkTunes ? "#343A42" : "#E1E1E1",darkTunes ? "#292E35" : "#B4B4B4") : dict["Side"];
-        dict["FooterFace"] = clicktunes ? Gradient(darkTunes ? "#383D45" : "#C8C8C8",darkTunes ? "#282C32" : "#AAAAAA") : dict["Side"];
-        if (clicktunes && !darkTunes)
+        dict["ColumnFace"] = dict["Side"];
+        dict["ChromeText"] = dict[silver ? "Ink" : "Muted"];
+        dict["FooterFace"] = darkTunes ? Gradient("#383D45","#282C32") : dict["Side"];
+        dict["FrameFace"] = dict["Canvas"];
+        dict["MenuFace"] = dict["Side"];
+        dict["ToolbarFace"] = darkTunes ? dict["Side"] : Brushes.Transparent;
+        var frameLine = dict["Line"];
+        if (clicktunes)
+            dict["Line"] = MixPaint(p.Line,p.Paper,.72);
+        dict["DeckLine"] = silver ? frameLine : dict["Line"];
+        dict["SearchLine"] = silver ? dict["Line"] : frameLine;
+        if (silver)
         {
-            dict["Deck"] = BrushedSilver((Brush)dict["Deck"]);
-            dict["FooterFace"] = BrushedSilver((Brush)dict["FooterFace"]);
+            dict["FrameFace"] = BrushedSilver((Brush)dict["Canvas"],640);
+            dict["MenuFace"] = BrushedSilver(Paint(p.DeckTop),26);
+            dict["FooterFace"] = BrushedSilver((Brush)dict["Deck"],28);
+            dict["Deck"] = BrushedSilver((Brush)dict["Deck"],84);
+            dict["ToolbarFace"] = BrushedSilver(Gradient(p.Side,p.DeckTop),70);
+            dict["ColumnFace"] = FindResource("ClicktunesColumn");
         }
+        dict["Engraving"] = silver ? FindResource("ClicktunesEngraving") : Brushes.Transparent;
+        dict["KeyFace"] = silver ? FindResource("ClicktunesKey") : dict["Paper"];
+        dict["KeyHot"] = darkTunes ? Paint("#383F48") : dict["Tint"];
+        dict["KeyRim"] = silver ? Paint("#A4A7AB") : dict["Line"];
+        dict["ToolFace"] = clicktunes ? Brushes.Transparent : dict["KeyFace"];
+        dict["ToolRim"] = clicktunes ? Brushes.Transparent : dict["KeyRim"];
+        dict["KeyRadius"] = new CornerRadius(clicktunes ? 4 : 14);
+        dict["KeyPadding"] = clicktunes ? new Thickness(9,4,9,4) : new Thickness(12,6,12,6);
+        dict["LetterKeyRadius"] = new CornerRadius(clicktunes ? 4 : 10);
+        dict["NavRadius"] = new CornerRadius(clicktunes ? 4 : 8);
+        dict["TransportBevel"] = silver ? FindResource("ClicktunesDiscBevel") : Brushes.Transparent;
+        dict["FaderFace"] = dict[silver ? "KeyFace" : "Accent"];
+        dict["FaderRim"] = silver ? Paint("#55585C") : dict["Paper"];
+        dict["FaderSize"] = silver ? 15d : 11d;
+        dict["FaderHeight"] = silver ? 5d : 3d;
+        dict["FaderFill"] = darkTunes ? Paint("#B8C3D1") : dict["Accent"];
+        dict["FaderTrack"] = silver ? dict["Side"] : darkTunes ? Paint("#636C79") : dict["Muted"];
         dict["FooterText"] = dict[clicktunes ? "Ink" : "Muted"];
-        dict["NavSelection"] = clicktunes ? Gradient(clicktunesAccent.Top,clicktunesAccent.Bottom) : dict["Tint"];
-        dict["NavSelectionText"] = clicktunes ? Paint(clicktunesAccent.Text) : dict["Ink"];
-        dict["SelectedChip"] = clicktunes ? dict["NavSelection"] : dict["Ink"];
-        dict["SelectedChipText"] = clicktunes ? dict["NavSelectionText"] : dict["Paper"];
-        dict["PlayerChoice"] = clicktunes ? dict["NavSelection"] : dict["Tint"];
-        dict["PlayerChoiceText"] = clicktunes ? dict["NavSelectionText"] : dict["Ink"];
-        dict["PlayerChoiceMeta"] = clicktunes ? dict["NavSelectionText"] : dict["Muted"];
-        dict["PlayerChoiceMarker"] = clicktunes ? dict["NavSelectionText"] : dict["Accent"];
+        dict["NavSelection"] = SystemParameters.HighContrast ? SystemColors.HighlightBrush :
+            clicktunes ? Paint(clicktunesAccent.Top) : dict["Tint"];
+        dict["NavSelectionText"] = SystemParameters.HighContrast ? SystemColors.HighlightTextBrush :
+            clicktunes ? Paint(clicktunesAccent.Text) : dict["Ink"];
+        dict["SelectedMarker"] = dict["NavSelectionText"];
+        dict["QueueSelection"] = clicktunes ? dict["NavSelection"] : dict["Tint"];
+        dict["QueueSelectionTitle"] = clicktunes ? dict["NavSelectionText"] : dict["PlayingAccent"];
+        dict["QueueSelectionMeta"] = clicktunes ? dict["NavSelectionText"] : dict["Muted"];
+        // Keep the hardware's pressed treatment separate from flat library selections.
+        dict["SelectedChip"] = clicktunes ? Gradient(clicktunesAccent.Top,clicktunesAccent.Bottom) : dict["Ink"];
+        dict["SelectedChipText"] = clicktunes ? Paint(clicktunesAccent.Text) : dict["Paper"];
+        dict["FilterRadius"] = new CornerRadius(clicktunes ? 4 : 16);
+        dict["FilterSelection"] = clicktunes ? dict["NavSelection"] : dict["SelectedChip"];
+        dict["FilterSelectionText"] = clicktunes ? dict["NavSelectionText"] : dict["SelectedChipText"];
+        dict["PlayerChoice"] = clicktunes ? dict["SelectedChip"] : dict["NavSelection"];
+        dict["PlayerChoiceText"] = clicktunes ? dict["SelectedChipText"] : dict["NavSelectionText"];
+        dict["PlayerChoiceMeta"] = clicktunes || SystemParameters.HighContrast ? dict["PlayerChoiceText"] : dict["Muted"];
+        dict["PlayerChoiceMarker"] = clicktunes || SystemParameters.HighContrast ? dict["PlayerChoiceText"] : dict["Accent"];
         Songs.Resources[SystemColors.HighlightBrushKey] = dict["NavSelection"];
         Songs.Resources[SystemColors.InactiveSelectionHighlightBrushKey] = dict["NavSelection"];
-        Application.Current.Resources["ScrollRail"] = dict["Side"];
+        Application.Current.Resources["ScrollThickness"] = 12d;
+        Application.Current.Resources["ScrollThumbTemplate"] = FindResource(silver ? "ClicktunesScrollThumb" : "PlainScrollThumb");
+        Application.Current.Resources["ScrollRail"] = silver ? FindResource("ClicktunesRail") : dict["Side"];
         Application.Current.Resources["ScrollGrip"] = dict["Muted"];
         Application.Current.Resources["ScrollHighlight"] = dict["Accent"];
         Songs.Resources[SystemColors.HighlightTextBrushKey] = dict["NavSelectionText"];
         Songs.Resources[SystemColors.InactiveSelectionHighlightTextBrushKey] = dict["NavSelectionText"];
         Resources.MergedDictionaries.Clear();
         Resources.MergedDictionaries.Add(dict);
+        foreach (var pane in new[] { Rail, LibraryPane, Inspector })
+        {
+            pane.CornerRadius = new CornerRadius(silver ? 3 : darkTunes ? 5 : 14);
+            UpdatePaneClip(pane); // Switching the theme need not resize the pane.
+        }
         bool amp = theme == "Bitstream 98" && !SystemParameters.HighContrast;
+        DownloadPlaylistButton.Content = amp ? FindResource("PlaylistDownloadGlyph") : "Download playlist";
         // Windows uses the standard library layout for LimeWireframe, including saved traditional preferences.
         DetailsButton.Visibility = Visibility.Visible;
         if (theme == "LimeWireframe" && !SystemParameters.HighContrast)
@@ -1064,7 +1064,8 @@ public partial class MainWindow : Window
         ClassicTitle.Visibility = amp ? Visibility.Visible : Visibility.Collapsed;
         SidebarBrand.Visibility = amp ? Visibility.Collapsed : Visibility.Visible;
         ApplyFont();
-        Songs.RowHeight = amp ? 22 : 24;
+        ArrangeLibraryTools();
+        Songs.RowHeight = Math.Ceiling((amp ? 22 : 26) * scale);
         Songs.SetResourceReference(ForegroundProperty, amp ? "Accent" : "Ink");
         Grid.SetColumn(PlayerScreen, amp ? 0 : 1);
         Grid.SetColumnSpan(PlayerScreen, amp ? 3 : 1);
@@ -1085,12 +1086,13 @@ public partial class MainWindow : Window
             SeekRow.Children.Add(SeekBar);
             SeekBar.Margin = new Thickness(0);
         }
-        bool silverScreen = clicktunes && !darkTunes;
-        PlayerScreen.CornerRadius = new CornerRadius(amp ? 0 : silverScreen ? 18 : darkTunes ? 6 : 12);
-        PlayerScreen.BorderThickness = new Thickness(amp || silverScreen ? 2 : 1);
-        PlayerScreen.SetResourceReference(Border.BorderBrushProperty, silverScreen ? "ClicktunesLcdRim" : amp ? "Canvas" : "Line");
+        PlayerScreen.CornerRadius = new CornerRadius(amp ? 0 : clicktunes ? 18 : 12);
+        PlayerScreen.BorderThickness = new Thickness(amp || silver ? 2 : 1);
+        PlayerScreen.SetResourceReference(Border.BorderBrushProperty,
+            darkTunes ? "ClicktunesDarkLcdRim" : silver ? "ClicktunesLcdRim" : amp ? "Canvas" : "Line");
         PlayerDeck.Padding = amp ? new Thickness(8,4,8,6) : new Thickness(12,9,12,9);
         TrackDisplay.SetResourceReference(TextBlock.ForegroundProperty, clicktunes ? "ClicktunesLcdText" : amp ? "Accent" : "Ink");
+        TrackCredits.SetResourceReference(TextBlock.ForegroundProperty, clicktunes ? "ClicktunesLcdText" : "Muted");
         TimeDisplay.SetResourceReference(TextBlock.ForegroundProperty, clicktunes ? "ClicktunesLcdText" : "Accent");
         TimeDisplay.FontSize = amp ? 32 : 18;
         var clockLine = amp ? RecordLine : MeterLine;
@@ -1109,15 +1111,17 @@ public partial class MainWindow : Window
         CoverToggle.Height = coverSize;
         CoverArt.Clip = new EllipseGeometry(new Point(coverSize/2, coverSize/2), coverSize/2, coverSize/2);
         if (amp) TrackDisplay.ClearValue(FontSizeProperty);
-        else TrackDisplay.FontSize = FontSize * 1.3;
-        TrackCredits.FontSize = amp ? 11 : 14;
+        else TrackDisplay.SetResourceReference(TextBlock.FontSizeProperty, "PlayingSize");
+        TrackCredits.SetResourceReference(TextBlock.FontSizeProperty, amp ? "SectionSize" : "MetaSize");
         TimeDisplay.Margin = amp ? new Thickness(0,0,12,0) : new Thickness(0);
-        foreach (Button button in TransportKeys.Children)
+        foreach (var button in TransportKeys.Children.OfType<Button>())
         {
             bool play = Equals(button.CommandParameter,"Toggle");
             button.Style = (Style)FindResource(amp ? "MetalKey" : play ? "PlayKey" : "TransportKey");
-            if (clicktunes) button.SetResourceReference(Control.BackgroundProperty,darkTunes ? "ClicktunesDarkKey" : "ClicktunesKey");
+            if (clicktunes) button.SetResourceReference(Control.BackgroundProperty,darkTunes ? "ClicktunesDarkKey" : "ClicktunesDisc");
             else button.ClearValue(Control.BackgroundProperty);
+            if (silver) button.SetResourceReference(Control.BorderBrushProperty,"ClicktunesDiscRim");
+            else button.ClearValue(Control.BorderBrushProperty);
             var icon = (System.Windows.Shapes.Path)button.Content;
             if (amp) icon.Fill = Paint("#212331");
             else if (play && SystemParameters.HighContrast) icon.Fill = SystemColors.HighlightTextBrush;
@@ -1132,14 +1136,16 @@ public partial class MainWindow : Window
     {
         bool classic = theme == "Bitstream 98" && !SystemParameters.HighContrast;
         FontFamily = fontKey switch {
+            "ubuntu" => Ubuntu,
             "barlow" => new FontFamily(new Uri("pack://application:,,,/"), "./Fonts/Library/#Barlow"),
             "atkinson" => new FontFamily(new Uri("pack://application:,,,/"), "./Fonts/Library/#Atkinson Hyperlegible Next"),
             "theme" => new FontFamily(theme == "Phosphor FM" ? "Consolas" : classic || theme is ThemeCatalog.Clicktunes or ThemeCatalog.ClicktunesDark ? "Tahoma" : "Segoe UI"),
-            _ => Ubuntu
+            _ => new FontFamily("Segoe UI")
         };
         Menus.FontFamily = FontFamily;
         TrackDisplay.FontFamily = classic && fontKey=="theme" ? new FontFamily("Consolas") : FontFamily;
-        TimeDisplay.FontFamily = classic ? new FontFamily(new Uri("pack://application:,,,/"), "./Fonts/#Mixamp Meter") : FontFamily;
+        TimeDisplay.FontFamily = new FontFamily(new Uri("pack://application:,,,/"),
+            classic ? "./Fonts/#Mixamp Meter" : "./Fonts/#IBM Plex Mono");
     }
 
     void DoubleClick(object s, MouseButtonEventArgs e)
@@ -1203,12 +1209,29 @@ public partial class MainWindow : Window
         }
     }
 
+    void PlaybackKey(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Space || Keyboard.Modifiers != ModifierKeys.None ||
+            e.OriginalSource is TextBoxBase or PasswordBox || e.Handled) return;
+        e.Handled = true;
+        if (!e.IsRepeat) vm.Action.Execute("Toggle");
+    }
+
     void Keys(object s, KeyEventArgs e)
     {
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
-        if((ArtistPane.IsKeyboardFocusWithin || ArtistTracksToggle.IsKeyboardFocused) && key is Key.Space or Key.Enter)return;
-        if (Keyboard.FocusedElement is System.Windows.Documents.Hyperlink && key is Key.Enter or Key.Space)return;
-        if (Menus.IsKeyboardFocusWithin || CastControls.IsKeyboardFocusWithin || ((AlbumToggle.IsKeyboardFocused || CoverToggle.IsKeyboardFocused || AlbumPanel.IsKeyboardFocusWithin) && key is Key.Space or Key.Enter)) return;
+        if(key==Key.Escape && draggingColumn is {} header)
+        {
+            e.Handled=true;
+            header.ReleaseMouseCapture();
+            return;
+        }
+        if (Menus.IsKeyboardFocusWithin || CastControls.IsKeyboardFocusWithin) return;
+        if (key == Key.Space) { PlaybackKey(s,e); return; }
+        if (key == Key.Enter && (InspectorView.IsKeyboardFocusWithin || Rail.IsKeyboardFocusWithin ||
+            ArtistPane.IsKeyboardFocusWithin || ArtistTracksToggle.IsKeyboardFocused ||
+            Keyboard.FocusedElement is System.Windows.Documents.Hyperlink ||
+            AlbumToggle.IsKeyboardFocused || CoverToggle.IsKeyboardFocused || AlbumPanel.IsKeyboardFocusWithin)) return;
         if (Keyboard.Modifiers == ModifierKeys.Alt && key is Key.Left or Key.Right)
         {
             e.Handled = true;
@@ -1221,6 +1244,12 @@ public partial class MainWindow : Window
         {
             e.Handled = true;
             if (vm.IsStationQueue) vm.Action.Execute("Radio"); else BackToRadio(s, e);
+            return;
+        }
+        if (key == Key.OemComma && Keyboard.Modifiers == ModifierKeys.Control && Menus.IsEnabled)
+        {
+            e.Handled = true;
+            if (!e.IsRepeat) ShowSettings();
             return;
         }
         if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control)
@@ -1252,7 +1281,6 @@ public partial class MainWindow : Window
             Key.Delete when Songs.IsKeyboardFocusWithin && vm.Section == "Navidrome playlists" => null,
             Key.Delete when Songs.IsKeyboardFocusWithin => "Delete tracks from server",
             Key.Enter when Songs.IsKeyboardFocusWithin => "Play",
-            Key.Space when Keyboard.Modifiers == ModifierKeys.None => "Toggle",
             _ => null,
         };
         if (cmd != null)
@@ -1262,11 +1290,12 @@ public partial class MainWindow : Window
         }
     }
 
-    void ClipPane(object sender, SizeChangedEventArgs e)
+    void ClipPane(object sender, SizeChangedEventArgs e) => UpdatePaneClip((Border)sender);
+
+    static void UpdatePaneClip(Border pane)
     {
-        var pane=(Border)sender;
         double radius=pane.CornerRadius.TopLeft;
-        pane.Clip=new RectangleGeometry(new Rect(e.NewSize),radius,radius);
+        pane.Clip=new RectangleGeometry(new Rect(pane.RenderSize),radius,radius);
     }
 
     void DismissEdit(object sender, RoutedEventArgs e) => vm.DismissEdit();

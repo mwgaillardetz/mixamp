@@ -5,14 +5,199 @@ namespace Mixamp.Core;
 
 public sealed record FileMove(Track Original,string Destination)
 {
+    internal string? MatchAlbum { get; init; }
     public static FileMove Reversing(Change change) =>
-        new(change.Track with { Parts=[change.Track.Parts.Single() with {File=change.To}] },change.From);
+        new(change.Track with { Parts=[change.Track.Parts.Single() with {File=change.To}] },change.From)
+        {
+            MatchAlbum=change.MatchAlbum==null ? null :
+                change.From==change.Track.FilePath ? change.Track.Album : change.MatchAlbum
+        };
 }
 
-public sealed record MoveCheck(Dictionary<string,Track> Updated,string Message,bool Confirmed);
+public sealed record MoveCheck(Dictionary<string,Track> Updated,string Message,bool Confirmed)
+{
+    public bool Partial {get;init;}
+    public bool Watch {get;init;}
+}
 
 public static class MovedFiles
 {
+    // A Fix Match check asks what Plex has indexed, not whether the NAS is
+    // reachable. The replacement already verified the file. Do not use the
+    // ordinary move path (checkFiles=1, audio probes or retiring old media).
+    static async Task<Dictionary<string,JsonNode>> IndexedTracks(Plex api,Scope scope,IEnumerable<string> ids,CancellationToken ct)
+    {
+        Dictionary<string,JsonNode> result=[];
+        foreach(var chunk in ids.Chunk(64))
+        {
+            JsonNode page;
+            try
+            {
+                page=await api.Call("/library/metadata/"+string.Join(",",chunk.Select(Plex.E))+
+                    "?excludeElements=Stream",ct:ct,window:(0,chunk.Length)).ConfigureAwait(false);
+            }
+            catch(HttpRequestException ex) when(ex.StatusCode==HttpStatusCode.NotFound)
+            {
+                // A moved recording can be assigned a new rating key.
+                continue;
+            }
+            if(page.Num("offset")!=0 || page.Num("totalSize")>chunk.Length)
+                throw new IOException("Plex returned an unexpected track range.");
+            foreach(var n in page.Items("Metadata"))
+            {
+                var id=n.Str("ratingKey");
+                var section=n.Str("librarySectionID") is {Length:>0} lib ? lib : page.Str("librarySectionID");
+                if(n.Str("type")!="track" || section!=scope.Library || !chunk.Contains(id) || !result.TryAdd(id,n))
+                    throw new IOException("Plex returned an unexpected track while checking the match.");
+            }
+        }
+        return result;
+    }
+
+    static bool Live(JsonNode? row)=>row!=null && row.Num("deletedAt")==0 && Parts(row).Any(p=>!IsFalse(p,"exists"));
+
+    static string? Difference(MatchItem item,Track track)
+    {
+        List<string> differences=[];
+        void Compare(string field,string current,string expected)
+        {
+            if(current!=expected)differences.Add($"{field} is “{current}” instead of “{expected}”");
+        }
+        Compare("album",track.Album,item.Tags["ALBUM"]);
+        Compare("album artist",track.AlbumArtistDisplay,item.Tags["ALBUMARTIST"]);
+        Compare("title",track.Title,item.Song.Title);
+        Compare("track artist",track.ArtistDisplay,item.Song.Artist);
+        Compare("track number",track.Number.ToString(),item.Song.Number.ToString());
+        Compare("disc",Math.Max(track.Disc,1).ToString(),item.Song.Disc.ToString());
+        if(item.Tags.TryGetValue("DATE",out var year))Compare("year",track.Year.ToString(),year);
+        return differences.Count==0 ? null : string.Join("; ",differences);
+    }
+
+    internal static async Task<MoveCheck> VerifyMatches(Plex api,Scope scope,IReadOnlyList<MatchItem> items,
+        CancellationToken ct,IReadOnlyDictionary<string,Track>? confirmed=null)
+    {
+        var updated=confirmed==null ? new Dictionary<string,Track>() : new(confirmed);
+        var pending=items.Where(i=>!updated.ContainsKey(i.Track.Id)).ToArray();
+        var entries=await IndexedTracks(api,scope,pending.Select(i=>i.Track.Id),ct).ConfigureAwait(false);
+        // One release per approval. Only look it up if a key has disappeared;
+        // a still-live old copy is not proof that the move was indexed.
+        Dictionary<string,string> replacements=[];
+        if(pending.Any(i=>!Live(entries.GetValueOrDefault(i.Track.Id))))
+        {
+            var album=await Find(api,scope,"album.title",pending[0].Tags["ALBUM"],ct,firstPageOnly:true).ConfigureAwait(false);
+            var paths=pending.Where(i=>!Live(entries.GetValueOrDefault(i.Track.Id)))
+                .ToDictionary(i=>i.Destination,i=>i.Track.Id);
+            var originals=items.Select(i=>i.Track.Id).ToHashSet();
+            foreach(var group in album.Where(Live).SelectMany(n=>Parts(n).Where(p=>paths.ContainsKey(p.Str("file")))
+                .Select(p=>(Path:p.Str("file"),Id:n.Str("ratingKey")))).GroupBy(x=>x.Path))
+            {
+                var id=group.First().Id;
+                if(group.Count()==1 && id.Length is >0 and <=128 && id.All(c=>char.IsAsciiLetterOrDigit(c) || c is '_' or '-') &&
+                    !updated.ContainsKey(id) &&
+                    (id==paths[group.Key] || !originals.Contains(id)))
+                    replacements[group.Key]=id;
+            }
+            foreach(var (id,n) in await IndexedTracks(api,scope,replacements.Values.Distinct(),ct).ConfigureAwait(false))
+                entries[id]=n;
+        }
+        List<string> differences=[];
+        foreach(var item in pending)
+        {
+            var entry=entries.GetValueOrDefault(item.Track.Id);
+            if(!Live(entry) && replacements.TryGetValue(item.Destination,out var replacement))
+                entry=entries.GetValueOrDefault(replacement);
+            string? reason;
+            if(!Live(entry))reason="new file not indexed yet";
+            else if(Parts(entry!).ToArray() is not [var part])reason="Plex lists multiple files";
+            else if(part.Str("file")!=item.Destination)reason="Plex still lists a different file path";
+            else if(IsFalse(part,"accessible"))reason="Plex reports the file as unavailable";
+            else
+            {
+                var track=Track.Read(entry!) with {LibraryId=scope.Library};
+                reason=Difference(item,track);
+                if(reason==null)
+                {
+                    updated[track.Id]=updated[item.Track.Id]=track;
+                    continue;
+                }
+            }
+            differences.Add($"“{item.Song.Title}” · {reason}.");
+        }
+        if(differences.Count==0)return new(updated,"Plex confirmed the new album, tracks and file paths.",true);
+        var message=$"Plex shows {items.Count-differences.Count} of {items.Count} matches.\n"+
+            string.Join("\n",differences.Take(3));
+        if(differences.Count>3)message+=$"\nAnd {differences.Count-3} more awaiting confirmation.";
+        return new(updated,message,false);
+    }
+
+    // A refresh of a loose file's parent would scan the entire library.
+    // Use the track endpoint for in-place changes. For moves only request
+    // folders at least two levels down (artist/album), once per folder.
+    internal static async Task NotifyMatches(Plex api,Scope scope,
+        IEnumerable<(Track Track,string Destination,Mapping Mapping)> changes,CancellationToken ct)
+    {
+        var folders=new HashSet<string>(StringComparer.Ordinal);
+        var tracks=new HashSet<string>();
+        foreach(var (track,destination,map) in changes)
+        {
+            if(track.FilePath==destination)
+            {
+                tracks.Add(track.Id);
+                continue;
+            }
+            foreach(var path in new[]{destination,track.FilePath})
+            {
+                var parts=map.Parts(path);
+                if(parts.Length>=3)folders.Add(map.ServerPath(parts[..^1]));
+            }
+        }
+        if(folders.Count>0)
+        {
+            // Older PMS versions can ignore `path`. If we can't prove that a
+            // partial scan is supported and below a current Location, skip it.
+            var identity=await api.Call("/identity",ct:ct);
+            if(Version.TryParse(identity.Str("version").Split('-')[0],out var version) && version>=new Version(1,20,0,3125))
+            {
+                var sections=await api.Call("/library/sections",ct:ct);
+                var section=sections.Items("Directory").FirstOrDefault(s=>s.Str("key")==scope.Library);
+                var roots=section==null ? [] : MusicImport.Roots(section);
+                foreach(var folder in folders)
+                {
+                    if(!roots.Any(r=>Mapping.Contains(r,folder)) ||
+                        roots.Any(r=>new Mapping(r,"").MapsRoot(folder) || Mapping.Contains(folder,r)))continue;
+                    await api.Call($"/library/sections/{Plex.E(scope.Library)}/refresh?path={Plex.E(folder)}",
+                        HttpMethod.Post,ct).ConfigureAwait(false);
+                }
+            }
+        }
+        foreach(var id in tracks)
+            await api.Call($"/library/metadata/{Plex.E(id)}/refresh",HttpMethod.Put,ct).ConfigureAwait(false);
+    }
+
+    public static async Task NotifyHistory(Plex api,Scope scope,Store store,List<UndoStep> steps,
+        List<string> files,List<FileMove> moves)
+    {
+        if(!steps.Any(s=>s.IsMatch))
+        {
+            await Scan(api,scope,files);
+            return;
+        }
+        if(steps.Any(s=>s.DeferredMatch))return;
+        var maps=Mapping.Saved(store,scope);
+        var changed=moves.Select(m=>(m.Original,m.Destination))
+            .Concat(steps.Where(s=>s.Change.Type=="Tags" && files.Contains(s.Change.From) &&
+                !moves.Any(m=>m.Original.Id==s.Change.Track.Id)).Select(s=>(s.Change.Track,s.Change.From)));
+        using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(4));
+        try
+        {
+            await NotifyMatches(api,scope,changed.Select(m=>(m.Item1,m.Item2,MappedFiles.Match(m.Item2,maps))),timeout.Token);
+        }
+        catch(Exception ex) when(ex is IOException or HttpRequestException or OperationCanceledException)
+        {
+            // History has already been committed. Never retry as a library scan.
+        }
+    }
+
     // These are Plex server paths. The server and the desktop can use different separators.
     public static async Task Scan(Plex api,Scope scope,IEnumerable<string> files,Action<string>? report=null)
     {
@@ -32,6 +217,7 @@ public static class MovedFiles
         bool wait=true,Action<string>? report=null)
     {
         var pending=changes.ToDictionary(m=>m.Original.Id);
+        if(pending.Values.Any(m=>m.MatchAlbum!=null))wait=false;
         var updated=new Dictionary<string,Track>();
         var submitted=new Dictionary<string,string>();
         string detail="";
@@ -78,6 +264,20 @@ public static class MovedFiles
         bool Destination(JsonNode? n)=>n!=null &&
             Parts(n).Any(p=>p.Str("file")==move.Destination && !IsFalse(p,"exists") && !IsFalse(p,"accessible"));
         var dest=old;
+        // Match Undo and Redo may cross both album and rating keys. Never
+        // retire a Plex entry or a media version during either operation.
+        if(move.MatchAlbum is {} album)
+        {
+            if(!Destination(dest))
+            {
+                var hits=(await Find(api,scope,"album.title",album,firstPageOnly:true)).Where(Destination).Take(2).ToArray();
+                dest=hits.Length==1 ? await Read(api,scope,hits[0].Str("ratingKey")) : null;
+            }
+            if(dest==null || !Destination(dest) || Parts(dest).Count()!=1)
+                throw new IOException("Plex has not confirmed the restored path yet.");
+            var restored=Track.Read(dest) with {LibraryId=scope.Library};
+            return new(){[original.Id]=restored,[restored.Id]=restored};
+        }
         var sources=new HashSet<string>{original.Id};
         // An artist edit can allocate another rating key for either path. Titles only narrow the
         // lookup; every match is checked against its exact Plex path and library.
@@ -179,26 +379,27 @@ public static class MovedFiles
     static IEnumerable<JsonObject> Parts(JsonNode track)=>track.Objects("Media").SelectMany(m=>m.Objects("Part"));
     static bool IsFalse(JsonNode node,string key)=>node.Str(key).ToLowerInvariant() is "0" or "false";
 
-    static async Task<List<JsonNode>> Find(Plex api,Scope scope,string field,string value)
+    static async Task<List<JsonNode>> Find(Plex api,Scope scope,string field,string value,
+        CancellationToken ct=default,bool firstPageOnly=false)
     {
         List<JsonNode> results=[];
         if(value.Length==0)return results;
         for(int offset=0;;)
         {
-            var page=await api.Call($"/library/sections/{Plex.E(scope.Library)}/all?type=10&{field}={Plex.E(value)}&X-Plex-Container-Start={offset}&X-Plex-Container-Size={SongPage.Size}",window:(offset,SongPage.Size));
+            var page=await api.Call($"/library/sections/{Plex.E(scope.Library)}/all?type=10&{field}={Plex.E(value)}&X-Plex-Container-Start={offset}&X-Plex-Container-Size={SongPage.Size}",ct:ct,window:(offset,SongPage.Size));
             if(page["offset"]!=null && page.Num("offset")!=offset)throw new IOException("Plex returned the wrong track range.");
             var rows=page.Items("Metadata").ToArray();
             results.AddRange(rows);
             offset+=rows.Length;
-            if(rows.Length==0 || (page["totalSize"]!=null ? offset>=page.Num("totalSize") : rows.Length<SongPage.Size))return results;
+            if(firstPageOnly || rows.Length==0 || (page["totalSize"]!=null ? offset>=page.Num("totalSize") : rows.Length<SongPage.Size))return results;
         }
     }
 
-    static async Task<JsonNode?> Read(Plex api,Scope scope,string id)
+    static async Task<JsonNode?> Read(Plex api,Scope scope,string id,CancellationToken ct=default)
     {
         try
         {
-            var page=await api.Call($"/library/metadata/{Plex.E(id)}?checkFiles=1");
+            var page=await api.Call($"/library/metadata/{Plex.E(id)}?checkFiles=1",ct:ct);
             var rows=page.Items("Metadata").ToArray();
             if(rows.Length==0)return null;
             if(rows.Length!=1 || rows[0].Str("ratingKey")!=id || rows[0].Str("type")!="track" ||

@@ -31,6 +31,7 @@ sealed partial class MacLibrary
         {
             var entry=cache.Get(r.Id) ?? throw new IOException("This download is missing. Download the track again.");
             var audio=new LocalAudio(Guid.NewGuid().ToString("N"),selected,entry.File);
+            SetStream(null,r.Play);
             localAudio=audio;
             return new {track=entry.Track,cue=entry.Cue,url="/offline-audio/"+audio.Name,artwork=(string?)null};
         }

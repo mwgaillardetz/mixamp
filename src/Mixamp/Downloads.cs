@@ -10,6 +10,7 @@ sealed partial class Session
     void RefreshDownloadMarkers()
     {
         DownloadedIds=Downloads.AvailableIds();
+        ScheduleWarmQueue();
         Changed(nameof(DownloadedIds));
     }
 

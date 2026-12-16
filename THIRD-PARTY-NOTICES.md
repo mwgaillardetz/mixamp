@@ -1,5 +1,7 @@
 # Mixamp third-party components
 
+Mixamp includes [IBM Plex Mono](https://github.com/google/fonts/tree/5026800714d07231937d92eb4cceabf06e05d74e/ofl/ibmplexmono) under the [SIL Open Font License 1.1](notices/ibmplexmono-OFL.txt).
+
 Mixamp includes the Ubuntu font family under the Ubuntu Font Licence 1.0. [Licence](notices/Ubuntu-Font-Licence.txt) · [Font source](https://github.com/google/fonts/tree/bed55e0de5cfa8f5fb94f9a1f49409b5ec504469/ufl/ubuntu)
 
 Mixamp includes [Barlow](https://github.com/google/fonts/tree/5026800714d07231937d92eb4cceabf06e05d74e/ofl/barlow) and [Atkinson Hyperlegible Next](https://github.com/google/fonts/tree/5026800714d07231937d92eb4cceabf06e05d74e/ofl/atkinsonhyperlegiblenext) under the SIL Open Font License. See the [Barlow license](notices/barlow-OFL.txt) and [Atkinson license](notices/atkinsonhyperlegiblenext-OFL.txt).

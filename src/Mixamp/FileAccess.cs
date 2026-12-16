@@ -25,25 +25,29 @@ sealed partial class Session
         foreach (var group in tracks.GroupBy(t => Mapping.RootFor(t.FilePath,roots)))
         {
             var root = group.Key;
-            var map = saved.FirstOrDefault(m => m.ServerRoot == root);
+            var map = saved.FirstOrDefault(m => m.MapsRoot(root));
             if (map == null)
             {
-                // A UNC library root already is a share address; only authentication may be needed.
-                if (root.StartsWith(@"\\") && !root.StartsWith(@"\\?\") && !root.StartsWith(@"\\.\"))
-                    map = new Mapping(root,root);
+                if (SmbFolder.FromRoot(root) is {} share)
+                {
+                    map = await ConnectMusicFolder(scope,root,new(root,share.WindowsPath()),configure:!share.CanAutoConnect(serverOwned));
+                    if (!await Task.Run(() => ShareDiscovery.Matches(map,group)))
+                        throw new IOException("The files on the share don’t match Plex. Check File access settings or sync the library.");
+                }
                 else
                 {
                     Status = "Finding the music folder for this library…";
-                    var matches = await ShareDiscoveryWindows.Find(root,group.ToArray(),Api);
+                    var matches = await ShareDiscoveryWindows.Find(root,group.ToArray(),serverOwned ? Api : null);
                     if (Scope != scope) throw new IOException("The library changed. Open the file action again.");
                     if (matches.Length > 0)
                         map = matches[matches.Length == 1 ? 0 : Dialogs.Choose("Matching music folders",matches.Select(m => m.Share).ToArray())];
                 }
-                if (map != null) map.Save(Store,scope);
+                map ??= await ConnectMusicFolder(scope,root,null,configure:true);
             }
-            if (map == null || !await Task.Run(() => Directory.Exists(map.Share)))
-                await ConnectMusicFolder(scope,root,map,configure:map == null);
+            else if (!await Task.Run(() => Directory.Exists(map.Share)))
+                map = await ConnectMusicFolder(scope,root,map,configure:false);
             if (Scope != scope) throw new IOException("The library changed. Open the file action again.");
+            if (!saved.Contains(map)) map.Save(Store,scope);
         }
     }
 
@@ -58,18 +62,16 @@ sealed partial class Session
             using var settings = Process.Start("control.exe","/name Microsoft.CredentialManager");
             return;
         }
-        await ConnectMusicFolder(scope,root,saved.FirstOrDefault(m => m.ServerRoot == root),configure:true);
+        var map = await ConnectMusicFolder(scope,root,saved.FirstOrDefault(m => m.MapsRoot(root)),configure:true);
+        map.Save(Store,scope);
     }
 
-    async Task ConnectMusicFolder(Scope scope,string root,Mapping? previous,bool configure)
+    async Task<Mapping> ConnectMusicFolder(Scope scope,string root,Mapping? previous,bool configure)
     {
-        string share = configure ? Dialogs.Input("Music share for " + root + @" (\\server\share or smb://server/share)",previous?.Share ?? "") : previous!.Share;
+        string share = configure ? Dialogs.Input("Music share for " + root + @" (\\server\share or smb://server/share)",
+            previous?.Share ?? SmbFolder.FromRoot(root)?.WindowsPath() ?? "") : previous!.Share;
         if (share.StartsWith("smb://",StringComparison.OrdinalIgnoreCase))
-        {
-            var uri = Mapping.SmbUri(share);
-            if (!uri.IsDefaultPort) throw new IOException("Use the standard Windows SMB port for this share.");
-            share = @"\\" + uri.Host + @"\" + string.Join("\\",uri.Segments.Skip(1).Select(s => Uri.UnescapeDataString(s.TrimEnd('/'))));
-        }
+            share = new SmbFolder(share).WindowsPath();
         if (!share.StartsWith(@"\\") || share.StartsWith(@"\\?\") || share.StartsWith(@"\\.\") || share.Contains('/'))
             throw new IOException(@"Enter a music share such as \\nas\Music.");
         string[] parts = share[2..].TrimEnd('\\').Split('\\');
@@ -77,7 +79,7 @@ sealed partial class Session
             throw new IOException(@"Enter a music share such as \\nas\Music.");
         if (!await Task.Run(() => Directory.Exists(share)))
         {
-            var owner = new WindowInteropHelper(Application.Current.MainWindow).Handle;
+            var owner = new WindowInteropHelper(Dialogs.Owner).Handle;
             var resource = new NetworkResource { Type=1, RemoteName=@"\\" + parts[0] + @"\" + parts[1] };
             const int interactive = 8;
             int error = await Task.Run(() => WNetAddConnection3W(owner,ref resource,null,null,interactive));
@@ -86,6 +88,6 @@ sealed partial class Session
             if (!await Task.Run(() => Directory.Exists(share))) throw new IOException("The music folder was not found on that share.");
         }
         if (Scope != scope) throw new IOException("The library changed. Open File access settings again.");
-        new Mapping(root,share).Save(Store,scope);
+        return new Mapping(root,share);
     }
 }

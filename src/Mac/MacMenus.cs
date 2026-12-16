@@ -1,6 +1,5 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
-using Mixamp.Core;
 using Photino.NET;
 
 namespace Mixamp;
@@ -13,7 +12,6 @@ internal static partial class MacTitleBar
     [DllImport(ObjC)] static extern byte class_addMethod(nint cls, nint selector, nint implementation, string signature);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate void Click(nint self, nint cmd, nint sender);
     static readonly Dictionary<int, string> commands = new();
-    static readonly Dictionary<string, nint> commandItems = new();
     static PhotinoWindow? host;
     static readonly Click clicked = (_, _, sender) =>
     {
@@ -31,12 +29,39 @@ internal static partial class MacTitleBar
         return item;
     }
     [DllImport(ObjC, EntryPoint = "objc_msgSend")] static extern void Insert(nint obj, nint selector, nint item, nint index);
+    // AppKit appends these to the menu containing Paste (the app menu in
+    // Photino). Match native identities, including hidden shortcut variants,
+    // rather than localized titles. Walk backwards so removal is safe.
+    static IEnumerable<nint> SystemTextItems(nint menu)
+    {
+        for (nint i = Get(menu, sel_registerName("numberOfItems")); i > 0;)
+        {
+            var item = ObjectArg(menu, sel_registerName("itemAtIndex:"), --i);
+            var action = Get(item, sel_registerName("action"));
+            var identifier = Get(item, sel_registerName("identifier"));
+            if (action == sel_registerName("startDictation:") ||
+                action == sel_registerName("orderFrontCharacterPalette:") ||
+                Marshal.PtrToStringUTF8(Get(identifier, sel_registerName("UTF8String"))) == "_NSMenuItemAutoFillIdentifier")
+                yield return item;
+        }
+    }
+    static nint TrailingSeparator(nint menu)
+    {
+        var last = Get(Get(menu, sel_registerName("itemArray")), sel_registerName("lastObject"));
+        return GetBool(last, sel_registerName("isSeparatorItem")) != 0 ? last : 0;
+    }
+    static void RemoveSystemTextItems(nint menu)
+    {
+        foreach (var item in SystemTextItems(menu))
+            SetObject(menu, sel_registerName("removeItem:"), item);
+        var separator = TrailingSeparator(menu);
+        if (separator != 0) SetObject(menu, sel_registerName("removeItem:"), separator);
+    }
     static void AddEntries(nint parent, MenuEntry[] entries, nint index)
     {
         foreach (var entry in entries)
         {
             var item = Item(entry.Label);
-            if (entry.Id is { } itemId) commandItems[itemId] = item;
             if (entry.Children != null)
             {
                 var sub = Menu(entry.Label); AddEntries(sub, entry.Children, 0);
@@ -48,6 +73,8 @@ internal static partial class MacTitleBar
                 SetObject(item, sel_registerName("setTag:"), tag);
                 SetObject(item, sel_registerName("setTarget:"), target);
                 SetObject(item, sel_registerName("setAction:"), sel_registerName("mixampMenuAction:"));
+                if (entry.Label == "Settings…")
+                    SetObject(item, sel_registerName("setKeyEquivalent:"), NativeString(","));
             }
             Insert(parent, sel_registerName("insertItem:atIndex:"), item, index++); SendVoid(item, sel_registerName("release"));
         }
@@ -62,12 +89,14 @@ internal static partial class MacTitleBar
             objc_registerClassPair(cls); target = Get(Get(cls, sel_registerName("alloc")), sel_registerName("init"));
             var app = Get(objc_getClass("NSApplication"), sel_registerName("sharedApplication"));
             var bar = Get(app, sel_registerName("mainMenu"));
+            var appMenu = Get(ObjectArg(bar, sel_registerName("itemAtIndex:"), 0), sel_registerName("submenu"));
+            RemoveSystemTextItems(appMenu);
+            RemoveSystemTextItems(SubmenuNamed(bar, "Edit"));
             int index = 1;
             foreach (var group in groups)
             {
                 if(group.Label=="Mixamp")
                 {
-                    var appMenu=Get(ObjectArg(bar,sel_registerName("itemAtIndex:"),0),sel_registerName("submenu"));
                     Insert(appMenu,sel_registerName("insertItem:atIndex:"),Get(objc_getClass("NSMenuItem"),sel_registerName("separatorItem")),0);
                     AddEntries(appMenu,group.Children!,0);
                     continue;
@@ -93,54 +122,64 @@ internal static partial class MacTitleBar
         ObjectArg(menu, sel_registerName("itemWithTitle:"), NativeString(title));
     static nint SubmenuNamed(nint menu, string title) =>
         Get(MenuItemNamed(menu, title), sel_registerName("submenu"));
-    public static bool CheckMenusAndSelectTheme()
+    public static bool CheckMenusAndOpenSettings()
     {
         var app = Get(objc_getClass("NSApplication"), sel_registerName("sharedApplication"));
         var bar = Get(app, sel_registerName("mainMenu"));
-        string[] names = ["Library", "Edit", "Settings"];
+        string[] names = ["Library", "Edit"];
         if (Get(bar, sel_registerName("numberOfItems")) < names.Length + 1) return false;
         var appMenu=Get(ObjectArg(bar,sel_registerName("itemAtIndex:"),0),sel_registerName("submenu"));
+        var edit = SubmenuNamed(bar, "Edit");
+        if (SystemTextItems(appMenu).Any() || TrailingSeparator(appMenu) != 0 ||
+            SystemTextItems(edit).Any() || TrailingSeparator(edit) != 0) return false;
         if (MenuItemNamed(appMenu,"Check for Updates…")==0 || MenuItemNamed(bar,"Updates")!=0 ||
-            MenuItemNamed(bar,"EQ")!=0) return false;
+            MenuItemNamed(bar,"EQ")!=0 || MenuItemNamed(bar,"Settings")!=0) return false;
         for (int i = 0; i < names.Length; i++)
         {
             var item = ObjectArg(bar, sel_registerName("itemAtIndex:"), i + 1);
             var title = Get(item, sel_registerName("title"));
             if (Marshal.PtrToStringUTF8(Get(title, sel_registerName("UTF8String"))) != names[i]) return false;
         }
-        var settings = SubmenuNamed(bar,"Settings");
         var library = SubmenuNamed(bar,"Library");
-        string[] preferences = ["Themes","Font","Text size","Bold text","Now Playing visualizer","Glass appearance",
-            "EQ presets","Generated playlist and radio length","Choose import folder…","File access settings…","Update preferences"];
-        if (preferences.Any(p => MenuItemNamed(settings,p)==0 || MenuItemNamed(library,p)!=0 || MenuItemNamed(appMenu,p)!=0) ||
-            MenuItemNamed(settings,"Check for Updates…")!=0 || MenuItemNamed(library,"Import music…")==0) return false;
-        var lengths = SubmenuNamed(settings,"Generated playlist and radio length");
-        if (new[] {"25 tracks","50 tracks","75 tracks","100 tracks"}.Any(p => MenuItemNamed(lengths,p)==0) ||
-            MenuItemNamed(SubmenuNamed(settings,"EQ presets"),"Custom…")==0 ||
-            MenuItemNamed(SubmenuNamed(settings,"Update preferences"),"Check on startup")==0) return false;
-        var colors = SubmenuNamed(SubmenuNamed(settings,"Themes"),ThemeCatalog.Clicktunes);
-        if (Get(colors, sel_registerName("numberOfItems")) != ThemeCatalog.ClicktunesAccents.Count || ThemeCatalog.ClicktunesAccents.Any(a => ObjectArg(colors, sel_registerName("itemWithTitle:"), NativeString(a.Name)) == 0)) return false;
-        var choice = ObjectArg(colors, sel_registerName("indexOfItemWithTitle:"), NativeString("Blue"));
-        if (choice < 0) return false;
-        SetObject(colors, sel_registerName("performActionForItemAtIndex:"), choice);
+        var settings = MenuItemNamed(appMenu,"Settings…");
+        if (settings==0 || Get(settings,sel_registerName("submenu"))!=0) return false;
+        var key = Get(settings,sel_registerName("keyEquivalent"));
+        const int commandKey = 1 << 20; // NSEventModifierFlagCommand
+        if (Get(settings,sel_registerName("keyEquivalentModifierMask"))!=commandKey ||
+            Marshal.PtrToStringUTF8(Get(key,sel_registerName("UTF8String")))!="," ||
+            MenuItemNamed(library,"Import music…")==0) return false;
+        var index = ObjectArg(appMenu,sel_registerName("indexOfItem:"),settings);
+        SetObject(appMenu,sel_registerName("performActionForItemAtIndex:"),index);
         return true;
     }
-    public static void CheckGlassAction()
+
+    // Only run in the isolated --check-window profile. Exercise the actual dialog
+    // controls rather than invoking the preference handlers directly.
+    public static void CheckSettingsDialog()
     {
         var app = Get(objc_getClass("NSApplication"), sel_registerName("sharedApplication"));
-        var bar = Get(app, sel_registerName("mainMenu"));
-        var settings = SubmenuNamed(bar,"Settings");
-        var item = ObjectArg(settings, sel_registerName("indexOfItemWithTitle:"), NativeString("Glass appearance"));
-        if(item>=0)SetObject(settings,sel_registerName("performActionForItemAtIndex:"),item);
-    }
-    sealed record MenuState(string[] Checked,string[] Hidden);
-    public static void MenuChecks(string json)
-    {
-        var state = JsonSerializer.Deserialize<MenuState>(json, JsonSerializerOptions.Web)!;
-        foreach (var (id, item) in commandItems)
-        {
-            SetObject(item, sel_registerName("setState:"), state.Checked.Contains(id) ? 1 : 0);
-            SetBool(item, sel_registerName("setHidden:"), state.Hidden.Contains(id) ? (byte)1 : (byte)0);
-        }
+        var window = Get(app,sel_registerName("mainWindow"));
+        var web = WebView(Get(window,sel_registerName("contentView")),objc_getClass("WKWebView"));
+        if (web==0) throw new InvalidOperationException("The settings web view was unavailable.");
+        const string script = """
+            (async () => {
+              const field = name => document.getElementById('settings'+name), dialog = field('');
+              if (!dialog.open || !dialog.offsetWidth || field('TrackCount').value !== '50') return;
+              async function change(name,value) {
+                const control = field(name);
+                if (value === undefined) control.click();
+                else { control.value=value; control.dispatchEvent(new Event('change',{bubbles:true})); }
+                await settingsWrite;
+              }
+              await change('TrackCount','75');
+              await change('Accent','Blue');
+              await change('Glass');
+              const saved = await call('config');
+              if (saved.generatedTrackCount !== 75 || saved.clicktunesAccent !== 'Blue' || !saved.glass) return;
+              field('Done').click();
+              if (!dialog.open) window.external.sendMessage('settings-verified');
+            })()
+            """;
+        SetKey(web,sel_registerName("evaluateJavaScript:completionHandler:"),NativeString(script),0);
     }
 }

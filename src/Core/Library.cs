@@ -257,8 +257,39 @@ public sealed partial class Library(Plex api, Scope scope)
     async Task<JsonNode> CreateRadioQueue(string encodedUri, int trackCount)
     {
         var queue = await api.Call($"/playQueues?type=audio&window={Store.CheckTrackCount(trackCount)}&uri=" + encodedUri, HttpMethod.Post);
-        if (queue["Metadata"] is JsonArray rows)
-            while (rows.Count > trackCount) rows.RemoveAt(rows.Count - 1);
+        if (queue["Metadata"] is not JsonArray rows) return queue;
+        while (rows.Count > trackCount) rows.RemoveAt(rows.Count - 1);
+        var id = queue.Str("playQueueID");
+        if (rows.Count == 0 || rows.Count == trackCount || id == "") return queue;
+
+        // The creation response can be just the first ~20 entries. Read a larger
+        // window of the same queue, then follow overlapping pages if Plex caps it.
+        var seen = queue.Items("Metadata").Select(t => t.Str("playQueueItemID")).ToHashSet();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+        try
+        {
+            var path = $"/playQueues/{E(id)}?window={trackCount * 2}";
+            bool centered = false;
+            while (rows.Count < trackCount && rows[^1]?.Str("playQueueItemID") is { Length: > 0 } last)
+            {
+                var page = await api.Call(centered ? path + "&center=" + E(last) : path, ct: timeout.Token);
+                if (page.Str("playQueueID") is { Length: > 0 } returned && returned != id) break;
+                int before = rows.Count;
+                foreach (var item in page.Items("Metadata").SkipWhile(t => t.Str("playQueueItemID") != last).Skip(1))
+                {
+                    // The same recording can legitimately occur at different queue positions.
+                    if (item.Str("playQueueItemID") is not { Length: > 0 } key || !seen.Add(key)) continue;
+                    rows.Add(item.DeepClone());
+                    if (rows.Count == trackCount) break;
+                }
+                if (centered && rows.Count == before) break;
+                centered = true;
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or System.Text.Json.JsonException)
+        {
+            // Keep the playable prefix; playback can retry continuation at its end.
+        }
         return queue;
     }
 

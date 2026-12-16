@@ -14,6 +14,8 @@ interface IPlayback : IDisposable
     event Action<string>? Failed;
     event Action<int>? Skip;
     Task Start(Track track, Cue cue, Plex? server, Uri? source, CancellationToken ct);
+    Task StartCached(Track track, Cue cue, Plex? server, Uri? source, CachedAudio cached, CancellationToken ct) =>
+        Start(track, cue, server, source, ct);
     string EqMode { get; set; }
     string EqProfile { get; }
     string Route { get; }
@@ -64,11 +66,25 @@ sealed class Playback : IPlayback
         }
     }
 
-    public async Task Start(Track t, Cue cue, Plex? api, Uri? uri, CancellationToken ct)
+    public Task Start(Track t, Cue cue, Plex? api, Uri? uri, CancellationToken ct) =>
+        StartCore(t, cue, api, uri, null, ct);
+
+    public async Task StartCached(Track t, Cue cue, Plex? api, Uri? uri, CachedAudio cached, CancellationToken ct)
+    {
+        try { await StartCore(t, cue, api, uri, cached, ct); }
+        catch (Exception) when (!ct.IsCancellationRequested)
+        {
+            await Start(t, cue, api, uri, ct);
+        }
+    }
+
+    async Task StartCore(Track t, Cue cue, Plex? api, Uri? uri, CachedAudio? cached, CancellationToken ct)
     {
         IRandomAccessStream? input = null;
         bool buffered = false;
-        if (uri == null)
+        if (cached != null)
+            input = new RangeAccess(cached.Bytes);
+        else if (uri == null)
         {
             if (t.Parts.Length != 1)
                 throw new IOException("Choose a single-version, single-part track for playback.");
@@ -102,6 +118,7 @@ sealed class Playback : IPlayback
         {
             var part = t.Parts.FirstOrDefault();
             string ext = uri?.IsFile == true ? Path.GetExtension(uri.LocalPath)
+                : cached != null && uri != null ? t.Format
                 : string.IsNullOrWhiteSpace(part?.Container) ? Path.GetExtension(part?.File) ?? "" : part.Container;
             string mime = ext.TrimStart('.').ToLowerInvariant() switch
             {
@@ -110,6 +127,9 @@ sealed class Playback : IPlayback
                 "ogg" or "oga" or "opus" => "audio/ogg", "wma" or "asf" => "audio/x-ms-wma",
                 "aif" or "aiff" => "audio/aiff", _ => "application/octet-stream",
             };
+            if (cached != null && cached.ContentType.StartsWith("audio/", StringComparison.OrdinalIgnoreCase))
+                mime = cached.ContentType;
+            bool fromCache = cached != null;
             bool direct = api != null && uri == null;
             if (buffered)
                 random = await BufferedOriginal(api!, part!, ct);
@@ -183,6 +203,15 @@ sealed class Playback : IPlayback
                 {
                     if (player != active)
                         return;
+                    if (fromCache)
+                    {
+                        // A decoder can reject the stream after Start has already returned.
+                        Stop();
+                        try { await Start(t, cue, api, uri, ct); }
+                        catch (OperationCanceledException) { }
+                        catch (Exception ex) { if (!ct.IsCancellationRequested) Failed?.Invoke(Session.Message(ex)); }
+                        return;
+                    }
                     if (direct && !buffered)
                     {
                         buffered = true;

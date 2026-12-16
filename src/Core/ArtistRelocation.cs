@@ -4,6 +4,7 @@ namespace Mixamp.Core;
 // Preserve the physical album/disc layout even when Plex's album title differs.
 public sealed record ArtistRelocation(Track Track, Mapping Mapping, string To, string Source, string Target, DateTime Modified)
 {
+    internal string? MatchAlbum { get; init; }
     public static string Destination(Track track, Mapping mapping, string artist)
     {
         var folder = MusicImport.PortableName(artist);
@@ -33,7 +34,7 @@ public sealed record ArtistRelocation(Track Track, Mapping Mapping, string To, s
                 : Track.ArtistCredit(albumArtist.Trim(), artist?.Trim() ?? track.Performer);
             if (name == (albumArtist == null ? track.ArtistDisplay : track.AlbumArtistDisplay)) continue;
             if (track.Parts.Length != 1) throw new IOException("The track must have one mapped audio file: " + track.Title);
-            if (maps.Length == 0) throw new IOException("Connect the music folder in Settings → File access settings to move the audio file when changing its artist.");
+            if (maps.Length == 0) throw new IOException("Open Mixamp → Settings… and connect the music folder under Library to move the audio file when changing its artist.");
             var map = MappedFiles.Match(track.FilePath, maps);
             var source = Resolve(track.FilePath, maps, false);
             var to = Destination(track, map, name);
@@ -41,7 +42,7 @@ public sealed record ArtistRelocation(Track Track, Mapping Mapping, string To, s
             var target = Resolve(to, maps, true);
             if (target == source) continue;
             var file = new FileInfo(source);
-            if (!file.Exists) throw new IOException($"Could not find {source}. Check the music folder in Settings → File access settings.");
+            if (!file.Exists) throw new IOException($"Could not find {source}. Check the music folder under Library in Mixamp → Settings…");
             if (file.Length != track.Parts[0].Size) throw new IOException($"Size mismatch for {source}. Plex reports {track.Parts[0].Size:N0} bytes, the shared file has {file.Length:N0}. Sync and reopen Edit.");
             if (!sources.Add(source) || !targets.Add(target) || Path.Exists(target))
                 throw new IOException("The destination is occupied or the selection has conflicting file paths: " + target);
@@ -77,8 +78,10 @@ public sealed record ArtistRelocation(Track Track, Mapping Mapping, string To, s
             throw new IOException("The source changed before the move.");
         var movedTrack = Track with { Parts = [Track.Parts[0] with { Size = size }] };
         new Replacement(store,scope,Track.Id).ClearVerifiedSource(Source,hash);
-        var id = store.Remember(scope,batch,"Edit track artist",new(movedTrack,"Move",Track.FilePath,To,hash,hash,Source,Target));
-        try { File.Move(Source,Target,overwrite:false); }
-        catch { if (File.Exists(Source)) store.Forget(scope,id); throw; }
+        var id = store.Remember(scope,batch,MatchAlbum==null ? "Edit track artist" : "Fix match",
+            new(movedTrack,"Move",Track.FilePath,To,hash,hash,Source,Target){MatchAlbum=MatchAlbum});
+        try { Replacement.MoveVerified(Source,Target,hash); }
+        catch (UnverifiedMoveException) { throw; }
+        catch { store.Forget(scope,id); throw; }
     }
 }

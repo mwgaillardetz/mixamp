@@ -111,7 +111,7 @@ sealed partial class Session
     async Task OrganizeTracks(Track[] tracks, Plex api, Scope scope)
     {
         var maps = JsonSerializer.Deserialize<Mapping[]>(Store.Get(scope.Key, "mappings") ?? "[]")!;
-        if (maps.Length == 0) throw new IOException("Set up Settings → File access settings for the music folder first.");
+        if (maps.Length == 0) throw new IOException("Connect the music folder first in Mixamp → Settings… → Library → File access settings…");
         int mode = Dialogs.Choose("Choose the artist folder for each file",
             ["Album artist (keep albums together)", "Track artist", "One artist folder for all selected tracks"]);
         string custom = mode == 2 ? Dialogs.Input("Artist folder name", tracks[0].ArtistDisplay) : "";

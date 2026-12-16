@@ -20,16 +20,27 @@ class PlaybackRange {
     this.pages.set(offset,rows);
     return rows;
   }
-  async shuffled(makeOrder,current) {
+  async shuffleOrder(makeOrder,current) {
     while(!this.exact)await this.page(Math.floor((this.count-1)/128)*128);
     if(!this.count)throw Error("No tracks to shuffle.");
     const order=await makeOrder(this.count);
-    this.order=order.filter(i=>i!==current);
-    this.cursor=0;
+    return order.filter(i=>i!==current);
   }
   sequential(current) {
     this.order=null;
     this.cursor=current+1;
+  }
+  // Read through a page boundary without advancing Next or appending to Up Next.
+  async peek(count,cursor=this.cursor,order=this.order) {
+    const tracks=[];
+    while(tracks.length<count && cursor<(order?.length ?? this.count)){
+      const index=order?order[cursor]:cursor, offset=index-index%128;
+      const rows=await this.page(offset), track=rows[index-offset];
+      if(!track && !order)break;
+      if(track?.id && !this.deleted.has(track.id))tracks.push(track);
+      cursor++;
+    }
+    return tracks;
   }
   async nextBatch() {
     const tracks=[];

@@ -116,11 +116,14 @@ public sealed partial class Store
 
     static bool IsMediaReadError(Exception ex)=>ex is IOException or UnauthorizedAccessException or TagLib.CorruptFileException or TagLib.UnsupportedFormatException;
 
-    public byte[]? LocalCover(string id)
+    public byte[]? LocalCover(string id) => EmbeddedCover(() => LocalTrack(id).FilePath);
+
+    static byte[]? EmbeddedCover(Func<string?> resolveFile)
     {
         try
         {
-            using var file=TagLib.File.Create(LocalTrack(id).FilePath);
+            if (resolveFile() is not { } path) return null;
+            using var file=TagLib.File.Create(path);
             var pictures=file.Tag.Pictures;
             var cover=pictures.FirstOrDefault(p=>p.Type==TagLib.PictureType.FrontCover) ?? pictures.FirstOrDefault();
             return cover?.Data.Count is >0 and <=8*1024*1024 ? cover.Data.Data : null;

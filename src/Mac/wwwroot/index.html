@@ -1,4 +1,4 @@
-<!doctype html><html lang="en" data-theme="Clicktunes"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mixamp</title><link rel="stylesheet" href="app.css"><link rel="stylesheet" href="lime-shell.css"><script defer src="playback-range.js"></script><script defer src="app.js"></script></head><body>
+<!doctype html><html lang="en" data-theme="Clicktunes"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mixamp</title><link rel="stylesheet" href="app.css"><link rel="stylesheet" href="lime-shell.css"><link rel="stylesheet" href="inspector.css"><link rel="stylesheet" href="fix-match.css"><script defer src="playback-range.js"></script><script defer src="inspector.js"></script><script defer src="fix-match.js"></script><script defer src="app.js"></script></head><body>
 <div id="classicTitle"><span>M I X A M P</span></div>
 <header>
  <div class="wingArt" id="browseArt" aria-hidden="true"><i></i></div><div class="wingArt" id="libraryArt" aria-hidden="true"><i></i></div>
@@ -20,6 +20,7 @@
   <button id="prev" aria-label="Previous track" title="Previous track"></button>
   <button id="play" aria-label="Play" title="Play (Space)"></button>
   <button id="next" aria-label="Next track" title="Next track"></button>
+  <button id="shuffle" title="Turn shuffle on" aria-label="Turn shuffle on" aria-pressed="false" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h3c5 0 7 12 12 12h3 M17 14l4 4-4 4 M3 18h3c2 0 3-2 5-5 M13 8c2-2 3-2 5-2h3 M17 2l4 4-4 4"/></svg></button>
  </div>
  <div class="deck">
   <div class="recordLine"><div class="record"><button id="cover" aria-label="Show album artwork" aria-expanded="false" aria-controls="albumPanel" hidden></button>
@@ -54,7 +55,7 @@
 <button id="limeTraditional" hidden>Traditional</button>
 </header>
 
-<div class="body"><aside id="sourcesRail"><div class="brand"><img src="mixtape.png" alt="">Mixamp</div><button id="queue" class="nav">☰　Up Next</button>
+<div class="body"><aside id="sourcesRail"><div class="brand"><img src="mixtape.png" alt="">Mixamp</div><button id="queue" class="nav">Up Next</button>
 <h2 class="navHeading">Sources</h2>
 <details id="plexSource" class="sourceGroup" hidden><summary>Plex <small id="plexState"></small><span id="sourceName" hidden></span></summary>
 <button id="songs" class="nav active">Library</button><button id="radio" class="nav">Radio</button><button id="downloads" class="nav">Downloads</button>
@@ -64,16 +65,148 @@
 <details id="navSource" class="sourceGroup" hidden><summary>Navidrome <small id="navState"></small></summary><button id="navLibrary" class="nav">Library</button>
 <button id="navRadio" class="nav" hidden>Radio</button><details id="navPlaylists"><summary>Playlists</summary><div id="navLinks"></div></details></details>
 <button id="addSource" class="nav">Add source…</button></aside>
-<main id="trackLibrary"><div class="toolbar"><button id="creditBack" hidden>‹ Back</button><button id="queueBack" hidden>‹ All stations</button><div class="libraryTitle"><h1 id="heading">Songs</h1></div><button id="artistTracks" hidden>All tracks</button><button id="localActions" hidden>Local options ▾</button><select id="downloadList" aria-label="Downloaded playlist" hidden></select><button id="removeDownloadList" hidden>Remove downloaded playlist…</button><input id="search" type="search" placeholder="Search tracks" aria-label="Search tracks"><select id="filter" aria-label="Search field" title="Filter search by field"><option value="">All fields</option><option value="title">Title</option><option value="artist">Artist</option><option value="album">Album</option></select><button id="shuffle" class="toolbarIcon" title="Shuffle library (off)" aria-label="Shuffle library" aria-pressed="false" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h3c5 0 7 12 12 12h3 M17 14l4 4-4 4 M3 18h3c2 0 3-2 5-5 M13 8c2-2 3-2 5-2h3 M17 2l4 4-4 4"/></svg></button><button id="inspect" class="toolbarIcon" title="Toggle track details" aria-label="Toggle track details" aria-expanded="false" aria-controls="inspector"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3z M14 4v16 M17 8h1 M17 12h1"/></svg></button><button id="importMusic" class="toolbarIcon" title="Import music" aria-label="Import music" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12 M7 10l5 5 5-5 M4 15v5h16v-5"/></svg></button><button id="downloadPlaylist" hidden>Download playlist</button><button id="lettersToggle" hidden aria-label="Show letter index" title="Show letter index" aria-expanded="false" aria-controls="letterIndex">A–Z</button><button id="library">Library ▾</button><button id="edit">Edit ▾</button><button id="eq">EQ ▾</button></div>
+<div id="sourcesSplitter" class="paneSplitter" role="separator" aria-label="Sources width" aria-controls="sourcesRail" aria-orientation="vertical" tabindex="0"
+     title="Drag to resize Sources. Double-click to restore the default width."></div>
+<main id="trackLibrary"><div class="toolbar"><button id="creditBack" hidden>‹ Back</button><button id="queueBack" hidden>‹ All stations</button><div class="libraryTitle"><h1 id="heading">Songs</h1></div><button id="artistTracks" hidden>All tracks</button><button id="localActions" hidden>Local options ▾</button><select id="downloadList" aria-label="Downloaded playlist" hidden></select><button id="removeDownloadList" hidden>Remove downloaded playlist…</button><input id="search" type="search" placeholder="Search tracks" aria-label="Search tracks"><select id="filter" aria-label="Search field" title="Filter search by field"><option value="">All fields</option><option value="title">Title</option><option value="artist">Artist</option><option value="album">Album</option></select><button id="inspect" class="toolbarIcon" title="Toggle track details" aria-label="Toggle track details" aria-expanded="false" aria-controls="inspector"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3z M14 4v16 M17 8h1 M17 12h1"/></svg></button><button id="importMusic" class="toolbarIcon" title="Import music" aria-label="Import music" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12 M7 10l5 5 5-5 M4 15v5h16v-5"/></svg></button>
+<button id="downloadPlaylist" title="Download playlist" aria-label="Download playlist" hidden><span class="downloadMarker" aria-hidden="true"></span><span class="downloadLabel">Download playlist</span></button>
+<button id="lettersToggle" hidden aria-label="Show letter index" title="Show letter index" aria-expanded="false" aria-controls="letterIndex">A–Z</button><button id="library">Library ▾</button><button id="edit">Edit ▾</button><button id="eq">EQ ▾</button></div>
 <nav id="letterIndex" aria-label="Jump to a letter" hidden></nav>
 <div class="viewNotice"><span id="songSearchNotice" role="status"></span><span id="browseError" role="alert"></span><button id="retrySongs" hidden>Retry</button></div>
 <section id="artistPane" aria-label="Artist overview" hidden>
 <div class="artistSection"><h2>Popular</h2><ol id="popularTracks"></ol><p id="popularEmpty" hidden></p></div>
 <section class="artistSection"><div class="discHeading"><h2>Discography</h2><button id="allReleases" hidden>Show all</button></div>
 <div id="releaseFilters" role="group" aria-label="Release type"></div><div id="releaseCards"></div><p id="releaseEmpty" hidden></p></section>
-</section><section id="radioPane" hidden aria-label="Radio stations"></section><div id="grid" tabindex="0" aria-label="Tracks"><div id="head"></div><div id="spacer"><div id="rows"></div></div></div></main><section id="inspector" hidden aria-label="Track details">
-<h2>Track details</h2><p id="detailPrompt">Select one track.</p>
-<div id="detailContent" hidden><img id="detailArt" alt="" hidden><h3 id="detailTitle"></h3><p id="detailArtist"></p><dl id="detailFacts"></dl>
-</div></section></div>
+</section><section id="radioPane" hidden aria-label="Radio stations"></section><div id="grid" tabindex="0" aria-label="Tracks"><div id="head"></div><div id="spacer"><div id="rows"></div></div></div></main>
+<div id="inspectorSplitter" class="paneSplitter" role="separator" aria-label="Track details width" aria-controls="inspector" aria-orientation="vertical" tabindex="0" hidden
+     title="Drag to resize track details. Double-click to restore the default width."></div>
+<section id="inspector" hidden aria-label="Track details">
+ <div class="inspectorBar">
+  <div role="tablist" aria-label="Track inspector">
+   <button role="tab" id="detailsTab" aria-selected="true" aria-controls="detailsPanel">Details</button>
+   <button role="tab" id="lyricsTab" tabindex="-1" aria-selected="false" aria-controls="lyricsPanel">Lyrics</button>
+   <button role="tab" id="queueTab" tabindex="-1" aria-selected="false" aria-controls="queuePanel">Queue</button>
+  </div>
+  <button id="collapseInspector" class="detailIcon" aria-label="Collapse inspector" title="Collapse inspector (Esc)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 6 6 6-6 6M19 5v14"/></svg></button>
+ </div>
+ <div id="detailsPanel" role="tabpanel" aria-labelledby="detailsTab" tabindex="0">
+  <p id="detailPrompt" role="status">Select or play a track to see its details.</p>
+  <div id="detailContent" hidden>
+   <div class="detailSleeve">
+    <svg aria-hidden="true" viewBox="0 0 64 64"><path fill="currentColor" d="M51 7 21 14a3 3 0 0 0-2.3 3v25l-5.8 1.3C2 45.7 5 61 16.7 57.2c4.9-1.6 6.8-4.6 6.8-10.5V25l26-6v16.3l-5.8 1.4c-10.8 2.6-8 17.8 3.8 13.9 4.9-1.6 6.8-4.6 6.8-10.4V10A2.8 2.8 0 0 0 51 7Z"/></svg>
+    <img id="detailArt" alt="" hidden>
+   </div>
+   <h3 id="detailTitle" aria-live="polite"></h3>
+   <p id="detailArtist"></p><p id="detailAlbum"></p>
+   <div class="detailActions" role="group" aria-label="Track actions">
+    <button class="detailIcon" id="detailFavorite" aria-label="Favorite" title="Favorite" aria-pressed="false" disabled><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20 4 12C-1 6.5 6.7.1 12 6c5.3-5.9 13 .5 8 6Z"/></svg></button>
+    <button class="detailIcon" id="detailAdd" aria-label="Add to queue" title="Add to queue"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12h15M12 4.5v15"/></svg></button>
+    <button class="detailIcon" id="detailMore" aria-label="More track actions" title="More track actions" aria-controls="menu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.1m6.9 0h.1m6.9 0h.1" stroke-width="3.4"/></svg></button>
+   </div>
+   <dl id="detailFacts"></dl>
+   <section class="detailGroup" aria-labelledby="audioHeading"><h2 id="audioHeading">Audio quality</h2><dl id="detailAudio"></dl></section>
+   <section id="detailRange" aria-labelledby="rangeHeading" hidden>
+    <h2 id="rangeHeading">Playback range</h2>
+    <div class="rangeTimes"><label for="cueStart" id="cueFrom"></label><label for="cueEnd" id="cueTo"></label></div>
+    <div id="cueRail">
+     <input type="range" id="cueStart" aria-label="Start time" min="0" step="1">
+     <input type="range" id="cueEnd" aria-label="Stop time" min="0" step="1">
+    </div>
+    <div class="rangeActions"><button id="cueReset" title="Restore the full track">Reset</button><button id="cueSave" title="Save playback range">Save</button></div>
+   </section>
+   <p id="detailMessage" role="status"></p>
+   <section class="detailGroup" aria-labelledby="statsHeading"><h2 id="statsHeading">Statistics</h2><dl id="detailStats"></dl></section>
+   <details id="detailFile" open hidden>
+    <summary>File information</summary>
+    <div class="detailPathRow" hidden>
+     <span id="detailPath"></span>
+     <button class="detailIcon" id="copyPath" title="Copy file path" aria-label="Copy file path"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1"/></svg></button>
+    </div>
+    <dl id="fileFacts"></dl>
+   </details>
+  </div>
+ </div>
+ <div id="lyricsPanel" role="tabpanel" aria-labelledby="lyricsTab" tabindex="0" hidden>
+  <h3 id="lyricsTitle"></h3><p id="lyricsArtist"></p>
+  <p id="lyricsMessage" role="status">Select or play a track to see its lyrics.</p><div id="lyricsText"></div>
+ </div>
+ <div id="queuePanel" role="tabpanel" aria-labelledby="queueTab" hidden>
+  <p id="queueMessage" role="status">Queue is empty.</p>
+  <div id="inspectorQueue" role="listbox" aria-label="Play queue" tabindex="0" hidden><div id="inspectorQueueRows" role="presentation"></div></div>
+ </div>
+</section></div>
 <footer><span id="status" role="status"></span><div id="editNotice" hidden><details id="editActivity"><summary><span id="editSummary" role="status" aria-live="polite"></span></summary><ol id="editSteps" aria-label="Edit activity details"></ol></details><button id="dismissEdit" aria-label="Dismiss edit report">Dismiss</button></div><button id="cancelDownload" hidden>Cancel download</button><span id="browseMessage" role="status"></span><span id="viewCount"></span></footer><div id="menu" hidden></div>
-<dialog id="review"><h2></h2><div id="reviewBody"></div><div class="actions"><button id="cancel">Cancel</button><button id="confirm">Continue</button></div></dialog><audio id="audio" preload="metadata"></audio><div id="setupBusy" hidden role="status" aria-live="polite"><section><h2>Setting up your library</h2><p>Preparing your music library for first use. Controls will be available when setup finishes.</p><progress aria-label="Library setup"></progress><p>Future launches use your saved library.</p></section></div></body></html>
+<dialog id="fixMatch" aria-labelledby="matchHeading" aria-describedby="matchOriginal">
+  <div class="matchHeader">
+    <div class="matchKicker">Fix match <span id="matchStep"></span></div>
+    <h2 id="matchHeading" tabindex="-1"></h2>
+    <div id="matchOriginal"></div>
+  </div>
+  <div id="matchBody">
+    <form id="matchSearch" hidden autocomplete="off">
+      <div class="matchFields">
+        <label>Artist<input id="matchArtist"></label>
+        <label>Track title<input id="matchTitle"></label>
+        <label>Release<input id="matchAlbum" placeholder="Album or edition"></label>
+      </div>
+      <div class="matchButtons">
+        <button id="matchPlex" class="matchPrimary">Search Plex</button>
+        <button type="button" id="matchMusicBrainz" aria-describedby="matchPrivacy">Search MusicBrainz</button>
+      </div>
+      <p id="matchPrivacy">Only “Search MusicBrainz” sends the text above to MusicBrainz. No files or paths are shared.</p>
+    </form>
+    <div id="matchResults"></div>
+  </div>
+  <div id="matchError" role="alert"></div>
+  <div class="matchButtons matchFooter">
+    <button id="matchBack" hidden>Back</button>
+    <span id="matchStatus" role="status"></span>
+    <button id="matchCancel">Cancel</button>
+    <button id="matchNext" class="matchPrimary" hidden></button>
+  </div>
+</dialog>
+<dialog id="settings" aria-labelledby="settingsTitle">
+ <h2 id="settingsTitle"><img src="mixtape.png" alt="">Settings</h2>
+ <div id="settingsContent">
+  <section aria-labelledby="appearanceTitle">
+   <h3 id="appearanceTitle">Appearance</h3>
+   <div class="settingsGroup">
+    <label>Theme<select id="settingsTheme" autofocus></select></label>
+    <label id="settingsAccentRow"><span>Selection accent</span><select id="settingsAccent"></select></label>
+    <label id="settingsGlassRow">Glass appearance<input type="checkbox" id="settingsGlass"></label>
+    <label>Font<select id="settingsFont"></select></label>
+    <label>Text size<select id="settingsTextSize"></select></label>
+    <label>Bold text<input type="checkbox" id="settingsBold"></label>
+   </div>
+  </section>
+  <section aria-labelledby="playbackTitle">
+   <h3 id="playbackTitle">Playback</h3>
+   <div class="settingsGroup">
+    <label>Now Playing visualizer<select id="settingsVisualizer"></select></label>
+    <div class="settingsPreset">
+     <label for="settingsEq">EQ preset</label>
+     <div><select id="settingsEq"></select><button id="settingsEditEq" aria-label="Edit custom equalizer" aria-haspopup="dialog" hidden>Edit…</button></div>
+    </div>
+    <label>Generated playlist and radio length<select id="settingsTrackCount"></select></label>
+   </div>
+  </section>
+  <section aria-labelledby="libraryTitle">
+   <h3 id="libraryTitle">Library</h3>
+   <div class="settingsGroup">
+    <div class="settingsFiles">
+     <button id="settingsImport">Choose import folder…</button>
+     <button id="settingsFileAccess">File access settings…</button>
+    </div>
+   </div>
+  </section>
+  <section aria-labelledby="updatesTitle">
+   <h3 id="updatesTitle">Updates</h3>
+   <div class="settingsGroup">
+    <label>Check for updates<select id="settingsUpdates">
+     <option value="on">Check on startup</option><option value="off">Check manually only</option>
+    </select></label>
+   </div>
+  </section>
+ </div>
+ <div class="settingsActions"><span id="settingsStatus" role="status"></span><button id="settingsDone">Done</button></div>
+</dialog>
+<dialog id="review" aria-labelledby="reviewTitle"><h2 id="reviewTitle"></h2><div id="reviewBody"></div><div class="actions"><button id="cancel">Cancel</button><button id="confirm">Continue</button></div></dialog><audio id="audio" preload="metadata"></audio><div id="setupBusy" hidden role="status" aria-live="polite"><section><h2>Setting up your library</h2><p>Preparing your music library for first use. Controls will be available when setup finishes.</p><progress aria-label="Library setup"></progress><p>Future launches use your saved library.</p></section></div></body></html>

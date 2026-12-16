@@ -120,7 +120,7 @@ sealed class FileWriter(Store store, Scope scope, Plex api)
         }
     }
 
-    public async Task<string> Write(Track t, Dictionary<string, string> edits, string? batch = null, ArtistRelocation? move = null, Action<string>? progress = null)
+    public async Task<string> Write(Track t, Dictionary<string, string> edits, string? batch = null, ArtistRelocation? move = null, Action<string>? progress = null, MatchDigests? approval = null)
     {
         var fresh = await api.Fresh(t.Id);
         if (
@@ -139,7 +139,7 @@ sealed class FileWriter(Store store, Scope scope, Plex api)
         MappedFiles.Resolve(part.File, maps);
         string change = JsonSerializer.Serialize(edits.OrderBy(x => x.Key, StringComparer.Ordinal));
         var journal = new Replacement(store, scope, t.Id);
-        if (journal.Reconcile(path, change) is { } result && move == null)
+        if (journal.Reconcile(path, change) is { } result && move == null && approval == null)
             return result;
         var tmp = Path.Combine(
             Path.GetDirectoryName(path)!,
@@ -160,7 +160,7 @@ sealed class FileWriter(Store store, Scope scope, Plex api)
                     "File size, link count, or attributes prevent a verified replacement."
                 );
             File.Copy(path, tmp);
-            var before = await TagEditor.VerifyStagedOriginal(api, part, tmp);
+            var before = await TagEditor.VerifyStagedOriginal(api, part, tmp, approval?.Original);
             progress?.Invoke("Writing and verifying tags · "+t.Title);
             TagEditor.EditCopy(tmp, edits);
             if (MappedFiles.Resolve(part.File, maps) != path)
@@ -176,7 +176,7 @@ sealed class FileWriter(Store store, Scope scope, Plex api)
                 throw new IOException("Source identity changed before replacement.");
             pending = true;
             progress?.Invoke(move == null ? "Saving tags · "+t.FilePath : $"Saving and moving · {t.FilePath} → {move.To}");
-            string outcome = journal.CommitTags(t,path,before,tmp,change,batch,move,p => new DirectoryLease(p));
+            string outcome = journal.CommitTags(t,path,before,tmp,change,batch,move,p => new DirectoryLease(p),approval?.Edited);
             pending = false;
             progress?.Invoke(move == null ? "Saved tags · "+t.FilePath : "Moved · "+move.To);
             return outcome;

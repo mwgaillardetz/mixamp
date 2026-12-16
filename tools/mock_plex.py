@@ -116,6 +116,13 @@ def handler(lib):
                 return self.respond(200,dict(count=lib.delete_requests))
             if path == "/identity":
                 return self.respond(200, dict(machineIdentifier="mixamp-demo"))
+            if path == "/library/streams/2":
+                body = b"[ti:Night Ferry]\n[00:01.00]Test verse\n[00:03.50] Second line"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/plain; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                return self.wfile.write(body)
             media = re.fullmatch(r"/library/metadata/(\d+)/media/(\d+)", path)
             if media and self.command == "DELETE" and getattr(lib.options, "moved_files", False):
                 i, media_id = map(int, media.groups())
@@ -241,7 +248,10 @@ def handler(lib):
                         self.close_connection = True
                         return
                     return self.respond(200)
-                return self.respond(200, dict(Metadata=[lib.track(i)]))
+                track = lib.track(i)
+                if i == 2:
+                    track["Media"][0]["Part"][0]["Stream"] = [dict(streamType=4, key="/library/streams/2", codec="lrc")]
+                return self.respond(200, dict(Metadata=[track]))
             if path.startswith("/parts/"):
                 i = int(path.split("/")[-1])
                 if i in lib.deleted:
@@ -279,12 +289,14 @@ def handler(lib):
                     else:
                         return self.respond(400)
                     lib.mix_queue = ids
-                    return self.respond(200,dict(playQueueID=20,Metadata=[lib.track(i) | dict(playQueueItemID=str(j+1)) for j,i in enumerate(ids) if i not in lib.deleted]))
+                    # Plex can return a shorter opening window than requested, even for a fixed mix.
+                    return self.respond(200,dict(playQueueID=20,playQueueTotalCount=len(ids),Metadata=[lib.track(i) | dict(playQueueItemID=str(j+1)) for j,i in enumerate(ids[:20]) if i not in lib.deleted]))
                 if path == "/playQueues" and not q.get("uri", "").endswith("/demo/station"):
                     return self.respond(400)
                 live = [i for i in range(1, min(lib.count, 4)+1) if i not in lib.deleted]
-                start = max(1, int(q.get("center", 1)))
-                return self.respond(200, dict(playQueueID=19, Metadata=[lib.track(live[j % len(live)]) | dict(playQueueItemID=str(j)) for j in range(start, start+5)] if live else []))
+                # Sliding station window, including overlap before and at the cursor.
+                start = max(1, int(q.get("center", 1))-6)
+                return self.respond(200, dict(playQueueID=19, Metadata=[lib.track(live[j % len(live)]) | dict(playQueueItemID=str(j)) for j in range(start, start+20)] if live else []))
             if path == "/playQueues/20":
                 if self.command == "PUT":
                     source = unquote(q["uri"].removeprefix("library:///directory/"))

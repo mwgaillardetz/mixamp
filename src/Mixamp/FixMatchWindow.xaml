@@ -1,0 +1,126 @@
+<Window x:Class="Mixamp.FixMatchWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Fix match" WindowStartupLocation="CenterOwner" ShowInTaskbar="False"
+        MinWidth="510" MinHeight="450" UseLayoutRounding="True"
+        Background="{DynamicResource Side}" Foreground="{DynamicResource Ink}">
+ <Window.Resources>
+  <Style TargetType="Label">
+   <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+   <Setter Property="Padding" Value="0,0,0,5"/>
+  </Style>
+  <Style TargetType="TextBox">
+   <Setter Property="Background" Value="{DynamicResource Paper}"/>
+   <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+   <Setter Property="CaretBrush" Value="{DynamicResource Ink}"/>
+   <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
+   <Setter Property="Padding" Value="7,5"/>
+  </Style>
+  <Style TargetType="CheckBox">
+   <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+   <Setter Property="VerticalContentAlignment" Value="Center"/>
+   <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+  </Style>
+  <Style TargetType="ListBoxItem">
+   <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+   <Setter Property="Background" Value="Transparent"/>
+   <Setter Property="BorderBrush" Value="Transparent"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="ListBoxItem">
+      <Border Background="{TemplateBinding Background}" BorderThickness="2"
+              BorderBrush="{TemplateBinding BorderBrush}" CornerRadius="5" Padding="10,7">
+       <ContentPresenter/>
+      </Border>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+   <Style.Triggers>
+    <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource Stripe}"/></Trigger>
+    <Trigger Property="IsSelected" Value="True">
+     <Setter Property="Background" Value="{DynamicResource SelectedChip}"/>
+     <Setter Property="Foreground" Value="{DynamicResource SelectedChipText}"/>
+    </Trigger>
+    <Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+   </Style.Triggers>
+  </Style>
+ </Window.Resources>
+ <Grid Margin="22,18">
+  <Grid.RowDefinitions>
+   <RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/>
+  </Grid.RowDefinitions>
+  <StackPanel Margin="0,0,0,14">
+   <DockPanel>
+    <TextBlock x:Name="StepNumber" DockPanel.Dock="Right" Foreground="{DynamicResource Muted}"
+               Margin="12,0,0,0" VerticalAlignment="Center"/>
+    <TextBlock x:Name="Heading" FontSize="{DynamicResource HeadingSize}" FontWeight="SemiBold"
+               AutomationProperties.HeadingLevel="Level1" TextWrapping="Wrap" Text="Fix match"/>
+   </DockPanel>
+   <TextBlock x:Name="Context" Margin="0,5,0,0" Foreground="{DynamicResource Muted}"
+              TextTrimming="CharacterEllipsis" ToolTip="{Binding Text,RelativeSource={RelativeSource Self}}"/>
+  </StackPanel>
+  <Grid x:Name="Body" Grid.Row="1">
+   <Grid.RowDefinitions>
+    <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition/>
+   </Grid.RowDefinitions>
+   <StackPanel x:Name="SearchPanel" Visibility="Collapsed">
+    <UniformGrid Rows="1">
+     <StackPanel Margin="0,0,10,0">
+      <Label Content="_Artist" Target="{Binding ElementName=ArtistInput}"/>
+      <TextBox x:Name="ArtistInput" AutomationProperties.Name="Artist"/>
+     </StackPanel>
+     <StackPanel Margin="0,0,10,0">
+      <Label Content="_Track" Target="{Binding ElementName=TitleInput}"/>
+      <TextBox x:Name="TitleInput" AutomationProperties.Name="Track"/>
+     </StackPanel>
+     <StackPanel>
+      <Label Content="_Release (optional)" Target="{Binding ElementName=AlbumInput}"/>
+      <TextBox x:Name="AlbumInput" AutomationProperties.Name="Release (optional)"/>
+     </StackPanel>
+    </UniformGrid>
+    <TextBlock x:Name="Privacy" Text="Only “Search MusicBrainz” sends the text above to MusicBrainz. No files or paths are shared."
+               TextWrapping="Wrap" Margin="0,9,0,6" Foreground="{DynamicResource Muted}"/>
+    <WrapPanel Margin="-2,0,0,10">
+     <Button x:Name="PlexSearch" Content="Search Plex" Style="{DynamicResource BrowseButton}" IsDefault="True"/>
+     <Button x:Name="ExternalSearch" Content="Search MusicBrainz" Style="{DynamicResource BrowseButton}"
+             AutomationProperties.HelpText="{Binding Text,ElementName=Privacy}"/>
+    </WrapPanel>
+   </StackPanel>
+   <TextBlock x:Name="Hint" Grid.Row="1" FontWeight="SemiBold" Margin="0,0,0,9" TextWrapping="Wrap"/>
+   <Border Grid.Row="2" Background="{DynamicResource Paper}" CornerRadius="8"
+           BorderThickness="1" BorderBrush="{DynamicResource Line}" Padding="4">
+    <Grid>
+     <ListBox x:Name="Results" Background="Transparent" BorderThickness="0"
+              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+              ScrollViewer.VerticalScrollBarVisibility="Auto" Visibility="Collapsed"/>
+     <ScrollViewer x:Name="ReviewScroll" VerticalScrollBarVisibility="Auto" Visibility="Collapsed"
+                   HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="Match details">
+      <StackPanel x:Name="Details" Margin="10,0"/>
+     </ScrollViewer>
+    </Grid>
+   </Border>
+  </Grid>
+  <StackPanel Grid.Row="2" Margin="0,10,0,0">
+   <ProgressBar x:Name="Progress" Height="3" Foreground="{DynamicResource Accent}"
+                Visibility="Hidden" AutomationProperties.Name="Working"/>
+   <ScrollViewer MaxHeight="70" VerticalScrollBarVisibility="Auto" Focusable="False">
+    <TextBlock x:Name="Status" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+   </ScrollViewer>
+    <CheckBox x:Name="NotifyPlex" Margin="0,6,0,2" Visibility="Collapsed" IsChecked="True"
+              AutomationProperties.Name="Ask Plex to update affected folders"
+              AutomationProperties.HelpText="Only the affected albums or tracks, not the whole library.">
+     <StackPanel>
+      <TextBlock Text="Ask Plex to update affected folders" TextWrapping="Wrap"/>
+      <TextBlock Text="Only the affected albums or tracks, not the whole library."
+                 Foreground="{DynamicResource Muted}" TextWrapping="Wrap" Margin="0,2,0,0"/>
+     </StackPanel>
+    </CheckBox>
+    <CheckBox x:Name="Consent" Margin="0,5" Visibility="Collapsed"/>
+   <WrapPanel HorizontalAlignment="Right" Margin="0,8,-2,0">
+    <Button x:Name="Back" Content="Back" Style="{DynamicResource BrowseButton}" Visibility="Collapsed"/>
+    <Button x:Name="Cancel" Content="Cancel" Style="{DynamicResource BrowseButton}" MinWidth="74"/>
+    <Button x:Name="Next" Style="{DynamicResource BrowseButton}" FontWeight="SemiBold" Visibility="Collapsed"/>
+   </WrapPanel>
+  </StackPanel>
+ </Grid>
+</Window>

@@ -107,20 +107,22 @@ internal static class Program
             library.ArtistIndexProgress = (done,total) => window.SendWebMessage($"artist-index:{done}/{total}");
             library.BrowseChanges = () => window.SendWebMessage("library-changes");
             library.ImportProgress = text => window.SendWebMessage("import-progress:" + text);
-            bool menuTestStarted=false,glassTestStarted=false;
+            bool settingsOpened=false;
             window.RegisterWebMessageReceivedHandler((_,message) =>
             {
                 if (!OperatingSystem.IsMacOS()) return;
                 if (message.StartsWith("playback-glass:",StringComparison.Ordinal)) {window.Invoke(()=>MacTitleBar.LayoutPlaybackGlass(message[15..]));return;}
-                if (message.StartsWith("menus:",StringComparison.Ordinal)) {window.Invoke(()=>MacTitleBar.InstallMenus(window,message[6..]));return;}
-                if (message.StartsWith("checks:",StringComparison.Ordinal)) {window.Invoke(()=>{
-                    MacTitleBar.MenuChecks(message[7..]);
-                    if(checkWindow && !menuTestStarted)
-                    {
-                        menuTestStarted=true;
-                        if(MacTitleBar.CheckMenusAndSelectTheme()) Console.WriteLine("Native menus ready");
-                    }
+                if (message.StartsWith("menus:",StringComparison.Ordinal)) {window.Invoke(()=>{
+                    MacTitleBar.InstallMenus(window,message[6..]);
+                    if(checkWindow && MacTitleBar.CheckMenusAndOpenSettings()) Console.WriteLine("Native menus ready");
                 });return;}
+                if(checkWindow && message=="settings-open")
+                {
+                    settingsOpened=true;
+                    window.Invoke(()=>MacTitleBar.CheckSettingsDialog());
+                    return;
+                }
+                if(checkWindow && message=="settings-verified") {Console.WriteLine("Settings dialog verified");return;}
                 if(message is "head-close" or "head-minimize"){window.Invoke(()=>MacTitleBar.HeadWindowAction(message=="head-close"));return;}
                 if(message.StartsWith("head-drawers:",StringComparison.Ordinal)){
                     var widths=message[13..].Split(',');
@@ -129,7 +131,7 @@ internal static class Program
                         window.Invoke(()=>MacTitleBar.SetDrawers(left,right));
                     return;
                 }
-                if(message=="head-drag"){window.Invoke(MacTitleBar.DragHead);return;}
+                if(message=="head-drag"){window.Invoke(MacTitleBar.DragLimeWindow);return;}
                 bool headOnly=message.StartsWith("head:",StringComparison.Ordinal);
                 bool webReduced=message.StartsWith("muted:",StringComparison.Ordinal);
                 bool glass=webReduced || message.StartsWith("glass:",StringComparison.Ordinal);
@@ -142,13 +144,7 @@ internal static class Program
                     if (applied && checkWindow)
                     {
                         Console.WriteLine("Window theme applied");
-                        if(menuTestStarted && theme.Name==ThemeCatalog.Clicktunes && !glassTestStarted)
-                        {
-                            Console.WriteLine("Native theme action applied");
-                            glassTestStarted=true;
-                            MacTitleBar.CheckGlassAction();
-                        }
-                        if(glassTestStarted && active) Console.WriteLine("Native glass applied");
+                        if(settingsOpened && theme.Name==ThemeCatalog.Clicktunes && active) Console.WriteLine("Native glass applied");
                     }
                 });
             });

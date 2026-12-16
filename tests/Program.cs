@@ -157,6 +157,45 @@ try
         "Plex on Windows keeps the album and disc folder on an artist move");
     Check(Mapping.SmbUri("smb://nas/Media/Music%20Library").Segments.Length == 3,
         "SMB settings accept a music folder within a share");
+    const string libraryRoot = @"\\NAS\Media Library\Music #1\100% Hits";
+    var network = SmbFolder.FromRoot(libraryRoot + "\\")!;
+    Check(network.Volume.AbsoluteUri == "smb://nas/Media%20Library" &&
+        network.Address.AbsoluteUri == "smb://nas/Media%20Library/Music%20%231/100%25%20Hits",
+        "UNC inference mounts only the export and escapes nested folder names once");
+    Check(network.WindowsPath().Equals(libraryRoot,StringComparison.OrdinalIgnoreCase) &&
+        SmbFolder.FromRoot("//nas/Music/Albums")!.WindowsPath() == @"\\nas\Music\Albums",
+        "Windows resolves UNC and slash-separated network roots without another share address");
+    Check(network.IsVolume(new Uri("smb://listener@NAS/Media%20Library/")) &&
+        network.IsVolume(new Uri("smb://nas:445/Media%20Library")) &&
+        !network.IsVolume(new Uri("smb://other/Media%20Library")) &&
+        !network.IsVolume(new Uri("smb://nas/Media")) &&
+        !network.IsVolume(new Uri("smb://nas:8445/Media%20Library")),
+        "Finder mount reuse requires the same SMB host, port and share, not just a volume name");
+    Check(network.CanAutoConnect(true) && !network.CanAutoConnect(false) &&
+        SmbFolder.FromRoot(@"\\192.168.1.50\Music")!.CanAutoConnect(true) &&
+        !SmbFolder.FromRoot(@"\\203.0.113.1\Music")!.CanAutoConnect(true) &&
+        !SmbFolder.FromRoot("smb://nas:8445/Music")!.CanAutoConnect(true),
+        "automatic network sign-in is limited to owned libraries and local SMB targets");
+    Check(SmbFolder.FromRoot("/volume1/Music")==null && SmbFolder.FromRoot(@"D:\Music")==null,
+        "server-local volumes and drives are not SMB addresses");
+    foreach (var bad in new[]{@"\\?\UNC\nas\Music",@"\\.\Music",@"\\nas\Media\..\Other", @"\\nas\Music/Other",
+        "smb://user:pass@nas/Music","smb://nas/Music/%2e%2e/Other","smb://nas/Music/a%2fb","smb://nas/Music/a%5cb"})
+        Reject(()=>SmbFolder.FromRoot(bad),"reject unsafe network roots before mounting");
+    var mount = dir.CreateSubdirectory("mounted-share");
+    var nested = mount.CreateSubdirectory(Path.Combine("Music #1","100% Hits"));
+    File.WriteAllBytes(Path.Combine(nested.FullName,"1.flac"),new byte[12345]);
+    var inferred = network.AtMount(libraryRoot,mount.FullName);
+    var networkSong = track with {Parts=[track.Parts[0] with {File=libraryRoot+@"\1.flac"}]};
+    Check(inferred.MapsRoot(libraryRoot.ToLowerInvariant()+"\\") && inferred.Share==nested.FullName &&
+        ShareDiscovery.Matches(inferred,[networkSong]) && inferred.ServerPath("Artist","1.flac")==libraryRoot+@"\Artist\1.flac",
+        "verify selected files inside the nested mount and keep the Plex folder for destinations");
+    var urlMap = new Mapping("smb://nas/Music",nested.FullName);
+    var urlSong = urlMap.ServerPath("Band A","Track #1.flac");
+    Check(urlSong=="smb://nas/Music/Band%20A/Track%20%231.flac" &&
+        urlMap.Parts(urlSong).SequenceEqual(["Band A","Track #1.flac"]) &&
+        urlMap.Renamed(urlSong,"New song.flac")=="smb://nas/Music/Band%20A/New%20song.flac",
+        "SMB URLs round-trip local filenames in renames and moves");
+    Reject(()=>urlMap.Parts("smb://nas/Music/%2e%2e/song.flac"),"reject traversal in SMB file URLs");
     try
     {
         Mapping.SmbUri("smb://user:password@nas/Music");
@@ -238,6 +277,11 @@ try
         "FTS update removes old words"
     );
     var other = scope with { Server = "other" };
+    store.SetFavorite(scope,track.Id,true);
+    Check(new Store(dir.FullName).IsFavorite(scope,track.Id) && !store.IsFavorite(other,track.Id),
+        "inspector favorites persist without crossing Plex accounts or servers");
+    store.SetFavorite(scope,track.Id,false);
+    Check(!store.IsFavorite(scope,track.Id), "remove a favorite without changing the recording");
     var history = scope with { Library = "history" };
     var firstChange = new Change(track,"Title","","","first","second");
     store.Remember(history,"batch","Rename",firstChange);
@@ -443,6 +487,24 @@ try
                 Check((await lib.Stations(null)).Count == 0, "unavailable library station");
             if (scenario == "multi")
             {
+                using var cache = new QueueAudioCache();
+                await cache.WarmAsync(mock, demo, null, ["1", "2", "3", "4"]);
+                Check(cache.Take(mock,demo,null,"1") == null && cache.Take(mock,demo,null,"4") == null,
+                    "skip ambiguous recordings and limit playback lookahead to three queue slots");
+                Check(cache.Take(mock,demo with { Library = "2" },null,"2") == null &&
+                    cache.Take(api,demo,null,"2") == null, "never share cached audio across libraries or logins");
+                var hit = cache.Take(mock,demo,null,"2");
+                Check(hit?.Track?.Id == "2" && hit.Bytes.Length == hit.Track.Parts.Single().Size &&
+                    hit.Bytes.AsSpan(0,4).SequenceEqual("RIFF"u8) && cache.Take(mock,demo,null,"2") == null,
+                    "transfer the complete next track and metadata to playback only once");
+                await cache.WarmAsync(mock,demo,null,["4"]);
+                Check(cache.Take(mock,demo,null,"3") == null && cache.Take(mock,demo,null,"4") != null,
+                    "queue replacement drops stale audio and fills the new window");
+                var pending = cache.WarmAsync(mock,demo,null,["2","3"]);
+                cache.Clear();
+                await pending;
+                Check(cache.Take(mock,demo,null,"2") == null && cache.Take(mock,demo,null,"3") == null,
+                    "cancel queued reads on stop without publishing late audio");
                 var delete = new Deletion(mock, demo, true);
                 var review = await delete.Review("1");
                 Check(
@@ -489,6 +551,14 @@ try
             "verified disposable fixture identity"
         );
         var library = new Library(api, scope);
+        await MatchCatalogChecks.Run(library, Check);
+        var inspected = await library.InspectorTrack("2",default);
+        Check(inspected.Thumb == "/library/metadata/a/thumb/1" && inspected.Album == "Room Tapes",
+            "inspector resolves full album art when the track has no thumbnail");
+        Check(await store.LyricsAsync(scope,"2",api,null,default) == "Test verse\nSecond line" &&
+            await store.LyricsAsync(scope,"1",api,null,default) == "" &&
+            await store.LyricsAsync(scope with {Library="wrong"},"2",api,null,default) == "",
+            "read real Plex lyrics only for the selected library and handle missing lyrics");
         var importFolder = dir.CreateSubdirectory("import").FullName;
         var sourceFile = Path.Combine(dir.FullName, "New track.wav");
         await using (var sample = File.Create(sourceFile)) await api.CopyOriginal("/parts/2", sample, default);
@@ -496,6 +566,7 @@ try
         {
             file.Tag.AlbumArtists = ["The Band"];
             file.Tag.Album = "Live/Session";
+            file.Tag.Lyrics = "Local test verse";
             file.Save();
         }
         var localStore = new Store(Path.Combine(dir.FullName,"device"), useCatalog:false);
@@ -518,6 +589,9 @@ try
         var localArtist=MusicCredit.For(firstLocal,"artist")!;
         Check(localStore.LocalArtistReleases(localArtist,default).Popular.Length==0,"an unplayed local artist has no invented popularity");
         localStore.RecordLocalPlay(firstLocal.Id);
+        Check(localStore.LocalPlays(firstLocal.Id)==1 && localStore.LocalPlays(guest.Id)==0 &&
+            await localStore.LyricsAsync(scope,firstLocal.Id,null,null,default)=="Local test verse",
+            "read local play counts and embedded lyrics without a server");
         var overview=localStore.LocalArtistReleases(localArtist,default);
         Check(overview.Popular.SequenceEqual([firstLocal.Id]) && overview.Releases.Single().Id==firstLocal.AlbumId,
             "local artist overview uses device plays and release identity");
@@ -663,7 +737,7 @@ try
         var nextOrder=library.ShuffleOrder(new Store(dir.FullName,useCatalog:false),"pair",pair);
         Check(nextOrder.SequenceEqual(firstOrder.Reverse()),"a two-track shuffle remembers its opener across sessions");
         var shuffledRadio=await library.ShuffleRadio(store,await library.RadioStations());
-        Check(shuffledRadio.Queue.Items("Metadata").Any(),"shuffle radio starts a playable Plex station");
+        Check(shuffledRadio.Queue.Items("Metadata").Count()==store.GeneratedTrackCount,"shuffle radio fills the requested queue before shuffling");
         var browser=new PlaylistBrowser(library,"fixture-ranges");
         var window=await browser.Read(128);
         Check(window.Total==137 && window.Tracks.Count==9 && window.Tracks[0].PlaylistItem=="129","jump directly to a distant playlist entry");
@@ -769,7 +843,8 @@ try
         var offers = await library.RadioStations();
         var genre = offers.Single(o=>o.Name=="Genre Radio");
         var jazz = (await library.RadioChoices(genre,store)).Single();
-        Check((await library.StartRadio(genre,[jazz.Id],store)).Items("Metadata").Any(), "server-advertised genre starts a filtered queue");
+        Check((await library.StartRadio(genre,[jazz.Id],store)).Items("Metadata").Count()==Math.Min(12,fixtureCount),
+            "a finite genre station stops when Plex runs out of matches");
         var builder = offers.Single(o=>o.Name=="Album Mix Builder");
         var albums = await library.RadioChoices(builder,store);
         var mixed = (await library.StartRadio(builder,albums.Select(a=>a.Id).ToList(),store)).Items("Metadata").Select(Track.Read).ToArray();
@@ -777,6 +852,15 @@ try
             "Plex mix queue preserves interleaved seed recordings");
         var queue = await library.StationQueue(station.Str("key"));
         var firstBatch = queue.Items("Metadata").Select(Track.Read).ToArray();
+        foreach (var size in new[] {25,50,75,100})
+        {
+            store.GeneratedTrackCount=size;
+            var generated=await library.StartRadio(offers.First(s=>s.Kind=="station"),[],store);
+            Check(generated.Items("Metadata").Select(t=>t.Str("playQueueItemID"))
+                .SequenceEqual(Enumerable.Range(1,size).Select(n=>n.ToString())),
+                $"radio starts with {size} queue entries across overlapping Plex windows");
+        }
+        store.GeneratedTrackCount=50;
         var more = await library.ContinueQueue(queue.Str("playQueueID"), firstBatch[^1].QueueItem);
         Check(
             firstBatch.Select(x => x.Id).Distinct().Count() < firstBatch.Length
@@ -904,6 +988,10 @@ try
     File.WriteAllText(temporary, "verified edited copy");
     string digest = Replacement.Digest(original);
     var journal = new Replacement(store, scope, "fixture");
+    Reject(() => journal.Commit(original,digest,temporary,"change",approvedResult:digest),
+        "staged bytes must match the approved test edit before replacing a file");
+    Check(Replacement.Digest(original)==digest && !File.Exists(temporary+".bak") && store.Get(scope.Key,"write/fixture")==null,
+        "an unexpected edit leaves the source and journal untouched");
     Reject(
         () =>
             journal.Commit(original, digest, temporary, "change", (a, b, c) =>
@@ -926,11 +1014,45 @@ try
             && Replacement.Digest(temporary + ".bak") == digest,
         "reopened journal verifies completed half and original backup"
     );
+    File.WriteAllText(temporary+".bak","damaged backup");
+    Reject(()=>journal.Reconcile(original,"change"),"lost replacement reply cannot hide a damaged backup");
     File.WriteAllText(original, "external edit");
     Reject(
         () => journal.Reconcile(original, "change"),
         "external edit after disconnect needs review"
     );
+    {
+        var from=Path.Combine(dir.FullName,"move-source.flac");
+        var to=Path.Combine(dir.FullName,"move-destination.flac");
+        File.WriteAllText(from,"edited");
+        string expected=Replacement.Digest(from);
+        Reject(()=>Replacement.MoveVerified(from,to,expected,(_,_)=>throw new IOException("offline")),
+            "disconnect before move is not success");
+        Check(Replacement.Digest(from)==expected && Replacement.Missing(to),"unapplied move retains original bytes");
+        void Uncertain(Action<string,string> move,string label)
+        {
+            try { Replacement.MoveVerified(from,to,expected,move); }
+            catch (UnverifiedMoveException ex) when (ex.Message.Contains(from) && ex.Message.Contains(to))
+            {
+                Check(true,label);
+                return;
+            }
+            throw new Exception(label);
+        }
+        Uncertain(File.Copy,"a matching copy with the old path still present needs review");
+        Check(File.Exists(from) && File.Exists(to),"ambiguous duplicates are left untouched");
+        File.Delete(to);
+        Uncertain((a,b)=>{ File.Move(a,b); File.WriteAllText(b,"broken"); },
+            "same-size corruption at the final path is caught after a successful rename");
+        File.Delete(to);
+        File.WriteAllText(from,"edited");
+        int attempts=0;
+        Replacement.MoveVerified(from,to,expected,(a,b)=>{
+            attempts++; File.Move(a,b); throw new IOException("lost acknowledgement");
+        });
+        Check(attempts==1 && Replacement.Missing(from) && Replacement.Digest(to)==expected,
+            "lost move acknowledgement verified without repeating the rename");
+    }
     if (args.Contains("--smb-fixture"))
     {
         if (!OperatingSystem.IsWindows())

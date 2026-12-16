@@ -4,21 +4,22 @@ using Windows.Storage.Streams;
 namespace Mixamp;
 
 // The stock managed stream adapter omits CloneStream and GetInputStreamAt.
-// Each decoder reader needs its own cursor and bounded range window.
+// Each decoder reader needs its own cursor, including over shared cached bytes.
 sealed class RangeAccess : IRandomAccessStream
 {
-    readonly Plex server;
-    readonly string key;
-    readonly long length;
-    readonly RangeStream cursor;
+    readonly Func<Stream> open;
+    readonly Stream cursor;
     readonly IInputStream input;
 
     public RangeAccess(Plex server, string key, long length)
+        : this(() => new RangeStream(server, key, length)) { }
+
+    public RangeAccess(byte[] bytes) : this(() => new MemoryStream(bytes, writable: false)) { }
+
+    RangeAccess(Func<Stream> open)
     {
-        this.server = server;
-        this.key = key;
-        this.length = length;
-        cursor = new RangeStream(server, key, length);
+        this.open = open;
+        cursor = open();
         input = cursor.AsInputStream();
     }
 
@@ -27,16 +28,20 @@ sealed class RangeAccess : IRandomAccessStream
     public ulong Position => (ulong)cursor.Position;
     public ulong Size
     {
-        get => (ulong)length;
+        get => (ulong)cursor.Length;
         set => throw new NotSupportedException();
     }
 
     public void Seek(ulong position) => cursor.Position = checked((long)position);
 
-    public IRandomAccessStream CloneStream() => new RangeAccess(server, key, length);
+    public IRandomAccessStream CloneStream() => new RangeAccess(open);
 
-    public IInputStream GetInputStreamAt(ulong position) =>
-        new RangeStream(server, key, length) { Position = checked((long)position) }.AsInputStream();
+    public IInputStream GetInputStreamAt(ulong position)
+    {
+        var stream = open();
+        stream.Position = checked((long)position);
+        return stream.AsInputStream();
+    }
 
     public IAsyncOperationWithProgress<IBuffer, uint> ReadAsync(
         IBuffer buffer,

@@ -74,6 +74,7 @@ internal static partial class MacTitleBar
             SetBool(window, sel_registerName("setTitlebarAppearsTransparent:"), 1);
             SetObject(window, sel_registerName("setTitlebarSeparatorStyle:"), 1); // NSTitlebarSeparatorStyleNone
             if(headOnly)SetHeadWindow(window,web,true);
+            SetLimeDragWindow(theme.Name=="LimeWireframe" ? window : 0);
             return true;
         }
         if(checkWindow) Console.WriteLine("Mixamp window with its WKWebView was unavailable");
@@ -158,12 +159,53 @@ internal static partial class MacTitleBar
         else SetObject(headWindow,sel_registerName("miniaturize:"),0);
     }
 
-    public static void DragHead()
+    // WKWebView decides whether the clicked surface is draggable asynchronously.
+    // NSApp.currentEvent may already be a drag by then. AppKit requires the
+    // original left mouse-down, so keep it only for this window's current press.
+    static nint limeWindow, dragMonitor, limePress;
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate nint MouseHandler(nint block,nint evt);
+    static readonly MouseHandler rememberPress=(_,evt)=>{
+        SendVoid(limePress,sel_registerName("release"));
+        limePress=Get(evt,sel_registerName("type"))==1 && Get(evt,sel_registerName("window"))==limeWindow
+            ? Get(evt,sel_registerName("retain")) : 0;
+        return evt;
+    };
+
+    // A capture-free Objective-C block. NSEvent copies the stack block; the
+    // descriptor and callback must outlive that copy.
+    [StructLayout(LayoutKind.Sequential)]
+    readonly record struct EventBlock(nint Isa,int Flags,int Reserved,nint Invoke,nint Descriptor);
+    [DllImport(ObjC,EntryPoint="objc_msgSend")]
+    static extern nint AddMonitor(nint cls,nint selector,nuint mask,in EventBlock block);
+    static nint blockDescriptor;
+    static void SetLimeDragWindow(nint window)
     {
-        if(headWindow==0)return;
-        var app=Get(objc_getClass("NSApplication"),sel_registerName("sharedApplication"));
-        var evt=Get(app,sel_registerName("currentEvent"));
-        if(evt!=0 && Get(evt,sel_registerName("type"))==1)
-            SetObject(headWindow,sel_registerName("performWindowDragWithEvent:"),evt);
+        if(window==limeWindow)return;
+        var events=objc_getClass("NSEvent");
+        if(dragMonitor!=0)SetObject(events,sel_registerName("removeMonitor:"),dragMonitor);
+        SendVoid(limePress,sel_registerName("release"));
+        limePress=dragMonitor=0;
+        limeWindow=window;
+        if(window==0)return;
+        if(blockDescriptor==0)
+        {
+            blockDescriptor=System.Runtime.CompilerServices.RuntimeHelpers.AllocateTypeAssociatedMemory(typeof(MacTitleBar),2*IntPtr.Size);
+            Marshal.WriteIntPtr(blockDescriptor,0,0);
+            Marshal.WriteIntPtr(blockDescriptor,IntPtr.Size,Marshal.SizeOf<EventBlock>());
+        }
+        var stackBlock=NativeLibrary.GetExport(NativeLibrary.GetMainProgramHandle(),"_NSConcreteStackBlock");
+        var handler=new EventBlock(stackBlock,0,0,Marshal.GetFunctionPointerForDelegate(rememberPress),blockDescriptor);
+        const nuint leftDownAndUp=(1<<1)|(1<<2);
+        dragMonitor=AddMonitor(events,sel_registerName("addLocalMonitorForEventsMatchingMask:handler:"),leftDownAndUp,handler);
+    }
+
+    public static void DragLimeWindow()
+    {
+        var evt=limePress;
+        if(evt==0)return;
+        limePress=0;
+        SetObject(limeWindow,sel_registerName("performWindowDragWithEvent:"),evt);
+        SendVoid(evt,sel_registerName("release"));
     }
 }

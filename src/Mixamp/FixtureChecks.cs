@@ -270,114 +270,58 @@ public partial class MainWindow
         try
         {
             Directory.CreateDirectory(destination);
-            var appearance = Menus.Items.OfType<MenuItem>().Single(m => Equals(m.Header, "_Settings"));
-            string MenuState(MenuItem item)
+            Activate();
+            var mixamp = Menus.Items.OfType<MenuItem>().Single(m => Equals(m.Header, "_Mixamp"));
+            if (Menus.Items.OfType<MenuItem>().Any(m => Equals(m.Header, "_Settings")) ||
+                !mixamp.Items.OfType<MenuItem>().Any(m => Equals(m.Header, "Check for Updates…")))
+                throw new IOException("Settings and Check for Updates must be in Mixamp.");
+            await CheckMenuTheme(mixamp);
+            var command = mixamp.Items.OfType<MenuItem>().Single(m => Equals(m.Header, "_Settings…"));
+            // The click runs a modal dispatcher loop. Inspect the real window and close it even if a check fails.
+            var inspect = Dispatcher.InvokeAsync(() =>
             {
-                var source = System.Windows.PresentationSource.FromVisual(item);
-                var popup = item.Template.FindName("PART_Popup", item) as System.Windows.Controls.Primitives.Popup;
-                return $"{item.Header}: loaded={item.IsLoaded}, visible={item.IsVisible}, source={source?.GetType().Name ?? "null"}, open={item.IsSubmenuOpen}, role={item.Role}, popup={popup?.IsOpen.ToString() ?? "null"}, arrow={(item.Template.FindName("arrow", item) as System.Windows.Shapes.Path)?.Visibility.ToString() ?? "null"}";
-            }
-            void Expand(MenuItem item)
-            {
-                var peer = new System.Windows.Automation.Peers.MenuItemAutomationPeer(item);
-                ((System.Windows.Automation.Provider.IExpandCollapseProvider)peer.GetPattern(
-                    System.Windows.Automation.Peers.PatternInterface.ExpandCollapse)!).Expand();
-            }
-            bool activated = Activate();
-            bool capture = System.Windows.Input.Mouse.Capture(Menus, System.Windows.Input.CaptureMode.SubTree);
-            string preflight = $"activate={activated}, IsActive={IsActive}, loaded={IsLoaded}, menusEnabled={Menus.IsEnabled}, menusVisible={Menus.IsVisible}, source={System.Windows.PresentationSource.FromVisual(Menus)?.GetType().Name ?? "null"}, capture={capture}, captured={System.Windows.Input.Mouse.Captured?.GetType().Name ?? "null"}";
-            if (!capture)
-                throw new IOException("Appearance smoke could not capture menu input: " + preflight);
-            async Task Invoke(MenuItem item)
-            {
-                var peer = new System.Windows.Automation.Peers.MenuItemAutomationPeer(item);
-                ((System.Windows.Automation.Provider.IInvokeProvider)peer.GetPattern(
-                    System.Windows.Automation.Peers.PatternInterface.Invoke)!).Invoke();
-                await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-            }
-            Expand(appearance);
-            await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-            if (!appearance.IsSubmenuOpen)
-                throw new IOException($"Settings did not open after automation expansion; {preflight}; {MenuState(appearance)}");
-            Expand(themeMenu);
-            await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-            foreach (var option in themeMenu.Items.Cast<MenuItem>())
-            {
-                if (!appearance.IsSubmenuOpen) Expand(appearance);
-                if (!themeMenu.IsSubmenuOpen) Expand(themeMenu);
-                await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-                if (option.Items.Count > 0 && (option.IsCheckable || option.Role != MenuItemRole.SubmenuHeader))
-                    throw new IOException("Clicktunes must open as a submenu, not a checkable leaf.");
-                if (option.Items.Count == 0)
+                var dialog = OwnedWindows.OfType<SettingsWindow>().Single(w => w.IsVisible);
+                try
                 {
-                    await Invoke(option);
-                }
-                else
-                {
-                    Expand(option);
-                    await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-                    if (!appearance.IsSubmenuOpen || !themeMenu.IsSubmenuOpen)
-                        throw new IOException($"Menu ancestor closed while opening {option.Header}; {preflight}; {MenuState(appearance)}; {MenuState(themeMenu)}; captured={System.Windows.Input.Mouse.Captured?.GetType().Name ?? "null"}");
-                    var popup = option.Template.FindName("PART_Popup", option) as System.Windows.Controls.Primitives.Popup;
-                    if (!option.IsSubmenuOpen || popup?.IsOpen != true ||
-                        option.Template.FindName("arrow", option) is not System.Windows.Shapes.Path { Visibility: Visibility.Visible } ||
-                        option.Items.Cast<MenuItem>().Any(m => m.Role != MenuItemRole.SubmenuItem))
-                        throw new IOException($"Clicktunes color choices were not reachable in its submenu. {preflight}; captured={System.Windows.Input.Mouse.Captured?.GetType().Name ?? "null"}; {MenuState(appearance)}; {MenuState(themeMenu)}; {MenuState(option)}; children={string.Join(",", option.Items.Cast<MenuItem>().Select(m => $"{m.Header}:{m.Role}/loaded={m.IsLoaded}/visible={m.IsVisible}/source={System.Windows.PresentationSource.FromVisual(m)?.GetType().Name ?? "null"}"))}.");
-                    if (option.Header.Equals(ThemeCatalog.Clicktunes))
+                    if (Dialogs.Owner != dialog || !dialog.ThemeChoice.IsVisible || !dialog.ThemeChoice.Items.Cast<PlayerTheme>().SequenceEqual(ThemeCatalog.All) ||
+                        !dialog.AccentChoice.Items.Cast<SelectionAccent>().SequenceEqual(ThemeCatalog.ClicktunesAccents))
+                        throw new IOException("Settings did not offer all themes and accents.");
+                    foreach (var option in ThemeCatalog.All)
                     {
-                        var popupContent = (FrameworkElement)popup!.Child;
-                        var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(
-                            (int)Math.Ceiling(popupContent.ActualWidth), (int)Math.Ceiling(popupContent.ActualHeight),
-                            96, 96, PixelFormats.Pbgra32);
-                        bitmap.Render(popupContent);
-                        var png = new System.Windows.Media.Imaging.PngBitmapEncoder();
-                        png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
-                        using var output = File.Create(Path.Combine(destination, "appearance-clicktunes-menu.png"));
-                        png.Save(output);
+                        dialog.ThemeChoice.SelectedItem = option;
+                        dialog.UpdateLayout();
+                        bool clicktunes = option.Name is ThemeCatalog.Clicktunes or ThemeCatalog.ClicktunesDark;
+                        if (dialog.AccentChoice.IsVisible != clicktunes || theme != option.Name ||
+                            vm.Store.Get("installation", "theme") != theme || !Equals(dialog.Background, FindResource("Side")))
+                            throw new IOException("Settings did not follow the selected theme: " + option.Name);
+                        if (!clicktunes) continue;
+                        foreach (var color in ThemeCatalog.ClicktunesAccents.Reverse())
+                        {
+                            dialog.AccentChoice.SelectedItem = color;
+                            if (clicktunesAccent != color || vm.Store.Get("installation", "clicktunesAccent") != color.Name)
+                                throw new IOException("Settings did not save the Clicktunes accent: " + color.Name);
+                            if (!SystemParameters.HighContrast &&
+                                (FindResource("NavSelection") is not SolidColorBrush fill || fill.Color != Paint(color.Top).Color ||
+                                 FindResource("NavSelectionText") is not SolidColorBrush text || text.Color != Paint(color.Text).Color))
+                                throw new IOException($"{theme} changed the {color.Name} selection colors.");
+                        }
                     }
-                    foreach (var color in option.Items.Cast<MenuItem>())
-                    {
-                        if (!appearance.IsSubmenuOpen) Expand(appearance);
-                        if (!themeMenu.IsSubmenuOpen) Expand(themeMenu);
-                        await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-                        Expand(option);
-                        await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-                        await Invoke(color);
-                        if (theme != (string)option.Header || !color.IsChecked ||
-                            option.Items.Cast<MenuItem>().Count(m => m.IsChecked) != 1 || !option.IsChecked ||
-                            themeMenu.Items.Cast<MenuItem>().Count(m => m.IsChecked) != 1 ||
-                            vm.Store.Get("installation", "clicktunesAccent") != (string)color.Header)
-                            throw new IOException($"Clicktunes color selection failed: theme={theme}, leaf={color.Header}, checked={color.IsChecked}, checkedLeaves={option.Items.Cast<MenuItem>().Count(m => m.IsChecked)}, parent={option.IsChecked}, parents={themeMenu.Items.Cast<MenuItem>().Count(m => m.IsChecked)}, saved={vm.Store.Get("installation", "clicktunesAccent")}.");
-                    }
-                    option.IsSubmenuOpen = false;
+                    dialog.ThemeChoice.SelectedValue = ThemeCatalog.Clicktunes;
+                    if (!Equals(dialog.AccentChoice.SelectedItem, clicktunesAccent) || !dialog.AccentChoice.IsVisible)
+                        throw new IOException("Returning to Clicktunes did not restore its selected accent.");
+                    dialog.UpdateLayout();
+                    var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(
+                        (int)dialog.ActualWidth, (int)dialog.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+                    bitmap.Render(dialog);
+                    var png = new System.Windows.Media.Imaging.PngBitmapEncoder();
+                    png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+                    using var output = File.Create(Path.Combine(destination, "appearance-settings.png"));
+                    png.Save(output);
                 }
-                if (theme != (string)option.Header || !option.IsChecked ||
-                    themeMenu.Items.Cast<MenuItem>().Count(m => m.IsChecked) != 1 ||
-                    vm.Store.Get("installation", "theme") != theme)
-                    throw new IOException($"Theme selection was not exclusive and persisted: selected={theme}, item={option.Header}, checked={option.IsChecked}, parents={themeMenu.Items.Cast<MenuItem>().Count(m => m.IsChecked)}, stored={vm.Store.Get("installation", "theme")}.");
-            }
-            var clicktunes = themeMenu.Items.Cast<MenuItem>().Single(m => Equals(m.Header, ThemeCatalog.Clicktunes));
-            if (!appearance.IsSubmenuOpen) Expand(appearance);
-            if (!themeMenu.IsSubmenuOpen) Expand(themeMenu);
-            await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-            await Invoke(themeMenu.Items.Cast<MenuItem>().Single(m => Equals(m.Header, "Silver Halide")));
-            if (clicktunes.Items.Cast<MenuItem>().Any(m => m.IsChecked))
-                throw new IOException("Inactive Clicktunes accent remained checked.");
-            var restoredAccent = clicktunes.Items.Cast<MenuItem>().First();
-            if (!appearance.IsSubmenuOpen) Expand(appearance);
-            if (!themeMenu.IsSubmenuOpen) Expand(themeMenu);
-            await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-            Expand(clicktunes);
-            await Dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-            await Invoke(restoredAccent);
-            if (!clicktunes.IsChecked || clicktunes.Items.Cast<MenuItem>().Count(m => m.IsChecked) != 1 ||
-                themeMenu.Items.Cast<MenuItem>().Count(m => m.IsChecked) != 1 ||
-                vm.Store.Get("installation", "theme") != ThemeCatalog.Clicktunes ||
-                vm.Store.Get("installation", "clicktunesAccent") != (string)restoredAccent.Header)
-                throw new IOException("Returning to Clicktunes did not restore its selected accent.");
-            themeMenu.IsSubmenuOpen = false;
-            appearance.IsSubmenuOpen = false;
-            System.Windows.Input.Mouse.Capture(null);
+                finally { dialog.Close(); }
+            }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            command.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            await inspect;
             CoverToggle.IsEnabled = true;
             CoverArt.Source = new System.Windows.Media.DrawingImage(new System.Windows.Media.DrawingGroup
             {
@@ -517,13 +461,45 @@ public partial class MainWindow
             if (NavigationScroll.VerticalOffset != 0)
                 throw new IOException("Mouse wheel over playlists did not scroll back up.");
             NavigationScroll.Height = double.NaN;
+            UpdateLayout();
+            foreach (double y in new[] { 4, Body.ActualHeight / 2, Body.ActualHeight - 4 })
+            {
+                var point = new Point(RailWidth.ActualWidth - RailSplitter.ActualWidth / 2, y);
+                if (Body.InputHitTest(point) is not DependencyObject hit ||
+                    (hit != RailSplitter && !RailSplitter.IsAncestorOf(hit)))
+                    throw new IOException("Sources splitter did not span the full height of the pane.");
+            }
+            void PressSplitter(GridSplitter splitter, System.Windows.Input.Key key)
+            {
+                splitter.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+                    System.Windows.PresentationSource.FromVisual(this), 0, key)
+                    { RoutedEvent = System.Windows.Input.Keyboard.KeyDownEvent });
+                UpdateLayout();
+            }
+            double originalRailWidth = RailWidth.ActualWidth;
+            PressSplitter(RailSplitter, System.Windows.Input.Key.Right);
+            RailSplitter.RaiseEvent(new System.Windows.Controls.Primitives.DragCompletedEventArgs(0, 0, false));
+            if (RailWidth.ActualWidth <= originalRailWidth ||
+                !int.TryParse(vm.Store.Get("installation", "sidebarWidth"), out int savedRail) ||
+                Math.Abs(RailWidth.ActualWidth - savedRail) > 1)
+                throw new IOException("Sources splitter did not expand and save the pane width.");
+            PressSplitter(RailSplitter, System.Windows.Input.Key.Enter);
+            if (Math.Abs(RailWidth.ActualWidth - originalRailWidth) > 1)
+                throw new IOException("Sources splitter did not restore its default width.");
             ToggleDetails(this, new RoutedEventArgs());
             UpdateLayout();
             double originalDetailsWidth = DetailsWidth.ActualWidth;
-            DetailsSplitter.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
-                System.Windows.PresentationSource.FromVisual(this), 0, System.Windows.Input.Key.Left)
-                { RoutedEvent = System.Windows.Input.Keyboard.KeyDownEvent });
+            InspectorView.QueueTab.IsChecked = true;
             UpdateLayout();
+            if (!InspectorView.QueuePane.IsVisible || InspectorView.Details.IsVisible)
+                throw new IOException("The queue tab did not replace track details.");
+            InspectorView.LyricsTab.IsChecked = true;
+            UpdateLayout();
+            if (InspectorView.QueuePane.IsVisible || !InspectorView.LyricsTab.IsChecked.GetValueOrDefault())
+                throw new IOException("The lyrics tab did not replace the queue.");
+            InspectorView.DetailsTab.IsChecked = true;
+            UpdateLayout();
+            PressSplitter(DetailsSplitter, System.Windows.Input.Key.Left);
             if (!DetailsSplitter.IsVisible || DetailsWidth.ActualWidth <= originalDetailsWidth)
                 throw new IOException("Track details splitter did not resize the pane.");
             DetailsSplitter.RaiseEvent(new System.Windows.Controls.Primitives.DragCompletedEventArgs(0, 0, false));
@@ -540,9 +516,10 @@ public partial class MainWindow
             if(vm.SortColumn!=nameof(Track.Artist) || vm.Descending ||
                 Songs.Columns.Single(c=>ColumnKey(c)==nameof(Track.ArtistDisplay)).Visibility!=Visibility.Collapsed)
                 throw new IOException("Songs should open with album artist sorted A–Z.");
+            var settings = CreateSettings();
             foreach(var name in new[]{"Ubuntu","Barlow","Atkinson Hyperlegible Next"})
             {
-                fontMenu.Items.Cast<MenuItem>().Single(m=>Equals(m.Header,name)).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                settings.FontChoice.SelectedItem = settings.FontChoice.Items.Cast<KeyValuePair<string,string>>().Single(pair => pair.Value == name);
                 if(!new Typeface(FontFamily,FontStyles.Normal,FontWeights.Normal,FontStretches.Normal).TryGetGlyphTypeface(out var face)
                     || !face.FamilyNames.Values.Contains(name))
                     throw new IOException("The bundled font did not load: "+name);
@@ -559,6 +536,26 @@ public partial class MainWindow
             Songs.UpdateLayout();
             var header = FindChild<System.Windows.Controls.Primitives.DataGridColumnHeader>(Songs);
             var picker = header?.ContextMenu ?? throw new IOException("Column picker is missing.");
+            var artistHeader=VisualChildren<System.Windows.Controls.Primitives.DataGridColumnHeader>(Songs)
+                .First(h=>h.Column!=null && ColumnKey(h.Column)==nameof(Track.Artist));
+            if (!Songs.CanUserReorderColumns || !artistHeader.Column.CanUserReorder ||
+                new[]{"PART_LeftHeaderGripper","PART_RightHeaderGripper"}.Any(name=>
+                    artistHeader.Template.FindName(name,artistHeader) is not System.Windows.Controls.Primitives.Thumb {Width:>=24}))
+                throw new IOException("Column drag or the wide divider grips are missing.");
+            var titleHeader=VisualChildren<System.Windows.Controls.Primitives.DataGridColumnHeader>(Songs)
+                .First(h=>h.Column!=null && ColumnKey(h.Column)==nameof(Track.Title));
+            var titleColumn=titleHeader.Column;
+            var artistColumn=artistHeader.Column;
+            double center=titleColumn.ActualWidth/2;
+            if(ColumnDrop(titleHeader,center,new(center+9,5)).Target!=null ||
+                ColumnDrop(titleHeader,center,new(center+10,5)).Target!=artistColumn ||
+                ColumnDrop(artistHeader,40,new(30,5)).Target!=titleColumn ||
+                ColumnKey(ColumnDrop(titleHeader,center,new(titleColumn.ActualWidth+artistColumn.ActualWidth+13,5)).Target!)!=nameof(Track.Album))
+                throw new IOException("Column swaps should skip hidden columns and respond to short drags.");
+            if(ColumnDrop(titleHeader,center,new(center+20,5),90).Target!=null ||
+                ColumnDrop(artistHeader,40,new(20,5),90).Target!=null ||
+                ColumnDrop(titleHeader,center,new(center+95,titleHeader.ActualHeight+1),90).Target!=null)
+                throw new IOException("Returning a column or dropping outside the header should keep its original position.");
             var path = Songs.Columns.Single(c => c.SortMemberPath == nameof(Track.FilePath));
             var toggle = picker.Items.Cast<MenuItem>().Single(m => Equals(m.Header, path.Header));
             toggle.IsChecked = true;
@@ -573,56 +570,69 @@ public partial class MainWindow
             toggle.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             await vm.Sort(nameof(Track.Title));
             var libraryMenu = Menus.Items.OfType<MenuItem>().Single(m => Equals(m.Header,"_Library"));
-            var settings = Menus.Items.OfType<MenuItem>().Single(m => Equals(m.Header,"_Settings"));
-            var settingsItems = settings.Items.OfType<MenuItem>().ToArray();
             foreach (var command in new[] { "File access settings…", "Choose import folder…" })
             {
-                if (settingsItems.Single(m => Equals(m.CommandParameter, command)).Command != vm.Action ||
+                if (new[] { settings.FileAccess, settings.ImportFolder }.Single(m => Equals(m.CommandParameter, command)).Command != vm.Action ||
                     libraryMenu.Items.OfType<MenuItem>().Any(m => Equals(m.CommandParameter, command)))
                     throw new IOException($"{command} must use the library command from Settings only.");
             }
-            var equalizer = settingsItems.Single(m => Equals(m.Header, "Equalizer"));
-            if (!equalizer.Items.OfType<MenuItem>().Select(m => (string)m.Header)
-                    .SequenceEqual(ToneProfile.Modes.Append("Custom…")))
+            if (!settings.Equalizer.Items.Cast<string>().SequenceEqual(ToneProfile.Modes.Append("Custom…")))
                 throw new IOException("Settings did not expose all equalizer presets and the custom editor.");
-            var visualizer = settings.Items.OfType<MenuItem>().Single(m => Equals(m.Header, "Visualizer"));
+            foreach (bool apply in new[] { true, false })
+            {
+                var edit = Dispatcher.InvokeAsync(() =>
+                {
+                    var editor = OwnedWindows.OfType<Window>().Single(w => w.Title == "Custom equalizer");
+                    try
+                    {
+                        double bass = apply ? 1.5 : -1;
+                        VisualChildren<Slider>(editor).First().Value = bass;
+                        if (vm.EqMode != ToneProfile.Custom(bass, 0, 0))
+                            throw new IOException("The custom equalizer did not preview the new gain.");
+                    }
+                    finally { editor.DialogResult = apply; }
+                }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                if (apply) settings.Equalizer.SelectedItem = "Custom…";
+                else settings.EditEq.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                await edit;
+                if (settings.EditEq.Visibility != Visibility.Visible || vm.EqMode != ToneProfile.Custom(1.5, 0, 0) ||
+                    vm.Store.Get("installation", "customEq") != vm.EqMode)
+                    throw new IOException("The custom equalizer did not retain its applied gains.");
+            }
+            settings.Equalizer.SelectedItem = "Auto";
+            if (vm.EqMode != "Auto" || settings.EditEq.Visibility != Visibility.Collapsed)
+                throw new IOException("The equalizer did not return to Auto.");
+            static void ToggleSetting(CheckBox box, bool enabled)
+            {
+                box.IsChecked = enabled;
+                box.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+            }
             foreach (bool enabled in new[] { true, false })
             {
-                visualizer.IsChecked = enabled;
-                visualizer.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                ToggleSetting(settings.Visualizer, enabled);
+                ToggleSetting(settings.Glass, enabled);
+                ToggleSetting(settings.BoldText, enabled);
+                settings.UpdateChoice.SelectedIndex = enabled ? 0 : 1;
+                settings.SizeChoice.SelectedItem = enabled ? 115 : 100;
+                settings.Meter.SelectedItem = enabled ? VisualizerStyles.Off : VisualizerStyles.Pixels;
                 UpdateLayout();
-                if (Levels.IsVisible != enabled)
-                    throw new IOException("Visualizer visibility did not follow the Settings menu.");
+                if (Levels.IsVisible != enabled || (NowBars.Visibility == Visibility.Collapsed) != enabled ||
+                    (FontWeight == FontWeights.Bold) != enabled || ((ScaleTransform)Shell.LayoutTransform).ScaleX != (enabled ? 1.15 : 1) ||
+                    new[] { "boldText", "glass", "visualizer", "startupUpdates" }.Any(key =>
+                        vm.Store.Get("installation", key) != (enabled ? "on" : "off")))
+                    throw new IOException("Settings did not apply the playback, appearance and update preferences.");
             }
             Songs.SelectedIndex = 0;
             Songs.Focus();
             await vm.Run("Add to Queue");
             var selected = Songs.SelectedItem;
-            glassOption.IsChecked=true;
-            glassOption.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-            if(vm.Store.Get("installation","glass")!="on")throw new IOException("Glass appearance preference was not saved.");
-            glassOption.IsChecked=false;
-            glassOption.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
             vm.Store.Set("installation", "limeStyle", "traditional");
-            foreach (MenuItem option in themeMenu.Items)
+            foreach (var option in ThemeCatalog.All)
             {
-                var name = (string)option.Header;
-                if (name is ThemeCatalog.Clicktunes or ThemeCatalog.ClicktunesDark)
-                {
-                    var colors = option.Items.Cast<MenuItem>().ToArray();
-                    if (!colors.Select(m => (string)m.Header).SequenceEqual(ThemeCatalog.ClicktunesAccents.Select(a => a.Name)) || colors.Any(m => m.HasItems))
-                        throw new IOException("Clicktunes should list its colors directly.");
-                    if (option.IsCheckable || option.Role != MenuItemRole.SubmenuHeader)
-                        throw new IOException("Clicktunes must open as a submenu, not a checkable leaf.");
-                    var color = colors.Single(m => Equals(m.Header, clicktunesAccent.Name));
-                    color.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                    if (!color.IsChecked || colors.Count(m => m.IsChecked) != 1 || !option.IsChecked)
-                        throw new IOException("Clicktunes accent selection must be exclusive while retaining its active-theme check.");
-                }
-                else option.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                if (theme != name || !option.IsChecked || themeMenu.Items.OfType<MenuItem>().Count(m => m.IsChecked) != 1 ||
-                    vm.Store.Get("installation", "theme") != name)
-                    throw new IOException("Theme menu failed to apply and save " + name);
+                var name = option.Name;
+                settings.ThemeChoice.SelectedItem = option;
+                if (theme != name || !Equals(settings.ThemeChoice.SelectedValue, name) || vm.Store.Get("installation", "theme") != name)
+                    throw new IOException("Settings failed to apply and save " + name);
                 UpdateLayout();
                 await Dispatcher.InvokeAsync(
                     () => { },
@@ -631,6 +641,10 @@ public partial class MainWindow
                 if (name == "LimeWireframe" &&
                     (!IsVisible || headPlayer != null || LimeShell.IsVisible || !PlayerDeck.IsVisible || !DetailsButton.IsVisible))
                     throw new IOException("LimeWireframe must use the standard library layout and details controls.");
+                if ((DownloadPlaylistButton.Content is System.Windows.Shapes.Path) != (name == "Bitstream 98" && !SystemParameters.HighContrast) ||
+                    System.Windows.Automation.AutomationProperties.GetName(DownloadPlaylistButton) != "Download playlist" ||
+                    !Equals(DownloadPlaylistButton.CommandParameter, "Download playlist"))
+                    throw new IOException("Unexpected playlist download button for " + name);
                 if (!ReferenceEquals(selected, Songs.SelectedItem))
                     throw new IOException("Theme lost the selected track.");
                 if(Math.Abs(SpectrumColumn.ActualWidth-PlayerContent.ActualWidth/2)>1 ||
@@ -653,34 +667,33 @@ public partial class MainWindow
                 using var stream = File.Create(Path.Combine(destination, name + ".png"));
                 png.Save(stream);
             }
-            fontMenu.Items.Cast<MenuItem>().Single(m => Equals(m.Tag,"ubuntu")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-            Apply("Bitstream 98");
+            settings.FontChoice.SelectedValue = "ubuntu";
+            settings.ThemeChoice.SelectedValue = "Bitstream 98";
             foreach (var family in new[] { Songs.FontFamily, libraryMenu.FontFamily, TrackDisplay.FontFamily })
             {
                 if (!new Typeface(family,FontStyles.Normal,FontWeights.Normal,FontStretches.Normal)
                     .TryGetGlyphTypeface(out var glyphs) || !glyphs.FamilyNames.Values.Contains("Ubuntu"))
                     throw new IOException("The Ubuntu option did not load the bundled font.");
             }
-            fontMenu.Items.Cast<MenuItem>().Single(m => Equals(m.Tag,"theme")).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+            settings.FontChoice.SelectedValue = "theme";
             if (FontFamily.Source != (SystemParameters.HighContrast ? "Segoe UI" : "Tahoma") ||
                 vm.Store.Get("installation","font") != "theme")
                 throw new IOException("Selecting Theme font did not restore the theme font.");
-            var lengthChoices = settings.Items.OfType<MenuItem>()
-                .Single(m => Equals(m.Header,"Generated playlist and radio _length")).Items.Cast<MenuItem>().ToArray();
+            var lengthChoices = settings.GeneratedLength;
             int savedLength=vm.Store.GeneratedTrackCount;
-            if (!lengthChoices.Select(m => (int)m.Tag).SequenceEqual(new[] {25,50,75,100}) ||
-                !Equals(lengthChoices.Single(m => m.IsChecked).Tag,savedLength))
+            if (!lengthChoices.Items.Cast<int>().SequenceEqual(new[] {25,50,75,100}) ||
+                !Equals(lengthChoices.SelectedItem,savedLength))
                 throw new IOException("Generated length choices do not reflect the saved preference.");
             try
             {
-                foreach (var item in lengthChoices)
+                foreach (int count in lengthChoices.Items)
                 {
-                    item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
-                    if (vm.Store.GeneratedTrackCount!=(int)item.Tag || lengthChoices.Single(m => m.IsChecked)!=item)
+                    lengthChoices.SelectedItem = count;
+                    if (vm.Store.GeneratedTrackCount != count || !Equals(lengthChoices.SelectedItem, count))
                         throw new IOException("Choosing a generated length did not save and select it.");
                 }
             }
-            finally { lengthChoices.Single(m => Equals(m.Tag,savedLength)).RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent)); }
+            finally { lengthChoices.SelectedItem = savedLength; settings.Close(); }
             var selectedTrack = (Mixamp.Core.Track)selected;
             await ExerciseEditor(selectedTrack);
             var scroll = VisualChildren<System.Windows.Controls.Primitives.ScrollBar>(Songs)
@@ -690,19 +703,43 @@ public partial class MainWindow
             await vm.Run("Radio");
             await vm.PlayRadio(vm.Stations.First(s => s.Kind == "station"), []);
             UpdateLayout();
-            if (ImportMusicButton.IsVisible || !QueueBack.IsVisible || !Songs.IsVisible || Songs.Items.Count == 0 || !ReferenceEquals(vm.Rows,vm.Queue))
+            if (ImportMusicButton.IsVisible || !QueueBack.IsVisible || !Songs.IsVisible || Songs.Items.Count != savedLength || !ReferenceEquals(vm.Rows,vm.Queue))
                 throw new IOException("Starting a station did not open the live queue.");
             var originalQueue = vm.Queue.ToArray();
             var originalTrack = vm.Current;
             var originalIndex = vm.PlayingQueueIndex;
+            async Task SpaceFrom(Control control, bool expectedPlaying)
+            {
+                using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                while(vm.Playing==expectedPlaying)await Task.Delay(20,timeout.Token);
+                control.Focus();
+                var key=new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+                    PresentationSource.FromVisual(this),0,System.Windows.Input.Key.Space)
+                    { RoutedEvent=System.Windows.Input.Keyboard.PreviewKeyDownEvent };
+                control.RaiseEvent(key);
+                while(vm.Playing!=expectedPlaying)await Task.Delay(20,timeout.Token);
+                if(!key.Handled || !ReferenceEquals(vm.Current,originalTrack) || vm.PlayingQueueIndex!=originalIndex)
+                    throw new IOException("Space in the inspector should toggle the current track, not change the queue selection.");
+            }
+            ToggleDetails(this,new RoutedEventArgs());
+            UpdateLayout();
+            await SpaceFrom(InspectorView.DetailsTab,false);
+            InspectorView.QueueTab.IsChecked=true;
+            UpdateLayout();
+            InspectorView.QueueRows.SelectedIndex=(originalIndex+1)%originalQueue.Length;
+            await SpaceFrom(InspectorView.QueueRows,true);
+            InspectorView.DetailsTab.IsChecked=true;
+            CloseInspector();
             await CheckTrackHeaderSorting();
             if(!ReferenceEquals(vm.Current,originalTrack) || vm.PlayingQueueIndex!=originalIndex ||
                !vm.Queue.SequenceEqual(originalQueue))
                 throw new IOException("Sorting the radio view changed playback or queue order.");
             var wasPlaying = vm.Playing;
             var originalShuffle = vm.IsShuffleEnabled;
-            var shuffleButton = VisualChildren<System.Windows.Controls.Primitives.ToggleButton>(LibraryTools)
+            var shuffleButton = TransportKeys.Children.OfType<System.Windows.Controls.Primitives.ToggleButton>()
                 .Single(button => Equals(button.CommandParameter, "Shuffle"));
+            if (!shuffleButton.IsVisible || TransportKeys.Children.IndexOf(shuffleButton) != TransportKeys.Children.IndexOf(NextTrack) + 1)
+                throw new IOException("Shuffle is not visible immediately after Next.");
             foreach (var enabled in new[] { !originalShuffle, originalShuffle })
             {
                 shuffleButton.Command.Execute(shuffleButton.CommandParameter);

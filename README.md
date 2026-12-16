@@ -10,7 +10,9 @@ A music player for Plex, Navidrome, and local audio files, inspired by classic i
 
 On Windows 11, run `Mixamp-win-x64.msi`. The installer supports upgrades and uninstalling through Windows Settings. A portable ZIP is also available: extract it completely and open `Mixamp.exe`. On macOS 14 or newer, unzip the download and open `Mixamp.app`. Pick `mac-silicon` for an M-series Mac or `mac-intel` for an Intel Mac.
 
-Choose **Mixamp → Check for Updates…** on Mac or **Settings → Check for Updates…** on Windows. Accept the prompt to download, verify, install, and restart. Windows installer updates may ask for administrator approval; portable copies update in place. To be prompted on launch, open **Settings → Update preferences** and select **Check on startup**.
+Choose **Mixamp → Settings…** (Mac: **⌘,** · Windows: **Ctrl+,**) to change appearance, playback, library, and update preferences. Changes save automatically, except in the custom equalizer, where you can preview adjustments before choosing **Apply**.
+
+Choose **Mixamp → Check for Updates…** to check manually. Accept the prompt to download, verify, install, and restart. Windows installer updates may ask for administrator approval; portable copies update in place.
 
 ## Connect your library
 
@@ -26,29 +28,55 @@ Each configured source has a collapsible group. Open **Navidrome → Library** t
 
 ## Offline playback
 
+While you listen, Mixamp tries to buffer the next three queued Plex or Navidrome songs in memory, one at a time. A fully buffered song can start during a brief connection loss. Tracks over 48 MiB, streams without a known size, and live radio use normal streaming. The buffer isn’t a permanent download.
+
 Right-click a playlist and choose **Download playlist**, or select tracks and right-click **Download selected tracks**. Open **Downloads** in the sidebar to play them without a connection. A small download icon beside a title means the track is saved on this device. Saved playlists keep their order and repeated tracks. Download the playlist again to pick up changes.
 
 Downloads use your Plex connection and save audio on this computer. A shared library needs download permission. Use a direct connection for downloads. **Remove downloads** frees space on this device and keeps the originals on Plex.
 
 ## Songs and playlists
 
-- Search by title, artist, or album. You can type words from more than one field in any order. Click a column header to sort. Sorting by **Artist** or **Track artist** groups each artist’s albums alphabetically and keeps the tracks in disc and track order. Right-click a header to choose columns, including **Track artist**, **Genre**, and **File path**.
+- Search by title, artist, or album. You can type words from more than one field in any order. Click a column header to sort. Sorting by **Artist** or **Track artist** groups each artist’s albums alphabetically and keeps the tracks in disc and track order.
+- Drag a column header left or right to reorder columns, or drag its divider to resize. To cancel a move, press **Escape** or drag back until **Keep here** appears and release. Mixamp remembers the layout. Right-click a header to choose columns, including **Track artist**, **Genre**, and **File path**.
 - Click an artist or album name in the track list, track details, or Now Playing to browse its tracks. Artist pages show **Popular** tracks and a **Discography** with albums, singles and EPs, and compilations. Select a cover to open that release, or **All tracks** to browse the complete track list. Popular uses Plex listener counts when available and play history for local files.
+- Drag anywhere along the right edge of **Sources** or the left edge of **Track details** to resize the pane. Mixamp remembers each width.
+- Open **Track details** above the list to inspect the selected song, or the playing song when nothing is selected. The heart saves a favorite on this device, and **+** adds the song to the queue. **File information** starts expanded so you can copy the path when available.
+- For a connected Plex track, drag the start and stop handles and choose **Save** to change the playback range without editing the file. Choose **Reset** and **Save** to play the full song again.
+- **Lyrics** shows embedded lyrics or lyrics provided by your music server. **Queue** lets you jump to another song without leaving the library.
 - Toggle **A–Z** above the track list and choose a letter to jump to its first match in the current sort and search. Artist sorts skip a leading “The”.
-- Open **Settings** to change the theme, font, text size, or equalizer. Choose a color for the Clicktunes theme to set the selection highlight.
+- Under **Appearance** in Settings, choose a color for the Clicktunes theme to set the selection highlight.
 - Open **Local → Library → Local options** to add audio files from your device. Mixamp plays the original files in place. Select tracks and choose **Add to local playlist…** to save a playlist on this device. Expand **Local → Playlists** in the sidebar and select its name to play it without signing in to Plex.
 - On Windows, **Delete** in a playlist removes the selected entries from that playlist, keeping the tracks and audio files in your library. **Delete tracks from server** remains available as an explicit command.
 - Use the **Back** and **Forward** arrows (or **Alt+Left** and **Alt+Right**) on Windows to revisit library views and playlists without changing playback.
-- Double-click a track to play it. Use the arrow keys to browse, **Enter** to play, and **Space** to pause or resume.
+- Double-click a track to play it. Use the arrow keys to browse and **Enter** to play the selected track. **Space** pauses or resumes the current track from any player pane, including Details, Lyrics and Queue. It still types a space in text fields.
+- Toggle **Shuffle** next to **Next** in the playback controls to change the order of upcoming songs.
 - Drag a track onto a playlist in the sidebar to add it. To add several at once, select them with Shift or Ctrl (Command on Mac), then drag any selected track onto the playlist. You can also right-click and choose **Add to playlist**.
 - Right-click a track and choose **Sonically similar radio** to hear matches from Plex sonic analysis. Open **Radio** to pick a station or start a mix from several artists or albums.
-- Generated playlists and radios default to 50 tracks. In **Settings**, choose **Generated playlist and radio length** to select 25, 50, 75, or 100 tracks for future queues. A mix can be shorter if there aren’t enough matching tracks. Saved playlists and live internet streams aren’t affected.
+- Generated playlists and radios default to 50 tracks. Under **Playback** in Settings, select 25, 50, 75, or 100 tracks for future queues. A mix can be shorter if there aren’t enough matching tracks. Saved playlists and live internet streams aren’t affected.
 
 ## Edit tracks and files
 
 Right-click one or more tracks and choose **Edit…**. Only the fields you change are saved to the selected tracks.
 
-Choose **Plex library** to change the title, **Track artist** (the performer credit), track number, or genres. These edits go straight to your existing Plex server with your Plex login. The audio file stays where it is, unless..... (see Artist section)
+For file edits, Mixamp recognizes network folders such as `\\NAS\Media\Music` and `smb://nas/Media/Music`. It reuses a saved mapping or an existing mount. For a Plex server you own, it can connect to a local SMB share using the system’s saved login. If the server reports only a local path such as `/volume1/Music`, you may still need to choose the corresponding folder in **File access settings**.
+
+### Fix a track matched to the wrong album
+
+Right-click a single Plex track or open **…** in **Track details** and choose **Fix match…**. Search Plex for the release. If the edition isn’t in your library, **Search MusicBrainz** sends search text to the public catalog, not audio, file paths or Plex credentials. Enter an album name to narrow the results. Choose the precise edition, then check the track’s title, credits, disc, number and duration.
+
+Mixamp uses the local library index to suggest other tracks on that release. Those suggestions start unchecked. Select only the recordings you want to change; a compilation may contain a legitimate copy. **Preview changes** shows the proposed tags and server paths. On Mac, Mixamp tries to reconnect a saved SMB share without opening a login window. If needed, choose **Connect & check files…** and sign in when macOS asks. If Mixamp knows only the Plex path, use **Choose music folder…** to select the corresponding folder on your drive or network.
+
+This requires library editing permission and write access to the mapped music folder. Mixamp updates single-file MP3, FLAC and M4A tracks, preserving the extension and existing embedded artwork. It organizes the files as `Album Artist/Album/03 - Title.flac` or `Album Artist/Album/02-03 - Title.flac` for disc 2 of a multi-disc edition. It won’t overwrite an occupied destination. **Undo** restores the previous tags and paths together.
+
+Mixamp tests each edit on a temporary copy before enabling Apply. It compares the SHA-256 checksum of the saved file at its final path with that test copy, verifies the original backup and checks that moved files are gone from their old paths. If a move can’t be verified, check both paths and the backup before retrying.
+
+**Ask Plex to update affected folders** requests an update for the affected album folders or individual tracks, never a library-wide scan. Clear it to leave indexing to Plex’s normal schedule.
+
+If you request an update, Mixamp checks Plex’s catalog for the selected tracks in batches. If Plex is still catching up, the dialog shows what differs and automatically rechecks only outstanding tracks twice while it stays open. You can close it as soon as the files are saved. Neither automatic checks nor **Check Plex again** start scans, fetch audio or repeat edits. Plex controls final grouping and artwork, and its metadata preferences can override file tags. Fix match doesn’t change the entire source album.
+
+### Other edits
+
+Choose **Plex library** to change the title, **Track artist** (the performer credit), track number, or genres. Changing only these fields updates Plex without moving the audio file.
 
 **Artist** is the name Plex groups the album under. To change it for just the selected tracks, Mixamp writes their album-artist tags and PHYSICALLY moves those files. For example, `Old Artist/Album/Disc 2/Song.flac` becomes `New Artist/Album/Disc 2/Song.flac`. A loose track goes straight into `New Artist/`. If you also change the performer credit, **Artist** sets the folder name. This is because of Plex's hard coded expectations for organized music. 
 

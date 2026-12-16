@@ -3,6 +3,10 @@ namespace Mixamp.Core;
 public record Change(Track Track, string Type, string From, string To, string Before, string After,
     string SourcePath = "", string TargetPath = "")
 {
+    // Keep older serialized journal entries byte-compatible with CompleteChange.
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? MatchAlbum { get; init; }
+
     public bool MatchesTrack(Track current)
     {
         if (current.Identity == Track.Identity) return true;
@@ -23,4 +27,8 @@ public record Change(Track Track, string Type, string From, string To, string Be
         _ => this with { Before = After, After = Before }
     };
 }
-public record UndoStep(long Id, string Name, Change Change);
+public record UndoStep(long Id, string Name, Change Change, string Batch="")
+{
+    public bool DeferredMatch => Batch.StartsWith("match-local:",StringComparison.Ordinal);
+    public bool IsMatch => DeferredMatch || Batch.StartsWith("match:",StringComparison.Ordinal) || Change.MatchAlbum!=null;
+}

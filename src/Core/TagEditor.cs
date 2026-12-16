@@ -23,11 +23,13 @@ public static class TagEditor
 
     // Plex can serve an MP3 starting at its first MPEG frame. Always edit the
     // shared copy so its ID3 frames, including artwork, survive that response.
-    public static async Task<string> VerifyStagedOriginal(Plex api, Part part, string staged)
+    public static async Task<string> VerifyStagedOriginal(Plex api, Part part, string staged, string? approvedDigest=null)
     {
         using var local = File.OpenRead(staged);
         if (local.Length != part.Size) throw new IOException($"The size of {part.File} changed. Sync and reopen Edit.");
         var original = await SHA256.HashDataAsync(local);
+        if(approvedDigest!=null && Convert.ToHexString(original)!=approvedDigest)
+            throw new IOException("The file changed after preview. Review the match again.");
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         using var response = await api.OpenAudio(part.Key, null, deadline.Token);
         response.EnsureSuccessStatusCode();
@@ -125,9 +127,8 @@ public static class TagEditor
                         break;
                 }
             }
-            if (Path.GetExtension(path).Equals(".mp3",StringComparison.OrdinalIgnoreCase) &&
-                edits.Keys.All(k => k is "ARTIST" or "ALBUMARTIST"))
-                WriteArtistFrames(file,edits);
+            if (Path.GetExtension(path).Equals(".mp3",StringComparison.OrdinalIgnoreCase))
+                WriteMp3Frames(file,edits);
             else
             {
                 if ((file.TagTypesOnDisk & TagLib.TagTypes.Id3v1) == 0)
@@ -162,8 +163,9 @@ public static class TagEditor
     }
 
     // Saving an entire ID3 tag can normalize unrelated frames (including artwork).
-    // Replace only the requested credits on the staged copy, retaining existing padding.
-    static void WriteArtistFrames(TagLib.File file, Dictionary<string,string> edits)
+    // Replace only requested frames on the staged copy, retaining every other
+    // frame byte-for-byte and reusing the existing tag's padding.
+    static void WriteMp3Frames(TagLib.File file, Dictionary<string,string> edits)
     {
         file.Seek(0);
         var header = file.ReadBlock(10);
@@ -173,9 +175,39 @@ public static class TagEditor
         if (original.Count != oldSize) throw new IOException("Truncated ID3 tag.");
         var frames = new TagLib.ByteVector();
         var changed = edits.Keys.Select(k => Fields[k].Id3).ToHashSet();
+        // ID3v2.3 stores the year in TYER; v2.4 uses TDRC. Both are
+        // considered part of a DATE edit for replacement and signature checks.
+        if (edits.ContainsKey("DATE"))
+        {
+            changed.Add("TYER");
+            changed.Add("TDRC");
+            if (edits["DATE"] != "")
+            {
+                string id = version == 3 ? "TYER" : "TDRC";
+                byte[] text = version == 3
+                    ? Encoding.Latin1.GetBytes(edits["DATE"])
+                    : Encoding.UTF8.GetBytes(edits["DATE"]);
+                byte[] data = new byte[text.Length + 1];
+                data[0] = version == 3 ? (byte)0 : (byte)3;
+                text.CopyTo(data, 1);
+                byte[] frameHeader = new byte[10];
+                Encoding.ASCII.GetBytes(id, frameHeader);
+                if (version == 3)
+                    BinaryPrimitives.WriteInt32BigEndian(frameHeader.AsSpan(4), data.Length);
+                else
+                    TagLib.Id3v2.SynchData.FromUInt((uint)data.Length).CopyTo(frameHeader, 4);
+                frames.Add(new TagLib.ByteVector(frameHeader));
+                frames.Add(new TagLib.ByteVector(data));
+            }
+        }
         var tag = (TagLib.Id3v2.Tag)file.GetTag(TagLib.TagTypes.Id3v2);
         foreach (var frame in tag.GetFrames())
-            if (changed.Contains(frame.FrameId.ToString())) frames.Add(frame.Render(version));
+        {
+            string id = frame.FrameId.ToString();
+            if (!changed.Contains(id)) continue;
+            if (edits.ContainsKey("DATE") && id is ("TYER" or "TDRC")) continue;
+            frames.Add(frame.Render(version));
+        }
         for (int offset = 0; offset + 10 <= oldSize && original[offset] != 0;)
         {
             var id = original.Mid(offset,4).ToString();
@@ -277,8 +309,9 @@ public static class TagEditor
         using var f = File.OpenRead(path);
         using var h = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         var omit = edits.Keys.Select(k => Fields[k].Mp4).ToHashSet();
-        bool metadata = false,
-            audio = false;
+        bool metadata = false;
+        List<(long Start,long End)> media=[];
+        List<(long Position,long End,int Width)> offsets=[];
         void Walk(long stop, string parent, int depth)
         {
             if (depth > 12)
@@ -337,15 +370,46 @@ public static class TagEditor
                 }
                 else
                 {
-                    audio |= type == "mdat";
+                    if (type == "mdat" && depth == 0) media.Add((f.Position,end));
                     h.AppendData(BitConverter.GetBytes(end - f.Position));
+                    if (parent=="stbl" && type is "stco" or "co64")
+                    {
+                        offsets.Add((f.Position,end,type=="stco" ? 4 : 8));
+                        f.Position=end;
+                        continue;
+                    }
                     HashBytes(f, h, end - f.Position);
                 }
             }
         }
         Walk(f.Length, "", 0);
-        if (!metadata || !audio)
+        if (!metadata || media.Count==0)
             throw new IOException("Unsupported MP4 metadata layout.");
+        // In a fast-start M4A, enlarging moov shifts the entire mdat. The
+        // absolute chunk offsets MUST move too. Verify the exact byte within
+        // the same media atom, in addition to hashing all encoded bytes above.
+        Span<byte> row=stackalloc byte[8];
+        foreach(var (position,end,width) in offsets)
+        {
+            f.Position=position;
+            f.ReadExactly(row);
+            long count=BinaryPrimitives.ReadUInt32BigEndian(row[4..]);
+            if(BinaryPrimitives.ReadUInt32BigEndian(row)!=0 || end-f.Position!=count*width)
+                throw new IOException("Invalid M4A chunk table.");
+            h.AppendData(row);
+            for(long i=0;i<count;i++)
+            {
+                f.ReadExactly(row[..width]);
+                long offset=width==4 ? BinaryPrimitives.ReadUInt32BigEndian(row) : BinaryPrimitives.ReadInt64BigEndian(row);
+                int index=media.BinarySearch((offset,long.MaxValue));
+                if(index<0)index=~index-1;
+                if(index<0 || offset>=media[index].End)throw new IOException("An M4A chunk points outside the audio data.");
+                BinaryPrimitives.WriteInt32BigEndian(row,index);
+                h.AppendData(row[..4]);
+                BinaryPrimitives.WriteInt64BigEndian(row,offset-media[index].Start);
+                h.AppendData(row);
+            }
+        }
         return Convert.ToHexString(h.GetHashAndReset());
     }
 }

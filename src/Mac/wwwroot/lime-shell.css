@@ -1,4 +1,5 @@
 #limeShell[hidden]{display:none}
+:root.headOnly :is(#limeShell,.wingArt),:root.limeModern header {-webkit-user-select:none;user-select:none}
 :root.headOnly header {
   display:flex;flex-direction:column;gap:0;padding:0;background:#000;border:0;
   max-height:80vh;overflow-y:auto;overflow-x:hidden;
@@ -82,7 +83,12 @@
 :root.headOnly.limeNavOpen #browseArt {display:flex;left:calc(-1 * var(--browse-width));width:calc(var(--browse-width) + 16 * var(--skin-pixel))}
 :root.headOnly.limeShelfOpen #libraryArt {display:flex;left:calc(100% - 18 * var(--skin-pixel));width:calc(var(--library-width) + 18 * var(--skin-pixel))}
 .wingArt::before,.wingArt::after,.wingArt i {content:"";background:url("lime-shell.png") no-repeat;background-size:calc(820 * var(--skin-pixel)) calc(462 * var(--skin-pixel));background-position-y:calc(-119 * var(--skin-pixel))}
-.wingArt i {flex:1}
+/* Hit-test the painted strips and speaker silhouettes, not their transparent
+   corners. The drawers and their controls remain stacked above the art. */
+.wingArt::before,.wingArt::after,.wingArt i {pointer-events:auto}
+.wingArt i {flex:1;clip-path:inset(0 0 6%)}
+#browseArt::before {clip-path:polygon(0 14%,6% 8%,14% 3%,26% 0,100% 0,100% 94%,95% 94%,86% 100%,53% 100%,35% 92%,26% 82%,25% 78%,17% 76%,9% 66%,8% 50%,15% 38%,0 27%)}
+#libraryArt::after {clip-path:polygon(100% 14%,94% 8%,86% 3%,74% 0,0 0,0 94%,5% 94%,14% 100%,47% 100%,65% 92%,74% 82%,75% 78%,83% 76%,91% 66%,92% 50%,85% 38%,100% 27%)}
 #browseArt::before,#libraryArt::after {
   background-image:linear-gradient(#96d826,#8ed512 12%,#87d300 35%,#83d000),url("lime-shell.png");
   background-size:calc(14 * var(--skin-pixel)) calc(13 * var(--skin-pixel)),calc(820 * var(--skin-pixel)) calc(462 * var(--skin-pixel));

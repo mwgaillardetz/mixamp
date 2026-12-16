@@ -32,9 +32,9 @@ public static class ThemeCatalog
 
     public static IReadOnlyList<PlayerTheme> All { get; } =
     [
-        new(Clicktunes, "Classic iTunes · brushed silver, graphite selection and a pale green LCD", new(
-            "#ACACAC", "#F1F1F1", "#F5F5F5", "#E7E7E7", "#222222", "#494949",
-            "#484848", "#D4D4D4", "#898989", "#CBCBCB", "#A5A5A5")),
+        new(Clicktunes, "Classic iTunes · brushed graphite, glossy blue scrollbars and a pale green LCD", new(
+            "#8C8C8C", "#C4CBD1", "#F8F9FA", "#E2EAF2", "#111316", "#2F353A",
+            "#191D20", "#DEE5EB", "#62666A", "#B2B2B2", "#848484")),
         new(ClicktunesDark, "Graphite controls, slate library stripes and a dim olive LCD", new(
             "#24272C", "#272D35", "#1A1D22", "#22272F", "#EEF1F5", "#B6BFCB",
             "#89BAF2", "#334B65", "#48505B", "#454A52", "#292D33")),

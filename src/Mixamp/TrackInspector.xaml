@@ -1,0 +1,346 @@
+<UserControl x:Class="Mixamp.TrackInspector"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:Mixamp"
+             Foreground="{DynamicResource Ink}" FontSize="{DynamicResource RowSize}"
+             AutomationProperties.Name="Track inspector" KeyDown="InspectorKey">
+ <UserControl.Resources>
+  <local:InspectorQueueMarker x:Key="QueueMarker"/>
+  <Style x:Key="Tab" TargetType="RadioButton">
+   <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+   <Setter Property="FontSize" Value="{DynamicResource MetaSize}"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="RadioButton">
+      <Grid Background="Transparent">
+       <Border x:Name="Face" Margin="1,5" CornerRadius="6" BorderThickness="1" BorderBrush="Transparent">
+        <Viewbox StretchDirection="DownOnly" Margin="2,0"><ContentPresenter/></Viewbox>
+       </Border>
+       <Border x:Name="Bar" Background="{DynamicResource Accent}" CornerRadius="1" VerticalAlignment="Bottom"
+               Height="2" Margin="5,0" Visibility="Collapsed"/>
+      </Grid>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsChecked" Value="True">
+        <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+        <Setter TargetName="Bar" Property="Visibility" Value="Visible"/>
+       </Trigger>
+       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Face" Property="Background" Value="{DynamicResource Tint}"/></Trigger>
+       <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+   <EventSetter Event="Checked" Handler="TabChanged"/>
+  </Style>
+  <Style x:Key="Action" TargetType="ButtonBase">
+   <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Background" Value="Transparent"/>
+   <Setter Property="Padding" Value="0"/>
+   <Setter Property="MinHeight" Value="30"/>
+   <Setter Property="MinWidth" Value="30"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="ButtonBase">
+      <Grid>
+       <Border x:Name="Disk" Background="{DynamicResource Ink}" CornerRadius="16" Opacity=".07" Visibility="Collapsed"/>
+       <Border x:Name="Face" BorderThickness="1" BorderBrush="Transparent" Background="{TemplateBinding Background}"
+               CornerRadius="7" Padding="{TemplateBinding Padding}">
+        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+       </Border>
+      </Grid>
+      <ControlTemplate.Triggers>
+       <Trigger Property="Tag" Value="Circle">
+        <Setter TargetName="Face" Property="CornerRadius" Value="16"/>
+        <Setter TargetName="Disk" Property="Visibility" Value="Visible"/>
+       </Trigger>
+       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Face" Property="Background" Value="{DynamicResource Tint}"/></Trigger>
+       <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+       <Trigger Property="IsPressed" Value="True"><Setter Property="Opacity" Value=".65"/></Trigger>
+       <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".45"/></Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+  <Style x:Key="Heading" TargetType="TextBlock">
+   <Setter Property="TextWrapping" Value="Wrap"/>
+   <Setter Property="TextAlignment" Value="Center"/>
+   <Setter Property="FontSize" Value="{DynamicResource PlayingSize}"/>
+   <Setter Property="FontWeight" Value="SemiBold"/>
+  </Style>
+  <Style x:Key="Secondary" TargetType="TextBlock">
+   <Setter Property="TextWrapping" Value="Wrap"/>
+   <Setter Property="TextAlignment" Value="Center"/>
+   <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+   <Setter Property="Margin" Value="0,3,0,0"/>
+  </Style>
+  <Style x:Key="Section" TargetType="TextBlock">
+   <Setter Property="FontWeight" Value="SemiBold"/>
+   <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+   <Setter Property="FontSize" Value="{DynamicResource SectionSize}"/>
+   <Setter Property="TextWrapping" Value="Wrap"/>
+  </Style>
+  <Style x:Key="Value" TargetType="TextBlock">
+   <Setter Property="FontFamily" Value="/Mixamp;component/Fonts/#IBM Plex Mono"/>
+   <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+   <Setter Property="FontSize" Value="{DynamicResource MetaSize}"/>
+   <Setter Property="TextWrapping" Value="Wrap"/>
+  </Style>
+  <Style x:Key="Group" TargetType="Border">
+   <Setter Property="BorderBrush" Value="{DynamicResource Line}"/>
+   <Setter Property="BorderThickness" Value="0,1,0,0"/>
+   <Setter Property="Margin" Value="0,14,0,0"/>
+   <Setter Property="Padding" Value="0,12,0,0"/>
+  </Style>
+  <Style x:Key="Rows" TargetType="ItemsControl">
+   <Setter Property="ItemTemplate">
+    <Setter.Value>
+     <DataTemplate>
+      <DockPanel Margin="0,6,0,0">
+       <TextBlock Text="{Binding Key}" Style="{StaticResource Section}" Margin="0,1,7,0"/>
+       <TextBlock Text="{Binding Value}" TextAlignment="Right" Style="{StaticResource Value}"/>
+      </DockPanel>
+     </DataTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+  <!-- Only the thumb receives mouse input, so both sliders can share the same rail. -->
+  <Style x:Key="CueHandle" TargetType="Slider">
+   <Setter Property="SmallChange" Value="1000"/>
+   <Setter Property="LargeChange" Value="10000"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="Slider">
+      <Track x:Name="PART_Track">
+       <Track.Thumb>
+        <Thumb Width="18" Cursor="SizeWE" Focusable="False">
+         <Thumb.Template>
+          <ControlTemplate TargetType="Thumb">
+           <Grid Background="Transparent">
+            <Ellipse Width="14" Height="14" Fill="{DynamicResource Paper}" Stroke="{DynamicResource Accent}" StrokeThickness="2"/>
+            <Ellipse x:Name="Dot" Width="6" Height="6" Fill="{DynamicResource Accent}" Visibility="Hidden"/>
+           </Grid>
+           <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Dot" Property="Visibility" Value="Visible"/></Trigger>
+            <Trigger Property="IsDragging" Value="True"><Setter TargetName="Dot" Property="Visibility" Value="Visible"/></Trigger>
+            <DataTrigger Binding="{Binding IsKeyboardFocusWithin,RelativeSource={RelativeSource AncestorType=Slider}}" Value="True">
+             <Setter TargetName="Dot" Property="Visibility" Value="Visible"/>
+            </DataTrigger>
+           </ControlTemplate.Triggers>
+          </ControlTemplate>
+         </Thumb.Template>
+        </Thumb>
+       </Track.Thumb>
+      </Track>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+   <EventSetter Event="ValueChanged" Handler="RangeChanged"/>
+   <EventSetter Event="PreviewKeyDown" Handler="RangeKey"/>
+  </Style>
+ </UserControl.Resources>
+
+ <DockPanel>
+  <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1" Padding="6,0" MinHeight="44">
+   <DockPanel>
+    <Button Style="{StaticResource Action}" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="2,0,0,0"
+            Click="Collapse" ToolTip="Collapse inspector (Esc)" AutomationProperties.Name="Collapse inspector">
+     <Path Data="M2,2 L8,8 2,14 M13,1 V15" Stroke="{DynamicResource Muted}" StrokeThickness="1.6" StrokeLineJoin="Round"/>
+    </Button>
+    <UniformGrid Columns="3" KeyboardNavigation.DirectionalNavigation="Cycle" KeyboardNavigation.TabNavigation="Once" PreviewKeyDown="TabKey">
+     <RadioButton x:Name="DetailsTab" Content="Details" Style="{StaticResource Tab}" IsChecked="True"/>
+     <RadioButton x:Name="LyricsTab" Content="Lyrics" Style="{StaticResource Tab}"/>
+     <RadioButton x:Name="QueueTab" Content="Queue" Style="{StaticResource Tab}"/>
+    </UniformGrid>
+   </DockPanel>
+  </Border>
+  <Grid>
+   <TextBlock x:Name="Prompt" Text="Select or play a track to see its details." Style="{StaticResource Secondary}"
+              Margin="16,24" AutomationProperties.LiveSetting="Polite"/>
+   <ScrollViewer x:Name="Details" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
+                 AutomationProperties.Name="Track details">
+    <StackPanel Margin="0,16,0,20">
+     <Grid>
+      <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="10*"/><ColumnDefinition/></Grid.ColumnDefinitions>
+      <Grid Grid.Column="1" Height="{Binding ActualWidth,RelativeSource={RelativeSource Self}}">
+       <Border Background="{DynamicResource Paper}" CornerRadius="7">
+        <Border.Effect><DropShadowEffect Opacity=".19" Direction="270" ShadowDepth="3" BlurRadius="11"/></Border.Effect>
+       </Border>
+       <Path x:Name="Note" Fill="{DynamicResource Muted}" Opacity=".54" Stretch="Uniform" Width="48" Height="48"
+             Data="M51 7 21 14a3 3 0 0 0-2.3 3v25l-5.8 1.3C2 45.7 5 61 16.7 57.2c4.9-1.6 6.8-4.6 6.8-10.5V25l26-6v16.3l-5.8 1.4c-10.8 2.6-8 17.8 3.8 13.9 4.9-1.6 6.8-4.6 6.8-10.4V10A2.8 2.8 0 0 0 51 7Z"/>
+       <Rectangle x:Name="Artwork" RadiusX="7" RadiusY="7" RenderOptions.BitmapScalingMode="HighQuality"/>
+      </Grid>
+     </Grid>
+     <StackPanel Margin="14,13,14,0">
+      <TextBlock x:Name="TrackTitle" Style="{StaticResource Heading}" AutomationProperties.LiveSetting="Polite"/>
+      <TextBlock x:Name="ArtistLine" Style="{StaticResource Secondary}">
+       <Hyperlink x:Name="ArtistCredit" Style="{DynamicResource CreditLink}" Click="OpenCredit"><Run x:Name="ArtistName"/></Hyperlink>
+      </TextBlock>
+      <TextBlock x:Name="AlbumLine" Style="{StaticResource Secondary}" FontSize="{DynamicResource MetaSize}">
+       <Hyperlink x:Name="AlbumCredit" Style="{DynamicResource CreditLink}" Click="OpenCredit"><Run x:Name="AlbumName"/></Hyperlink>
+      </TextBlock>
+      <StackPanel HorizontalAlignment="Center" Orientation="Horizontal" Margin="0,11,0,0" AutomationProperties.Name="Track actions">
+       <ToggleButton x:Name="Favorite" Tag="Circle" Style="{StaticResource Action}" Click="ToggleFavorite" AutomationProperties.Name="Favorite" ToolTip="Favorite">
+        <Path Data="M9,16 L2,9 C-3,4 4,-2 9,3 C14,-2 21,4 16,9 Z" StrokeLineJoin="Round" StrokeThickness="1.5">
+         <Path.Style>
+          <Style TargetType="Path">
+           <Setter Property="Stroke" Value="{DynamicResource Ink}"/>
+           <Style.Triggers>
+            <DataTrigger Binding="{Binding IsChecked,ElementName=Favorite}" Value="True">
+             <Setter Property="Fill" Value="{DynamicResource Accent}"/><Setter Property="Stroke" Value="{DynamicResource Accent}"/>
+            </DataTrigger>
+           </Style.Triggers>
+          </Style>
+         </Path.Style>
+        </Path>
+       </ToggleButton>
+       <Button Tag="Circle" Style="{StaticResource Action}" Click="AddToQueue" Margin="12,0"
+               AutomationProperties.Name="Add to queue" ToolTip="Add to queue">
+        <Path Data="M1,8 H15 M8,1 V15" Stroke="{DynamicResource Ink}" StrokeThickness="1.7" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+       </Button>
+       <Button x:Name="More" Tag="Circle" Style="{StaticResource Action}" Click="MoreActions" AutomationProperties.Name="More track actions" ToolTip="More track actions">
+        <Path Data="M2,2 H2.1 M9,2 H9.1 M16,2 H16.1" Stroke="{DynamicResource Ink}" StrokeThickness="3.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+       </Button>
+      </StackPanel>
+      <Border x:Name="FactsSection" Style="{StaticResource Group}" Padding="0,5,0,0">
+       <ItemsControl x:Name="Facts" Style="{StaticResource Rows}"/>
+      </Border>
+      <Border x:Name="AudioSection" Style="{StaticResource Group}">
+       <StackPanel>
+        <TextBlock Text="AUDIO QUALITY" Style="{StaticResource Section}"/>
+        <ItemsControl x:Name="Audio" Style="{StaticResource Rows}"/>
+       </StackPanel>
+      </Border>
+      <Border x:Name="PlaybackSection" Style="{StaticResource Group}" Visibility="Collapsed">
+       <StackPanel>
+        <TextBlock Text="PLAYBACK RANGE" Style="{StaticResource Section}"/>
+        <Grid Margin="0,7,0,0">
+         <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+         <TextBlock x:Name="From" Style="{StaticResource Value}"/>
+         <TextBlock x:Name="Until" Grid.Column="1" Style="{StaticResource Value}" TextAlignment="Right"/>
+        </Grid>
+        <Grid x:Name="Rail" Height="26" SizeChanged="RailSizeChanged">
+         <Border Margin="9,0" Height="4" Background="{DynamicResource Line}" CornerRadius="2"/>
+         <Border x:Name="Interval" Height="4" Background="{DynamicResource Accent}" CornerRadius="2"/>
+         <Slider x:Name="Start" Style="{StaticResource CueHandle}" Margin="0,0,18,0" AutomationProperties.Name="Start time"/>
+         <Slider x:Name="End" Style="{StaticResource CueHandle}" Margin="18,0,0,0" AutomationProperties.Name="Stop time"/>
+        </Grid>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,2,0,0" TextElement.FontSize="{DynamicResource MetaSize}">
+         <Button x:Name="Reset" Content="Reset" Style="{StaticResource Action}" Padding="7,2" Click="ResetRange" ToolTip="Restore the full track"/>
+         <Button x:Name="Save" Content="Save" Padding="11,2" Margin="5,0,0,0" FontWeight="SemiBold"
+                 Click="SaveRange" ToolTip="Save playback range">
+          <Button.Style>
+           <Style TargetType="Button" BasedOn="{StaticResource Action}">
+            <Setter Property="Background" Value="{DynamicResource Tint}"/>
+            <Style.Triggers>
+             <Trigger Property="IsEnabled" Value="True">
+              <Setter Property="Background" Value="{DynamicResource NavSelection}"/>
+              <Setter Property="Foreground" Value="{DynamicResource NavSelectionText}"/>
+             </Trigger>
+             <Trigger Property="IsMouseOver" Value="True"><Setter Property="Foreground" Value="{DynamicResource Ink}"/></Trigger>
+            </Style.Triggers>
+           </Style>
+          </Button.Style>
+         </Button>
+        </StackPanel>
+       </StackPanel>
+      </Border>
+      <TextBlock x:Name="Message" FontSize="{DynamicResource MetaSize}" AutomationProperties.LiveSetting="Polite">
+       <TextBlock.Style>
+        <Style TargetType="TextBlock" BasedOn="{StaticResource Secondary}">
+         <Style.Triggers><Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers>
+        </Style>
+       </TextBlock.Style>
+      </TextBlock>
+      <Border x:Name="StatsSection" Style="{StaticResource Group}">
+       <StackPanel>
+        <TextBlock Text="STATISTICS" Style="{StaticResource Section}"/>
+        <ItemsControl x:Name="Statistics" Style="{StaticResource Rows}"/>
+       </StackPanel>
+      </Border>
+      <Border Style="{StaticResource Group}" Padding="0,5,0,0">
+       <Expander Style="{DynamicResource SidebarDisclosure}" IsExpanded="True" HeaderTemplate="{x:Null}" Margin="-10,0" AutomationProperties.Name="File information">
+        <Expander.Header><TextBlock Text="FILE INFORMATION" Style="{StaticResource Section}"/></Expander.Header>
+        <StackPanel Margin="10,0">
+         <DockPanel x:Name="PathRow" Margin="0,4">
+          <Button DockPanel.Dock="Right" Style="{StaticResource Action}" Click="CopyPath" Margin="3,0,0,0" VerticalAlignment="Top"
+                  ToolTip="Copy file path" AutomationProperties.Name="Copy file path">
+           <Path Data="M5,5 H15 V16 H5 Z M11,3 V1 H1 V12 H3" Stroke="{DynamicResource Ink}" StrokeThickness="1.5" StrokeLineJoin="Round"/>
+          </Button>
+          <TextBlock x:Name="FilePath" Style="{StaticResource Value}" VerticalAlignment="Center"/>
+         </DockPanel>
+         <ItemsControl x:Name="FileFacts" Style="{StaticResource Rows}"/>
+        </StackPanel>
+       </Expander>
+      </Border>
+     </StackPanel>
+    </StackPanel>
+   </ScrollViewer>
+
+   <ScrollViewer x:Name="Lyrics" Visibility="Collapsed" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Lyrics">
+    <StackPanel Margin="14,18">
+     <TextBlock x:Name="LyricsTitle" Style="{StaticResource Heading}"/>
+     <TextBlock x:Name="LyricsArtist" Style="{StaticResource Secondary}"/>
+     <TextBlock x:Name="LyricsMessage" Style="{StaticResource Secondary}" Margin="0,18,0,0" AutomationProperties.LiveSetting="Polite"/>
+     <TextBlock x:Name="LyricsText" FontSize="{DynamicResource SidebarSize}" TextWrapping="Wrap" TextAlignment="Center"/>
+    </StackPanel>
+   </ScrollViewer>
+   <Grid x:Name="QueuePane" Visibility="Collapsed">
+    <TextBlock x:Name="QueueMessage" Text="Queue is empty." Style="{StaticResource Secondary}" Margin="16,24" AutomationProperties.LiveSetting="Polite"/>
+    <ListBox x:Name="QueueRows" Background="Transparent" BorderThickness="0" Padding="6,7" AlternationCount="2147483647"
+             ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.VirtualizationMode="Recycling"
+             AutomationProperties.Name="Play queue" PreviewMouseLeftButtonUp="QueueClick" PreviewKeyDown="QueueKey">
+     <ListBox.ItemContainerStyle>
+      <Style TargetType="ListBoxItem">
+       <Setter Property="Cursor" Value="Hand"/>
+       <Setter Property="AutomationProperties.Name" Value="{Binding Title}"/>
+       <Setter Property="Template">
+        <Setter.Value>
+         <ControlTemplate TargetType="ListBoxItem">
+          <Border x:Name="Face" Padding="6,7" BorderThickness="1" BorderBrush="Transparent" Background="Transparent" CornerRadius="6">
+           <DockPanel>
+            <TextBlock x:Name="Marker" MinWidth="20" Margin="0,0,4,0" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" FontSize="{DynamicResource SectionSize}">
+             <TextBlock.Text>
+              <MultiBinding Converter="{StaticResource QueueMarker}">
+               <Binding Path="(ItemsControl.AlternationIndex)" RelativeSource="{RelativeSource TemplatedParent}"/>
+               <Binding Path="Tag" RelativeSource="{RelativeSource AncestorType=ListBox}"/>
+              </MultiBinding>
+             </TextBlock.Text>
+            </TextBlock>
+            <TextBlock x:Name="Length" DockPanel.Dock="Right" Text="{Binding Length}" Style="{StaticResource Value}" Foreground="{DynamicResource Muted}" Margin="5,0,0,0" VerticalAlignment="Center"/>
+            <StackPanel>
+             <TextBlock x:Name="Title" Text="{Binding Title}" Foreground="{DynamicResource Ink}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+             <TextBlock x:Name="Artist" Foreground="{DynamicResource Muted}" FontSize="{DynamicResource MetaSize}" TextTrimming="CharacterEllipsis">
+              <TextBlock.Text><PriorityBinding><Binding Path="ArtistDisplay"/><Binding Path="Artist"/></PriorityBinding></TextBlock.Text>
+             </TextBlock>
+            </StackPanel>
+           </DockPanel>
+          </Border>
+          <ControlTemplate.Triggers>
+           <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Face" Property="Background" Value="{DynamicResource Tint}"/></Trigger>
+           <MultiTrigger>
+            <MultiTrigger.Conditions><Condition Property="IsSelected" Value="True"/><Condition Property="IsKeyboardFocusWithin" Value="True"/></MultiTrigger.Conditions>
+            <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+           </MultiTrigger>
+           <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Face" Property="Background" Value="{DynamicResource Tint}"/></Trigger>
+           <Trigger SourceName="Marker" Property="Text" Value="▶">
+             <Setter TargetName="Face" Property="Background" Value="{DynamicResource QueueSelection}"/>
+             <Setter TargetName="Marker" Property="Foreground" Value="{DynamicResource QueueSelectionTitle}"/>
+             <Setter TargetName="Title" Property="Foreground" Value="{DynamicResource QueueSelectionTitle}"/>
+             <Setter TargetName="Artist" Property="Foreground" Value="{DynamicResource QueueSelectionMeta}"/>
+             <Setter TargetName="Length" Property="Foreground" Value="{DynamicResource QueueSelectionMeta}"/>
+           </Trigger>
+          </ControlTemplate.Triggers>
+         </ControlTemplate>
+        </Setter.Value>
+       </Setter>
+      </Style>
+     </ListBox.ItemContainerStyle>
+    </ListBox>
+   </Grid>
+  </Grid>
+ </DockPanel>
+</UserControl>

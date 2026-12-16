@@ -7,21 +7,16 @@ namespace Mixamp;
 
 public partial class MainWindow
 {
-    readonly MenuItem glassOption = new() { Header="Glass appearance", IsCheckable=true };
+    bool glassEnabled;
     UISettings? effectsSettings;
     [StructLayout(LayoutKind.Sequential)]
     struct FrameMargins { public int Left,Right,Top,Bottom; }
     [DllImport("dwmapi.dll")]
     static extern int DwmExtendFrameIntoClientArea(nint hwnd,ref FrameMargins margins);
 
-    void ConfigureGlass(MenuItem appearance)
+    void ConfigureGlass()
     {
-        appearance.Items.Add(glassOption);
-        glassOption.IsChecked=vm.Store.Get("installation","glass")=="on";
-        glassOption.Click+=(_,_)=>{
-            vm.Store.Set("installation","glass",glassOption.IsChecked?"on":"off");
-            ApplyCaption();
-        };
+        glassEnabled=vm.Store.Get("installation","glass")=="on";
         try {
             effectsSettings=new UISettings();
             effectsSettings.AdvancedEffectsEnabledChanged+=EffectsChanged;
@@ -34,7 +29,7 @@ public partial class MainWindow
 
     void ApplyGlass(nint hwnd)
     {
-        bool enabled=glassOption.IsChecked && !SystemParameters.HighContrast &&
+        bool enabled=glassEnabled && !SystemParameters.HighContrast &&
             OperatingSystem.IsWindowsVersionAtLeast(10,0,22621) && effectsSettings?.AdvancedEffectsEnabled==true;
         int backdrop=enabled?3:1; // DWMSBT_TRANSIENTWINDOW (acrylic) or DWMSBT_NONE
         if(DwmSetWindowAttribute(hwnd,38,ref backdrop,sizeof(int))!=0)enabled=false;
@@ -53,10 +48,12 @@ public partial class MainWindow
             brush.Opacity=enabled?opacity:1;
             control.SetValue(property,brush);
         }
-        Surface(Shell,Panel.BackgroundProperty,"Canvas",.30);
+        Surface(Shell,Panel.BackgroundProperty,"FrameFace",.30);
         Surface(Rail,Border.BackgroundProperty,"Side",.57);
+        Inspector.Background=Rail.Background;
         Surface(PlayerDeck,Border.BackgroundProperty,"Deck",.65);
-        Surface(Menus,Control.BackgroundProperty,"Side",.60);
-        Surface(PlayerScreen,Border.BackgroundProperty,"PlayerDisplay",.58);
+        Surface(Menus,Control.BackgroundProperty,"MenuFace",.60);
+        // Keep the dark LCD distinct from the acrylic deck, even over a light desktop.
+        Surface(PlayerScreen,Border.BackgroundProperty,"PlayerDisplay",theme == ThemeCatalog.ClicktunesDark ? .96 : .58);
     }
 }

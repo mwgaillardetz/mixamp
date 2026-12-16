@@ -16,7 +16,8 @@ sealed partial class Session
         string hash = Replacement.Digest(MappedFiles.Resolve(plan.Track.FilePath, maps));
         var id = Store.Remember(scope, batch, name, new(plan.Track, "Move", plan.Track.FilePath,
             plan.ServerDestination, hash, hash, plan.Source, plan.Destination));
-        try { ArtistOrganizer.Move(plan, maps); }
+        try { ArtistOrganizer.Move(plan, maps,hash); }
+        catch (UnverifiedMoveException) { throw; }
         catch
         {
             if (File.Exists(plan.Source)) Store.Forget(scope, id);
@@ -34,7 +35,7 @@ sealed partial class Session
         string name = Dialogs.Input("Rename file (keep the extension)", Path.GetFileName(path));
         if (name != Path.GetFileName(name) || !string.Equals(Path.GetExtension(name), Path.GetExtension(path), StringComparison.OrdinalIgnoreCase))
             throw new IOException("Enter a filename with the original extension.");
-        var target = track.FilePath[..^Path.GetFileName(path).Length] + name;
+        var target = MappedFiles.Match(track.FilePath,maps).Renamed(track.FilePath,name);
         var destination = MappedFiles.Resolve(target, maps, allowMissing:true);
         if (Path.Exists(destination)) throw new IOException("That filename is already in use.");
         var move = new ArtistMove(track, path, destination, target, File.GetLastWriteTimeUtc(path));
@@ -109,15 +110,16 @@ sealed partial class Session
             batchBusy = false;
             if (api == Api)
             {
-                await MovedFiles.Scan(api,scope,scan);
+                await MovedFiles.NotifyHistory(api,scope,Store,steps,scan,moves);
                 string note="";
-                if(moves.Count>0)
+                if(steps.Any(s=>s.DeferredMatch))note=" No Plex update requested.";
+                else if(moves.Count>0)
                 {
                     var check=await MovedFiles.Verify(api,scope,moves);
                     await RefreshFileIndex(api,check);
                     note=" "+check.Message;
                 }
-                else await Sync();
+                else if(!steps.Any(s=>s.IsMatch))await Sync();
                 Status = $"{action} · {restored} of {steps.Count} changes."+note;
             }
         }

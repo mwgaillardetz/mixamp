@@ -25,16 +25,96 @@
    </ControlTemplate.Triggers>
   </ControlTemplate></Setter.Value></Setter>
  </Style>
+ <!-- Stagger the end points of the fine scratches so the grain reads as brushed metal, not stripes. -->
+ <DrawingBrush x:Key="ClicktunesGrain" TileMode="Tile" ViewportUnits="Absolute" Viewport="0,0,192,16"
+               ViewboxUnits="Absolute" Viewbox="0,0,192,16">
+  <DrawingBrush.Drawing><DrawingGroup>
+   <GeometryDrawing Brush="#12FFFFFF" Geometry="M0,0 h192 v1 H0 Z M0,6 h192 v1 H0 Z M0,13 h192 v1 H0 Z"/>
+   <GeometryDrawing Brush="#0D000000" Geometry="M0,2 h192 v1 H0 Z M0,9 h192 v1 H0 Z M0,15 h192 v1 H0 Z"/>
+   <GeometryDrawing Brush="#0EFFFFFF" Geometry="M12,1 h68 v1 H12 Z M97,4 h87 v1 H97 Z M28,7 h113 v1 H28 Z M4,11 h41 v1 H4 Z M74,12 h94 v1 H74 Z"/>
+   <GeometryDrawing Brush="#0B000000" Geometry="M64,3 h93 v1 H64 Z M6,5 h43 v1 H6 Z M132,8 h57 v1 H132 Z M37,10 h79 v1 H37 Z M108,14 h69 v1 H108 Z"/>
+  </DrawingGroup></DrawingBrush.Drawing>
+ </DrawingBrush>
+ <LinearGradientBrush x:Key="ClicktunesEngraving" StartPoint="0,0" EndPoint="1,0">
+  <GradientStop Color="#6A000000" Offset="0"/><GradientStop Color="#53000000" Offset=".48"/>
+  <GradientStop Color="#B0FFFFFF" Offset=".5"/><GradientStop Color="#80FFFFFF" Offset="1"/>
+ </LinearGradientBrush>
  <LinearGradientBrush x:Key="ClicktunesLcd" StartPoint="0,0" EndPoint="0,1">
-  <GradientStop Color="#D8DCC1" Offset="0"/><GradientStop Color="#E4E7D0" Offset="1"/>
+  <GradientStop Color="#A3A891" Offset="0"/><GradientStop Color="#D0D6B9" Offset=".08"/>
+  <GradientStop Color="#DFE4CB" Offset=".48"/><GradientStop Color="#E9ECD6" Offset=".94"/>
+  <GradientStop Color="#D3D7BC" Offset="1"/>
  </LinearGradientBrush>
- <SolidColorBrush x:Key="ClicktunesLcdRim" Color="#999C8D"/>
+ <LinearGradientBrush x:Key="ClicktunesLcdRim" StartPoint="0,0" EndPoint="0,1">
+  <GradientStop Color="#51544A" Offset="0"/><GradientStop Color="#828576" Offset=".54"/>
+  <GradientStop Color="#ECEEDF" Offset="1"/>
+ </LinearGradientBrush>
  <LinearGradientBrush x:Key="ClicktunesKey" StartPoint="0,0" EndPoint="0,1">
-  <GradientStop Color="#EEEEEE" Offset="0"/><GradientStop Color="#DFDFDF" Offset=".42"/>
-  <GradientStop Color="#CCCCCC" Offset=".58"/><GradientStop Color="#ACACAC" Offset="1"/>
+  <GradientStop Color="#FFFFFF" Offset="0"/><GradientStop Color="#FAFAFA" Offset=".16"/>
+  <GradientStop Color="#DEDEDE" Offset=".46"/><GradientStop Color="#B5B5B5" Offset=".5"/>
+  <GradientStop Color="#DCDCDC" Offset=".83"/><GradientStop Color="#FFFFFF" Offset="1"/>
  </LinearGradientBrush>
+ <RadialGradientBrush x:Key="ClicktunesDisc" Center=".5,.05" GradientOrigin=".5,.16" RadiusX=".83" RadiusY=".93">
+  <GradientStop Color="#FFFFFF" Offset="0"/><GradientStop Color="#F9F9F9" Offset=".2"/>
+  <GradientStop Color="#E7E7E7" Offset=".38"/><GradientStop Color="#B4B4B4" Offset=".41"/>
+  <GradientStop Color="#DEDEDE" Offset=".77"/><GradientStop Color="#F8F8F8" Offset=".93"/>
+  <GradientStop Color="#BEBEBE" Offset="1"/>
+ </RadialGradientBrush>
+ <LinearGradientBrush x:Key="ClicktunesDiscRim" StartPoint="0,0" EndPoint="0,1">
+  <GradientStop Color="#343434" Offset="0"/><GradientStop Color="#606060" Offset=".8"/>
+  <GradientStop Color="#F4F4F4" Offset="1"/>
+ </LinearGradientBrush>
+ <LinearGradientBrush x:Key="ClicktunesDiscBevel" StartPoint="0,0" EndPoint="0,1">
+  <GradientStop Color="#FFFFFF" Offset="0"/><GradientStop Color="#92FFFFFF" Offset=".38"/>
+  <GradientStop Color="#8D8D8D" Offset=".85"/><GradientStop Color="#535353" Offset="1"/>
+ </LinearGradientBrush>
+ <LinearGradientBrush x:Key="ClicktunesColumn" StartPoint="0,0" EndPoint="0,1">
+  <GradientStop Color="#E9EDF0" Offset="0"/><GradientStop Color="#C8CCD0" Offset=".06"/>
+  <GradientStop Color="#A7ACB1" Offset="1"/>
+ </LinearGradientBrush>
+ <LinearGradientBrush x:Key="ClicktunesRail" StartPoint="0,0" EndPoint="1,0">
+  <GradientStop Color="#BCC1C8" Offset="0"/><GradientStop Color="#E3E6E9" Offset=".12"/>
+  <GradientStop Color="#F5F7F9" Offset=".38"/><GradientStop Color="#FFFFFF" Offset=".70"/>
+  <GradientStop Color="#E6E8EB" Offset=".94"/><GradientStop Color="#C9CDD2" Offset="1"/>
+ </LinearGradientBrush>
+ <ControlTemplate x:Key="ClicktunesScrollThumb" TargetType="Thumb">
+  <Border Background="Transparent" Padding="1">
+   <Border x:Name="capsule" CornerRadius="5" BorderBrush="#2A69B0" BorderThickness="1">
+    <Border.Background>
+     <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+      <GradientStop Color="#398AE4" Offset="0"/><GradientStop Color="#80C8FF" Offset=".23"/>
+      <GradientStop Color="#2D91FA" Offset=".48"/><GradientStop Color="#1372EB" Offset=".64"/>
+      <GradientStop Color="#68BEFF" Offset=".92"/><GradientStop Color="#3498F4" Offset="1"/>
+     </LinearGradientBrush>
+    </Border.Background>
+    <Border x:Name="tint" CornerRadius="4">
+     <Border Margin="0,1,0,2" CornerRadius="4">
+      <Border.Background>
+       <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+        <GradientStop Color="#7FFFFFFF" Offset="0"/><GradientStop Color="#F5FFFFFF" Offset=".2"/>
+        <GradientStop Color="#8FFFFFFF" Offset=".34"/><GradientStop Color="#00FFFFFF" Offset=".48"/>
+       </LinearGradientBrush>
+      </Border.Background>
+     </Border>
+    </Border>
+   </Border>
+  </Border>
+  <ControlTemplate.Triggers>
+   <!-- Rotate the paint only; keep the Track and its drag coordinates native. -->
+   <DataTrigger Binding="{Binding Orientation,RelativeSource={RelativeSource AncestorType=ScrollBar}}" Value="Horizontal">
+    <Setter TargetName="capsule" Property="LayoutTransform"><Setter.Value><RotateTransform Angle="90"/></Setter.Value></Setter>
+   </DataTrigger>
+   <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="tint" Property="Background" Value="#26003DB9"/></Trigger>
+   <Trigger Property="IsDragging" Value="True"><Setter TargetName="tint" Property="Background" Value="#57002688"/></Trigger>
+  </ControlTemplate.Triggers>
+ </ControlTemplate>
  <LinearGradientBrush x:Key="ClicktunesDarkLcd" StartPoint="0,0" EndPoint="0,1">
-  <GradientStop Color="#363D33" Offset="0"/><GradientStop Color="#2B332C" Offset=".52"/><GradientStop Color="#343B30" Offset="1"/>
+  <GradientStop Color="#0D1511" Offset="0"/><GradientStop Color="#252E25" Offset=".06"/>
+  <GradientStop Color="#18211C" Offset=".52"/><GradientStop Color="#222B23" Offset=".96"/>
+  <GradientStop Color="#354034" Offset="1"/>
+ </LinearGradientBrush>
+ <LinearGradientBrush x:Key="ClicktunesDarkLcdRim" StartPoint="0,0" EndPoint="0,1">
+  <GradientStop Color="#535F56" Offset="0"/><GradientStop Color="#687567" Offset=".68"/>
+  <GradientStop Color="#909B88" Offset="1"/>
  </LinearGradientBrush>
  <LinearGradientBrush x:Key="ClicktunesDarkKey" StartPoint="0,0" EndPoint="0,1">
   <GradientStop Color="#525861" Offset="0"/><GradientStop Color="#484E57" Offset=".42"/>
@@ -43,10 +123,11 @@
  <Style x:Key="TransportKey" TargetType="Button">
   <Setter Property="Width" Value="32"/><Setter Property="Height" Value="32"/><Setter Property="Margin" Value="2,0"/>
   <Setter Property="Background" Value="Transparent"/>
+  <Setter Property="BorderBrush" Value="{x:Null}"/>
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
    <Grid Background="Transparent">
-    <Ellipse x:Name="disc" Fill="{TemplateBinding Background}"/>
-    <Ellipse x:Name="focus" StrokeThickness="1" Margin="1"/>
+    <Ellipse x:Name="disc" Fill="{TemplateBinding Background}" Stroke="{TemplateBinding BorderBrush}"/>
+    <Ellipse x:Name="focus" Stroke="{DynamicResource TransportBevel}" StrokeThickness="1" Margin="1"/>
     <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
    </Grid>
    <ControlTemplate.Triggers>
@@ -63,7 +144,7 @@
  <Style x:Key="VolumeRail" TargetType="RepeatButton">
   <Setter Property="Focusable" Value="False"/>
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RepeatButton">
-   <Grid Background="Transparent"><Border Height="3" CornerRadius="1.5" VerticalAlignment="Center" Background="{TemplateBinding Background}"/></Grid>
+   <Grid Background="Transparent"><Border Height="{DynamicResource FaderHeight}" CornerRadius="2.5" VerticalAlignment="Center" Background="{TemplateBinding Background}"/></Grid>
   </ControlTemplate></Setter.Value></Setter>
  </Style>
  <Style x:Key="PlayerFader" TargetType="Slider">
@@ -71,9 +152,18 @@
    <Grid Background="Transparent">
     <Border x:Name="focus" BorderThickness="1" CornerRadius="4"/>
     <Track x:Name="PART_Track" Margin="3,0">
-     <Track.DecreaseRepeatButton><RepeatButton Style="{StaticResource VolumeRail}" Background="{DynamicResource Accent}" Command="Slider.DecreaseLarge"/></Track.DecreaseRepeatButton>
-     <Track.IncreaseRepeatButton><RepeatButton Style="{StaticResource VolumeRail}" Background="{DynamicResource Muted}" Command="Slider.IncreaseLarge"/></Track.IncreaseRepeatButton>
-     <Track.Thumb><Thumb Width="11"><Thumb.Template><ControlTemplate TargetType="Thumb"><Ellipse Height="11" Fill="{DynamicResource Accent}" Stroke="{DynamicResource Paper}"/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
+     <Track.DecreaseRepeatButton><RepeatButton Style="{StaticResource VolumeRail}" Background="{DynamicResource FaderFill}" Command="Slider.DecreaseLarge"/></Track.DecreaseRepeatButton>
+     <Track.IncreaseRepeatButton><RepeatButton Style="{StaticResource VolumeRail}" Background="{DynamicResource FaderTrack}" Command="Slider.IncreaseLarge"/></Track.IncreaseRepeatButton>
+      <Track.Thumb><Thumb Width="{DynamicResource FaderSize}"><Thumb.Template><ControlTemplate TargetType="Thumb">
+       <Grid Height="{DynamicResource FaderSize}">
+        <Ellipse Fill="{DynamicResource FaderFace}" Stroke="{DynamicResource FaderRim}"/>
+        <Ellipse x:Name="bevel" Margin="1" Stroke="{DynamicResource TransportBevel}"/>
+       </Grid>
+       <ControlTemplate.Triggers>
+        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="bevel" Property="Stroke" Value="{DynamicResource Ink}"/></Trigger>
+        <Trigger Property="IsDragging" Value="True"><Setter TargetName="bevel" Property="Fill" Value="{DynamicResource Tint}"/></Trigger>
+       </ControlTemplate.Triggers>
+      </ControlTemplate></Thumb.Template></Thumb></Track.Thumb>
     </Track>
    </Grid>
    <ControlTemplate.Triggers>

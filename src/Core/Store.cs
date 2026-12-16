@@ -448,10 +448,10 @@ public sealed partial class Store
     {
         using var db = Open(settings);
         var table = redo ? "redo" : "undo";
-        using var cmd = Sql(db, $"SELECT id,name,data FROM {table} WHERE scope=$s AND batch=(SELECT batch FROM {table} WHERE scope=$s ORDER BY id DESC LIMIT 1) ORDER BY id DESC", ("$s", scope.Key));
+        using var cmd = Sql(db, $"SELECT id,name,data,batch FROM {table} WHERE scope=$s AND batch=(SELECT batch FROM {table} WHERE scope=$s ORDER BY id DESC LIMIT 1) ORDER BY id DESC", ("$s", scope.Key));
         using var r = cmd.ExecuteReader();
         List<UndoStep> steps = [];
-        while (r.Read()) steps.Add(new(r.GetInt64(0), r.GetString(1), JsonSerializer.Deserialize<Change>(r.GetString(2))!));
+        while (r.Read()) steps.Add(new(r.GetInt64(0), r.GetString(1), JsonSerializer.Deserialize<Change>(r.GetString(2))!,r.GetString(3)));
         return steps;
     }
 

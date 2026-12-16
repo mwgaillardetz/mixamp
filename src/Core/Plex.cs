@@ -247,6 +247,35 @@ public sealed class Plex : IDisposable
         return (buffer, total);
     }
 
+    internal async Task<string> Lyrics(string id,string library,CancellationToken ct)
+    {
+        var response = await Call("/library/metadata/" + E(id), ct:ct);
+        var item = response.Objects("Metadata").SingleOrDefault();
+        if (item == null || item.Str("ratingKey") != id ||
+            (item.Str("librarySectionID") is { Length: > 0 } section ? section : response.Str("librarySectionID")) != library)
+            return "";
+        var lyric = item.Objects("Media").SelectMany(m=>m.Objects("Part")).SelectMany(p=>p.Objects("Stream"))
+            .Where(s=>s.Num("streamType")==4 && s.Str("key").StartsWith("/library/streams/",StringComparison.Ordinal))
+            .OrderByDescending(s=>s.Num("selected")).FirstOrDefault();
+        if (lyric == null) return "";
+        var uri = Resolve(lyric.Str("key"));
+        if (!uri.AbsolutePath.StartsWith("/library/streams/",StringComparison.Ordinal)) return "";
+        using var request = new HttpRequestMessage(HttpMethod.Get,uri);
+        request.Headers.Accept.ParseAdd("text/plain, */*");
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(client.Timeout);
+        using var stream = await client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,timeout.Token);
+        if (stream.StatusCode==HttpStatusCode.NotFound) return "";
+        stream.EnsureSuccessStatusCode();
+        await stream.Content.LoadIntoBufferAsync(512*1024,timeout.Token);
+        var text = await stream.Content.ReadAsStringAsync(timeout.Token);
+        // The lyrics tab is a reading view, not a synchronized LRC player.
+        if (lyric.Str("codec").Equals("lrc",StringComparison.OrdinalIgnoreCase))
+            text = System.Text.RegularExpressions.Regex.Replace(text,
+                @"(?im)^\[(?:ar|al|ti|au|by|offset|re|ve|length):[^\r\n]*\]\r?$|(?:\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\])+[ \t]*", "");
+        return text.Trim();
+    }
+
     public async Task<Track> Fresh(string id, CancellationToken ct = default)
     {
         var response = await Call("/library/metadata/" + E(id), ct: ct);

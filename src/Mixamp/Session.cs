@@ -94,6 +94,7 @@ sealed partial class Session : INotifyPropertyChanged
         playlistId = "";
     bool descending,
         owned,
+        serverOwned,
         writable;
     public string Caption
     {
@@ -208,6 +209,9 @@ sealed partial class Session : INotifyPropertyChanged
             if(shuffleEnabled==value)return;
             shuffleEnabled=value;
             shuffleHistory.Clear();shuffleVisited.Clear();shuffleHistoryIndex=-1;
+            shufflePlan.Clear();
+            nextShufflePage = null;
+            WarmQueue();
             Changed();
             Changed(nameof(ShuffleLabel));
         }
@@ -215,8 +219,11 @@ sealed partial class Session : INotifyPropertyChanged
     public string ShuffleLabel => IsShuffleEnabled ? "Turn shuffle off" : "Turn shuffle on";
     readonly List<int> shuffleHistory = [];
     readonly HashSet<int> shuffleVisited = [];
+    readonly Queue<int> shufflePlan = new();
     int shuffleHistoryIndex=-1;
     Func<int,CancellationToken,Task<SongPage>>? shufflePage;
+    sealed record ShuffleBatch(Track[] Tracks, int[] Order, int Count, bool More, bool SourceSkipped);
+    Task<ShuffleBatch>? nextShufflePage;
     int shuffleOffset;
     Track? shuffleSourceTrack;
     bool shuffleSourceSkipped;
@@ -225,12 +232,114 @@ sealed partial class Session : INotifyPropertyChanged
     {
         if(!IsShuffleEnabled || (uint)index>=Queue.Count)return;
         shuffleVisited.Add(index);
+        if(shufflePlan.Contains(index))shufflePlan.Clear();
         if(shuffleHistoryIndex>=0 && shuffleHistory[shuffleHistoryIndex]==index)return;
         if(shuffleHistoryIndex+1<shuffleHistory.Count)
             shuffleHistory.RemoveRange(shuffleHistoryIndex+1,shuffleHistory.Count-shuffleHistoryIndex-1);
         shuffleHistory.Add(index);
         shuffleHistoryIndex=shuffleHistory.Count-1;
     }
+
+    // Planned entries aren't history until Next actually plays them. Going back
+    // first replays the forward history before consuming the rest of the plan.
+    IEnumerable<int> UpcomingIndices()
+    {
+        if (!IsShuffleEnabled)
+        {
+            for (int i = index + 1; i < Queue.Count; i++) yield return i;
+            yield break;
+        }
+
+        for (int i = shuffleHistoryIndex + 1; i < shuffleHistory.Count; i++)
+            yield return shuffleHistory[i];
+        foreach (int i in shufflePlan) yield return i;
+
+        foreach (int next in ShuffleCandidates())
+        {
+            shufflePlan.Enqueue(next);
+            yield return next;
+        }
+    }
+
+    IEnumerable<int> ShuffleCandidates()
+    {
+        var planned = shufflePlan.ToHashSet();
+        var candidates = Enumerable.Range(0, Queue.Count)
+            .Where(i => i != index && !shuffleVisited.Contains(i) && !planned.Contains(i)).ToArray();
+        for (int remaining = candidates.Length; remaining > 0;)
+        {
+            int slot = Random.Shared.Next(remaining);
+            int next = candidates[slot];
+            candidates[slot] = candidates[--remaining];
+            yield return next;
+        }
+    }
+
+    readonly QueueAudioCache queueAudio = new();
+    bool warmingEnabled, warmScheduled;
+
+    void ClearQueueAudio()
+    {
+        warmingEnabled = false;
+        nextShufflePage = null;
+        queueAudio.Clear();
+    }
+
+    void ScheduleWarmQueue()
+    {
+        if (!warmingEnabled || warmScheduled) return;
+        // Bulk edits fire once per row, before the caller adjusts the playhead.
+        warmScheduled = true;
+        Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+        {
+            warmScheduled = false;
+            WarmQueue();
+        }));
+    }
+
+    void WarmQueue()
+    {
+        if (!warmingEnabled || Current == null || cast.DeviceName != null || previewing ||
+            external != null || Current.Guid == "nav-radio") return;
+
+        if (IsShuffleEnabled && shufflePage != null && ShuffleExhausted)
+        {
+            if (nextShufflePage == null) queueAudio.Clear();
+            _ = WarmShufflePage();
+            return;
+        }
+        WarmTracks(UpcomingIndices().Select(i => Queue[i]));
+    }
+
+    void WarmTracks(IEnumerable<Track> upcoming)
+    {
+        var ids = new List<string>(QueueAudioCache.Lookahead);
+        Plex? plex = null;
+        Navidrome? nav = null;
+        foreach (var track in upcoming.Take(QueueAudioCache.Lookahead))
+        {
+            if (track.Id.Length == 0 || Store.IsLocal(track) || track.Guid == "nav-radio") continue;
+            if (IsNav(track.Id))
+            {
+                try
+                {
+                    var server = NavServer;
+                    if (!track.Id.StartsWith(server.Prefix, StringComparison.Ordinal)) continue;
+                    nav = server;
+                }
+                catch (Exception) { continue; } // A missing saved login must not interrupt playback.
+            }
+            else
+            {
+                if (Api == null || DownloadedIds.Contains(track.Id) ||
+                    track.LibraryId is { Length: > 0 } && track.LibraryId != Scope.Library) continue;
+                plex = Api;
+            }
+            ids.Add(track.Id);
+        }
+        _ = queueAudio.WarmAsync(plex, Scope, nav, ids);
+    }
+
     string radioCursor = "";
     string stationName = "";
     bool sonicRadio;
@@ -378,8 +487,12 @@ sealed partial class Session : INotifyPropertyChanged
         );
         Queue.CollectionChanged += (_, e) =>
         {
+            nextShufflePage = null;
+            shufflePlan.Clear();
+            ScheduleWarmQueue();
             if(e.Action==System.Collections.Specialized.NotifyCollectionChangedAction.Reset)
             {
+                ClearQueueAudio();
                 shuffleHistory.Clear();shuffleVisited.Clear();shuffleHistoryIndex=-1;
                 shufflePage=null;
                 return;
@@ -423,7 +536,14 @@ sealed partial class Session : INotifyPropertyChanged
             if (Current == null)
                 return;
             if (playing)
+            {
+                if (!warmingEnabled && cast.DeviceName == null)
+                {
+                    warmingEnabled = true;
+                    WarmQueue();
+                }
                 timer.Start();
+            }
             else
                 timer.Stop();
             nextReport = DateTime.UtcNow.AddSeconds(10);
@@ -433,6 +553,7 @@ sealed partial class Session : INotifyPropertyChanged
         };
         audio.Failed += async msg =>
         {
+            ClearQueueAudio();
             Changed(nameof(Playing));
             Changed(nameof(TransportAction));
             timer.Stop();
@@ -793,6 +914,7 @@ sealed partial class Session : INotifyPropertyChanged
             importRoots = MusicImport.Roots(lib);
             serverName = name;
             owned = canDelete;
+            serverOwned = owner;
             allowDownloads=owner || lib.Str("allowSync").ToLowerInvariant() is "1" or "true";
             downloadedPlaylist="";
             writable = owner || lib.Str("allowEdit").ToLowerInvariant() is "1" or "true";
@@ -803,6 +925,7 @@ sealed partial class Session : INotifyPropertyChanged
             if(remote.HasValue && !demo)account.SaveRoute(machine,remote.Value);
             Store.Set("installation", "lastScope", JsonSerializer.Serialize(Scope));
             Store.Set(Scope.Key, "caption", Caption);
+            if (name.Length != 0) Store.Set(Scope.Key, "serverName", name);
             RestoreQueue();
             Section = "Songs";
             ClearNavigationHistory();
@@ -828,7 +951,7 @@ sealed partial class Session : INotifyPropertyChanged
             if (await openedLibrary.CheckBrowseChanges(ct) && library == openedLibrary)
             {
                 if (Section == "Songs" && Selected == null) await Refresh(ct);
-                else LibraryProgress = "Library changes found. Reopen Songs to refresh this view.";
+                else LibraryProgress = "Library changes found. Reopen Library to refresh this view.";
             }
         }
         catch (OperationCanceledException) { }
@@ -1017,6 +1140,7 @@ sealed partial class Session : INotifyPropertyChanged
 
     void Stop()
     {
+        ClearQueueAudio();
         resumePosition=null;
         playback.Cancel();
         timer.Stop();
@@ -1064,6 +1188,15 @@ sealed partial class Session : INotifyPropertyChanged
         if(download!=null)uri=new Uri(download.File);
         if (uri == null && Api == null)
             throw new IOException("Connect to the selected Plex library for playback.");
+        warmingEnabled = false;
+        nextShufflePage = null;
+        CachedAudio? cached = null;
+        if (preview != null || track.Guid == "nav-radio" || uri != null && !navMusic && !uri.IsFile)
+            queueAudio.Clear();
+        else if (navMusic)
+            cached = queueAudio.Take(null, Scope, NavServer, track.Id);
+        else if (uri == null && (string.IsNullOrEmpty(track.LibraryId) || track.LibraryId == Scope.Library))
+            cached = queueAudio.Take(Api, Scope, null, track.Id);
         _ = Report("stopped");
         playback.Cancel();
         playback = new();
@@ -1076,29 +1209,27 @@ sealed partial class Session : INotifyPropertyChanged
         UpdatePlayer();
         if (uri == null)
         {
-            var fresh = await Api!.Fresh(track.Id, ct);
+            if (cached != null && (cached.Track is not { } hit || hit.Id != track.Id || hit.Identity != track.Identity))
+                cached = null;
+            var fresh = cached?.Track ?? await Api!.Fresh(track.Id, ct);
             if (fresh.Identity != track.Identity)
                 throw new IOException(
                     "The media part has changed. Sync and select the recording again."
                 );
             track = fresh with { QueueItem = track.QueueItem, PlaylistItem = track.PlaylistItem };
         }
+        var cueScope = track.LibraryId is { Length: > 0 } ? Scope with { Library = track.LibraryId } : Scope;
         var cue =
             full || localMusic || uri?.IsFile == false
                 ? new Cue()
                 : preview
-                    ?? download?.Cue ?? await ReadCue(
-                        track.LibraryId is { Length: > 0 }
-                            ? Scope with
-                            {
-                                Library = track.LibraryId,
-                            }
-                            : Scope,
-                        track, ct
-                    );
+                    ?? download?.Cue ?? await ReadCue(cueScope, track, ct);
         if (track.Duration > 0)
             cue.Validate(track.Duration);
-        await audio.Start(track, cue, Api, uri, ct);
+        if (cached != null)
+            await audio.StartCached(track, cue, navMusic ? null : Api, uri, cached, ct);
+        else
+            await audio.Start(track, cue, Api, uri, ct);
         ct.ThrowIfCancellationRequested();
         if(fromPosition is long ms && ms>(cue.Start??0) && ms<(cue.End??track.Duration))audio.Seek(ms);
         if(localMusic)Store.RecordLocalPlay(track.Id);
@@ -1109,6 +1240,8 @@ sealed partial class Session : INotifyPropertyChanged
         previewing = preview != null;
         Current = track;
         if(!previewing && external==null)RememberShuffleTrack();
+        warmingEnabled = true;
+        WarmQueue();
         UpdatePlayer();
         timer.Start();
         nextReport = DateTime.UtcNow.AddSeconds(10);
@@ -1259,6 +1392,47 @@ sealed partial class Session : INotifyPropertyChanged
         await Start(Queue[index], full);
     }
 
+    bool ShuffleExhausted => shuffleHistoryIndex + 1 >= shuffleHistory.Count && shufflePlan.Count == 0 &&
+        !Enumerable.Range(0, Queue.Count).Any(i => i != index && !shuffleVisited.Contains(i));
+
+    // Keep lazy library/playlist pages private until Next. Turning shuffle off
+    // before then must leave a single-song selection as a single-song queue.
+    async Task<ShuffleBatch> ReadShufflePage()
+    {
+        var source = shuffleSourceTrack;
+        bool skipped = shuffleSourceSkipped;
+        var page = await shufflePage!(shuffleOffset, playback.Token);
+        var tracks = new List<Track>();
+        foreach (var track in page.Tracks)
+        {
+            if (!skipped && source != null && track.Id == source.Id &&
+                (string.IsNullOrEmpty(source.PlaylistItem) || track.PlaylistItem == source.PlaylistItem))
+            {
+                skipped = true;
+                continue;
+            }
+            if (track.Id != "") tracks.Add(track);
+        }
+        var order = Enumerable.Range(0, tracks.Count).ToArray();
+        Random.Shared.Shuffle(order);
+        return new(tracks.ToArray(), order, page.Tracks.Count, page.More, skipped);
+    }
+
+    async Task WarmShufflePage()
+    {
+        var pending = nextShufflePage ??= ReadShufflePage();
+        try
+        {
+            var page = await pending;
+            if (pending == nextShufflePage && warmingEnabled && cast.DeviceName == null)
+                WarmTracks(page.Order.Select(i => page.Tracks[i]));
+        }
+        catch (Exception)
+        {
+            if (pending == nextShufflePage) nextShufflePage = null;
+        }
+    }
+
     async Task<bool> LoadShufflePage()
     {
         while(shufflePage is {} read)
@@ -1266,22 +1440,15 @@ sealed partial class Session : INotifyPropertyChanged
             var pendingPlayback=playback;
             int pendingIndex=index, pendingCount=Queue.Count;
             var pendingTrack=Current;
-            var page=await read(shuffleOffset,pendingPlayback.Token);
+            var page=await (nextShufflePage ?? ReadShufflePage());
             if(shufflePage!=read || playback!=pendingPlayback || index!=pendingIndex ||
                 Queue.Count!=pendingCount || Current!=pendingTrack || !IsShuffleEnabled)return false;
-            shuffleOffset+=page.Tracks.Count;
-            if(!page.More || page.Tracks.Count==0)shufflePage=null;
-            foreach(var track in page.Tracks)
-            {
-                if(!shuffleSourceSkipped && track.Id==shuffleSourceTrack?.Id &&
-                    (string.IsNullOrEmpty(shuffleSourceTrack.PlaylistItem) ||
-                        track.PlaylistItem==shuffleSourceTrack.PlaylistItem))
-                {
-                    shuffleSourceSkipped=true;
-                    continue;
-                }
-                if(track.Id!="")Queue.Add(track);
-            }
+            nextShufflePage = null;
+            shuffleOffset+=page.Count;
+            shuffleSourceSkipped = page.SourceSkipped;
+            if(!page.More || page.Count==0)shufflePage=null;
+            foreach(var track in page.Tracks)Queue.Add(track);
+            foreach(int i in page.Order)shufflePlan.Enqueue(pendingCount + i);
             if(Queue.Count>pendingCount)return true;
         }
         return true;
@@ -1336,8 +1503,7 @@ sealed partial class Session : INotifyPropertyChanged
         if(IsShuffleEnabled)
         {
             RememberShuffleTrack();
-            if(step>0 && shuffleHistoryIndex+1>=shuffleHistory.Count &&
-                !Enumerable.Range(0,Queue.Count).Any(i=>i!=index && !shuffleVisited.Contains(i)))
+            if(step>0 && ShuffleExhausted)
             {
                 if(!await LoadShufflePage())return;
             }
@@ -1361,9 +1527,7 @@ sealed partial class Session : INotifyPropertyChanged
                 }
                 if(next<0)
                 {
-                    var candidates=Enumerable.Range(0,Queue.Count)
-                        .Where(i=>i!=index && !shuffleVisited.Contains(i)).ToArray();
-                    next=candidates.Length>0 ? candidates[Random.Shared.Next(candidates.Length)] : Queue.Count;
+                    next = shufflePlan.TryDequeue(out var planned) ? planned : ShuffleCandidates().FirstOrDefault(Queue.Count);
                 }
             }
         }
@@ -1565,6 +1729,7 @@ sealed partial class Session : INotifyPropertyChanged
                 Status="Connecting to speaker…";
                 var handoffPosition=Current?.Id==tracksToCast.FirstOrDefault()?.Id ? Position/1000.0 : 0;
                 await Task.Run(()=>cast.Start(chosen.Id,castApi,castScope,tracksToCast.Select(CastSong.From).ToArray(),handoffPosition));
+                ClearQueueAudio();
                 castTarget=chosen.Id;
                 if(audio.Playing)audio.Toggle();
                 UpdatePlayer();timer.Start();
@@ -1739,6 +1904,7 @@ sealed partial class Session : INotifyPropertyChanged
                 break;
             case "Stop":
                 if(cast.DeviceName!=null){await Run("Stop casting");break;}
+                ClearQueueAudio();
                 if(audio.Playing)audio.Toggle();
                 if(Seekable)Seek(Minimum);
                 UpdatePlayer();
@@ -1874,7 +2040,7 @@ sealed partial class Session : INotifyPropertyChanged
         string? ChooseFolder()
         {
             var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Choose the local or shared folder for " + root };
-            return dialog.ShowDialog(Application.Current.MainWindow) == true ? dialog.FolderName : null;
+            return dialog.ShowDialog(Dialogs.Owner) == true ? dialog.FolderName : null;
         }
         if (folderOnly)
         {
@@ -1922,6 +2088,7 @@ sealed partial class Session : INotifyPropertyChanged
         connection.Cancel();
         search.Cancel();
         Stop();
+        queueAudio.Dispose();
         Api?.Dispose();
         audio.Dispose();
     }

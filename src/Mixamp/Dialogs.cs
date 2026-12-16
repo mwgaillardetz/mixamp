@@ -4,12 +4,16 @@ namespace Mixamp;
 
 static class Dialogs
 {
+    // File setup can be launched from the modal Settings window. Keep each prompt above it.
+    internal static Window Owner => Application.Current.MainWindow.OwnedWindows.OfType<Window>()
+        .FirstOrDefault(window => window.IsVisible && window is SettingsWindow or FixMatchWindow) ?? Application.Current.MainWindow;
+
     public static Window Window(string title, FrameworkElement body, double width = 440)
     {
         var w = new Window
         {
             Title = title,
-            Owner = Application.Current.MainWindow,
+            Owner = Owner,
             Width = width,
             MaxHeight = SystemParameters.WorkArea.Height * .9,
             SizeToContent = SizeToContent.Height,
@@ -17,7 +21,8 @@ static class Dialogs
             Content = body,
             ShowInTaskbar = false,
         };
-        if (w.Owner is MainWindow owner) { w.FontFamily = owner.FontFamily; w.FontWeight = owner.FontWeight; }
+        w.FontFamily = w.Owner.FontFamily;
+        w.FontWeight = w.Owner.FontWeight;
         w.PreviewKeyDown += (s, e) =>
         {
             if (e.Key == Key.Escape)

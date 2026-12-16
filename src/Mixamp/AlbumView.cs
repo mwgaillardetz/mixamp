@@ -11,40 +11,26 @@ public partial class MainWindow
         catch(Exception ex){vm.Status=Session.Message(ex);}
     }
 
-    double detailsPaneWidth = 206;
+    double detailsPaneWidth = 272;
     void ToggleDetails(object sender,RoutedEventArgs e)
     {
         DockedQueue.Visibility = Visibility.Collapsed;
         Inspector.Visibility=Inspector.IsVisible?Visibility.Collapsed:Visibility.Visible;
         RefreshDetails();
     }
-    CancellationTokenSource? detailRequest;
-    async void RefreshDetails()
+
+    internal void CloseInspector()
+    {
+        Inspector.Visibility = Visibility.Collapsed;
+        DetailsButton.Focus();
+    }
+
+    internal void RefreshDetails()
     {
         var track = Inspector.IsVisible
             ? (Songs.IsVisible && vm.Selected is { Id.Length: > 0 } selected ? selected : vm.NowPlayingTrack)
             : null;
-        if (ReferenceEquals(DetailContent.DataContext, track)) return;
-        DetailContent.DataContext = track;
-        detailRequest?.Cancel();
-        DetailArt.Source=null;DetailRange.Text="";
-        if(track==null || vm.Api is not {} api || Store.IsLocal(track) || Session.IsNav(track.Id))return;
-        using var request=new CancellationTokenSource();
-        detailRequest=request;
-        try
-        {
-            var cue=await new Library(api,vm.Scope).PlaybackCue(vm.Store,track,request.Token);
-            request.Token.ThrowIfCancellationRequested();
-            DetailRange.Text=$"Playback range  {Cue.Format(cue.Start??0)} – {Cue.Format(cue.End??track.Duration)}";
-            if(track.Thumb.Length>0)
-            {
-                var image=await Session.Thumbnail(api!,track.Thumb,request.Token);
-                if(!request.IsCancellationRequested)DetailArt.Source=image;
-            }
-        }
-        catch(OperationCanceledException) when(request.IsCancellationRequested) { }
-        catch(Exception ex){if(!request.IsCancellationRequested)vm.Status=Session.Message(ex);}
-        finally{if(detailRequest==request)detailRequest=null;}
+        InspectorView.Inspect(vm, track);
     }
 
     async void ChangeSearchField(object sender,SelectionChangedEventArgs e)

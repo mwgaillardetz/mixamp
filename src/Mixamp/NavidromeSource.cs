@@ -42,7 +42,9 @@ sealed partial class Session
         var bytes=JsonSerializer.SerializeToUtf8Bytes(login);
         try{Store.Set("installation","navLogin",Convert.ToBase64String(ProtectedData.Protect(bytes,null,DataProtectionScope.CurrentUser)));}
         finally{CryptographicOperations.ZeroMemory(bytes);}
+        queueAudio.Clear();
         navServer=server;stationUrls.Clear();NavPlaylists=[];
+        WarmQueue();
         Changed(nameof(HasNav));Changed(nameof(NavPlaylists));
         await OpenNav(NavSongs);
     }

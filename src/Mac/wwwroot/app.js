@@ -15,7 +15,7 @@ function setSetupBusy(busy){
   setupBusy=busy;
   $("setupBusy").hidden=!busy;
   document.body.setAttribute("aria-busy",String(busy));
-  for(const child of document.body.children)if(!["setupBusy","review"].includes(child.id))child.inert=busy;
+  for(const child of document.body.children)if(!["setupBusy","review","settings"].includes(child.id))child.inert=busy;
 }
 const trackDragType="application/x-mixamp-tracks";
 let trackDrag;
@@ -32,21 +32,30 @@ let eqMode="Auto", ctx, filters, preamp, analyser, fft, waveform, frame=0, lastF
 const collator=new Intl.Collator(undefined,{numeric:true,sensitivity:"base"});
 const time=s=>Math.floor(Math.max(0,s||0)/60)+":"+String(Math.floor(Math.max(0,s||0))%60).padStart(2,"0");
 async function call(action, params={}, signal) {
-  if(reconnecting && !connected && !action.startsWith("nav") && !action.startsWith("local") && !["resume","config","launchSongs","setting","saveLibrarySearch","connectionInfo","downloadedIds","downloads"].includes(action))await reconnecting;
+  if(reconnecting && !connected && !action.startsWith("nav") && !action.startsWith("local") && !["resume","config","launchSongs","setting","saveLibrarySearch","connectionInfo","downloadedIds","downloads","warmQueue","clearQueueAudio","inspectorInfo","favorite","lyrics"].includes(action))await reconnecting;
   const res=await fetch("/command",{method:"POST",headers:{"Content-Type":"application/json","X-Mixamp":"app"},signal,body:JSON.stringify({action,...params})});
   const data=await res.json();
   if(!res.ok){const error=Error(data.error||"Request failed");error.offline=data.offline===true;throw error;}
   return data;
 }
 function run(fn){return async (...args)=>{try{await fn(...args);}catch(e){if(e.message!=="Canceled" && e.name!=="AbortError")$("status").textContent=e.message;}};}
-function popup(entries,x,y){
+let popupTrigger=null;
+function closePopup(restore=false){
+  menu.hidden=true;
+  popupTrigger?.setAttribute("aria-expanded","false");
+  if(restore)popupTrigger?.focus({preventScroll:true});
+  popupTrigger=null;
+}
+function popup(entries,x,y,trigger=null){
+  closePopup();popupTrigger=trigger;
+  trigger?.setAttribute("aria-expanded","true");
   menu.replaceChildren();
-  for(const [label,fn] of entries){const b=document.createElement("button");b.textContent=label;b.disabled=!fn;b.onclick=run(async()=>{menu.hidden=true;await fn();});menu.append(b);}
+  for(const [label,fn] of entries){const b=document.createElement("button");b.textContent=label;b.disabled=!fn;b.onclick=run(async()=>{closePopup(true);await fn();});menu.append(b);}
   menu.hidden=false;menu.style.left=Math.max(2,Math.min(x,innerWidth-menu.offsetWidth-4))+"px";
   menu.style.top=Math.max(2,Math.min(y,innerHeight-menu.offsetHeight-4))+"px";menu.querySelector("button")?.focus();
 }
-document.addEventListener("pointerdown",e=>{if(!menu.contains(e.target))menu.hidden=true;});
-document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!menu.hidden){e.preventDefault();menu.hidden=true;}});
+document.addEventListener("pointerdown",e=>{if(!menu.hidden&&!menu.contains(e.target))closePopup();});
+document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!menu.hidden){e.preventDefault();closePopup(true);}});
 const toolEntries=new Map();
 function tool(id,entries){toolEntries.set(id,entries);$(id).onclick=e=>{const r=e.currentTarget.getBoundingClientRect();popup(entries(),r.left,r.bottom+2);};}
 function applyTheme(entry) {
@@ -58,13 +67,13 @@ function applyTheme(entry) {
   const [r,g,b]=entry.palette.paper.slice(1).match(/../g).map(hex=>parseInt(hex,16));
   root.style.colorScheme=(.2126*r+.7152*g+.0722*b)>145?"light":"dark";
   layoutLimeShell();
-  $("inspect").hidden=currentTheme==="LimeWireframe";
+  $("inspect").hidden=traditionalLime();
   if($("inspect").hidden && !$("inspector").hidden)setDetailsOpen(false);
   syncGlass();
   const classic=entry.name==="Bitstream 98", seek=$("seek");
   const seekParent=document.querySelector(traditionalLime()?"#limeSeek":classic?"header":".deck");
   if(seek.parentElement!==seekParent)seekParent.append(seek);
-  spectrumInk=entry.palette.accent;document.dispatchEvent(new Event("mixamp-theme"));
+  spectrumInk=entry.palette.accent;
 }
 // Keep the original controls (and their playback state) when docking them in the skin.
 const limeSlots=[[".transport","limeKeys"],["#cast","limeCast"],[".volume","limeVolume"],["#bars","limeScreen"]]
@@ -77,6 +86,7 @@ limeStop.title="Stop";limeStop.setAttribute("aria-label","Stop");
 limeStop.onclick=run(async()=>{
   if(castDevice){await castControl("stop");return;}
   audio.pause();if(playing)audio.currentTime=0;
+  clearQueueAudio();
 });
 function updateLimeCaption(){
   if(currentTheme!=="LimeWireframe")return;
@@ -138,25 +148,6 @@ function configureWingGrip(button,key,direction){
 }
 configureWingGrip($("resizeBrowse"),"browseWidth",-1);
 configureWingGrip($("resizeLibrary"),"libraryWidth",1);
-function configureSidebarWidth(saved){
-  const rail=$("sourcesRail");
-  let width=Number(saved),pending,writer;
-  if(Number.isInteger(width) && width>=132)rail.style.width=width+"px";
-  // Native CSS resizing sets an inline width. Viewport constraints only change the rendered width.
-  new MutationObserver(()=>{
-    const next=Math.round(parseFloat(rail.style.width));
-    if(!Number.isFinite(next) || next<132 || next===width)return;
-    width=pending=next;
-    if(!writer)writer=run(async()=>{
-      try{
-        while(pending!=null){
-          const value=String(pending);pending=null;
-          await call("setting",{id:"sidebarWidth",value});
-        }
-      }finally{writer=null;}
-    })();
-  }).observe(rail,{attributes:true,attributeFilter:["style"]});
-}
 function displayLimeDrawers(){
   const root=document.documentElement;
   root.classList.toggle("limeNavOpen",limeNavOpen);
@@ -183,8 +174,13 @@ async function chooseLimeStyle(style){
 }
 $("limeLibrary").onclick=run(()=>chooseLimeStyle("modern"));
 $("limeTraditional").onclick=run(()=>chooseLimeStyle("traditional"));
-$("limeShell").addEventListener("mousedown",e=>{
-  if(e.button===0 && e.target===$("limeShell"))window.external?.sendMessage?.("head-drag");
+document.querySelector("header").addEventListener("mousedown",e=>{
+  if(e.button!==0 || e.defaultPrevented)return;
+  // The traditional header also spans transparent space outside the clipped skin.
+  if(!e.target.closest(".headOnly #limeShell,.headOnly .wingArt,.limeModern header"))return;
+  if(e.target.closest("button,a,input,label,select,textarea,[draggable=true],#limeTracks,#albumPanel"))return;
+  e.preventDefault();
+  window.external?.sendMessage?.("head-drag");
 });
 function sizeLimeShell(){
   if(!traditionalLime())return;
@@ -286,15 +282,6 @@ function syncGlass(){
   else document.documentElement.classList.toggle("glass",on);
 }
 reducedGlass.addEventListener("change",()=>{if(currentTheme)syncGlass();});
-async function toggleGlass(){
-  const on=!glassWanted;
-  await call("setting",{id:"glass",value:on?"on":"off"});
-  glassWanted=on;syncGlass();
-}
-async function chooseTheme(name){
-  await call("setting",{id:"theme",value:name});
-  applyTheme(themes.find(entry=>entry.name===name));
-}
 function applyClicktunesAccent(accent){
   clicktunesAccent=accent;
   const style=document.documentElement.style;
@@ -304,14 +291,9 @@ function applyClicktunesAccent(accent){
   style.setProperty("--ct-marker-light",accent.name==="Graphite"?"#23538a":accent.bottom);
   style.setProperty("--ct-marker-dark",accent.name==="Graphite"?"#89baf2":accent.top);
 }
-async function chooseClicktunesAccent(theme,accent){
-  await call("setting",{id:"clicktunesAccent",value:accent.name});
-  applyClicktunesAccent(accent);
-  await chooseTheme(theme);
-}
-const fontChoices={ubuntu:"Ubuntu",barlow:"Barlow",atkinson:"Atkinson Hyperlegible Next",theme:"Theme font"};
+const fontChoices={system:"System",ubuntu:"Ubuntu",barlow:"Barlow",atkinson:"Atkinson Hyperlegible Next",theme:"Theme font"};
 function applyFont(key){
-  document.documentElement.dataset.font=Object.hasOwn(fontChoices,key)?key:"ubuntu";
+  document.documentElement.dataset.font=Object.hasOwn(fontChoices,key)?key:"system";
 }
 function ask(title,{value,choices,lines,connection=false,secret=false,confirmLabel="Continue"}={}){
   const dlg=$("review"),body=$("reviewBody"); body.replaceChildren();dlg.querySelector("h2").textContent=title;
@@ -343,11 +325,109 @@ function layoutColumns(shown){
     columnWidths[key]+"px":`minmax(${min}px,${key==="title"?2:1}fr)`).join(" "));
   grid.style.setProperty("--width",shown.reduce((sum,[key,,min])=>sum+(columnWidths[key]??min),0)+"px");
 }
-function saveColumnWidths(){
-  const value=JSON.stringify(columnWidths);
-  columnSave=columnSave.catch(()=>{}).then(()=>call("setting",{id:"columnWidths",value}));
+function saveColumnSetting(id,value){
+  columnSave=columnSave.catch(()=>{}).then(()=>call("setting",{id,value}));
   return columnSave;
 }
+const columnHead=$("head");
+let columnDrag,suppressColumnClick=false;
+function columnTarget(dx){
+  const {cell,x}=columnDrag;
+  // A short tug swaps neighbors; further moves follow the pointer.
+  const sibling=dx<0?"previousElementSibling":"nextElementSibling";
+  let target=cell[sibling];
+  if(!target)return cell;
+  while(target[sibling]){
+    const r=target[sibling].getBoundingClientRect();
+    if(dx<0?x>r.right-12:x<r.left+12)break;
+    target=target[sibling];
+  }
+  return target;
+}
+function previewColumnMove(){
+  const drag=columnDrag, bounds=grid.getBoundingClientRect();
+  const head=columnHead.getBoundingClientRect(), dx=drag.x-drag.start;
+  let target=drag.cell;
+  // Measure the return zone in screen coordinates, independent of edge scrolling.
+  if(drag.y>=head.top && drag.y<head.bottom && Math.abs(dx)>=drag.threshold){
+    const step=drag.x<bounds.left+24?-10:drag.x>bounds.right-24?10:0;
+    const left=grid.scrollLeft;
+    if(step)grid.scrollLeft+=step;
+    target=columnTarget(dx+grid.scrollLeft-drag.scroll);
+    if(target!==drag.cell){
+      if(grid.scrollLeft!==left)drag.frame=requestAnimationFrame(previewColumnMove);
+      // Widen only behind the pointer so a short outward tug stays a swap.
+      drag.threshold=Math.max(drag.threshold,Math.min(25,Math.abs(dx)-3));
+    }
+  }
+  const keep=target===drag.cell;
+  if(keep)grid.scrollLeft=drag.scroll;
+  if(target===drag.target)return;
+  drag.target?.classList.remove("insertBefore","insertAfter");
+  drag.target=target;
+  drag.cell.classList.toggle("keepColumn",keep);
+  if(keep){
+    const x=Math.max(bounds.left+60,Math.min(bounds.right-60,drag.start));
+    drag.cell.style.setProperty("--keepX",x-drag.cell.getBoundingClientRect().left+"px");
+  }else target.classList.add(target.offsetLeft<drag.cell.offsetLeft?"insertBefore":"insertAfter");
+}
+function finishColumnMove(commit=false){
+  if(!columnDrag)return;
+  const {button,id,cell,target,frame,scroll}=columnDrag;
+  columnDrag=null;
+  cancelAnimationFrame(frame);
+  if(!commit)grid.scrollLeft=scroll;
+  cell.classList.remove("movingColumn","keepColumn");
+  cell.style.removeProperty("--keepX");
+  target?.classList.remove("insertBefore","insertAfter");
+  suppressColumnClick=true;
+  if(button.hasPointerCapture(id))button.releasePointerCapture(id);
+}
+columnHead.onpointerdown=e=>{
+  if(e.button!==0 || !e.isPrimary || columnDrag)return;
+  suppressColumnClick=false;
+  const button=e.target.closest("button");
+  if(!button)return;
+  button.setPointerCapture(e.pointerId);
+  columnDrag={button,cell:button.parentElement,id:e.pointerId,start:e.clientX,startY:e.clientY,scroll:grid.scrollLeft,threshold:10};
+};
+columnHead.onpointermove=e=>{
+  const drag=columnDrag;
+  if(drag?.id!==e.pointerId || (!drag.target && Math.max(Math.abs(e.clientX-drag.start),Math.abs(e.clientY-drag.startY))<4))return;
+  drag.cell.classList.add("movingColumn");
+  drag.x=e.clientX;drag.y=e.clientY;
+  cancelAnimationFrame(drag.frame);
+  previewColumnMove();
+};
+columnHead.onpointerup=run(async e=>{
+  if(columnDrag?.id!==e.pointerId)return;
+  const {cell,target}=columnDrag;
+  if(!target){columnDrag=null;return;}
+  const head=columnHead.getBoundingClientRect();
+  if(cell===target || e.clientY<head.top || e.clientY>=head.bottom){finishColumnMove();return;}
+  finishColumnMove(true);
+  const index=heading=>fields.findIndex(([key])=>key===heading.firstElementChild.dataset.field);
+  const from=index(cell),to=index(target);
+  fields.splice(to,0,...fields.splice(from,1));
+  headers();render();
+  await saveColumnSetting("columnOrder",fields.map(([key])=>key).join("|"));
+});
+columnHead.onpointercancel=columnHead.onlostpointercapture=e=>{
+  if(columnDrag?.id===e.pointerId)finishColumnMove();
+};
+document.addEventListener("keydown",e=>{
+  if(e.key==="Escape" && columnDrag){e.preventDefault();finishColumnMove();}
+});
+columnHead.addEventListener("click",e=>{
+  if(e.detail && suppressColumnClick){e.stopPropagation();e.preventDefault();}
+},true);
+// The right half of a divider's hit area depends on the next heading's width.
+const columnGrips=new ResizeObserver(entries=>{
+  for(const {target,contentRect} of entries){
+    const previous=target.previousElementSibling;
+    if(previous)previous.style.setProperty("--gripOverlap",Math.max(0,Math.min(24,contentRect.width/2-12))+"px");
+  }
+});
 function configureColumnResize(cell,key,label,shown){
   const grip=document.createElement("span");
   grip.className="columnGrip";grip.tabIndex=0;grip.setAttribute("role","separator");
@@ -366,34 +446,33 @@ function configureColumnResize(cell,key,label,shown){
     grip.setAttribute("aria-valuenow",columnWidths[key]);layoutColumns(shown);
   }
   cell.append(grip);
-  cell.title="Click to sort; drag left or right to resize "+label;
-  let drag,suppressClick=false;
+  columnGrips.observe(cell);
+  cell.title="Click to sort; drag left or right to move "+label;
+  let drag;
   grip.onfocus=()=>grip.setAttribute("aria-valuenow",width());
-  cell.onpointerdown=e=>{
-    if(e.button!==0 || drag)return;
-    suppressClick=false;
-    drag={id:e.pointerId,x:e.clientX,start:width(),edge:e.target===grip};
-    e.target.setPointerCapture(e.pointerId);
+  grip.onpointerdown=e=>{
+    if(e.button!==0 || !e.isPrimary || drag)return;
+    drag={id:e.pointerId,x:e.clientX,start:width()};
+    grip.setPointerCapture(e.pointerId);
   };
-  cell.onpointermove=e=>{
+  grip.onpointermove=e=>{
     if(drag?.id!==e.pointerId)return;
     const dx=e.clientX-drag.x;
-    if(!drag.moved && Math.abs(dx)<(drag.edge?1:4))return;
+    if(!drag.moved && Math.abs(dx)<1)return;
     drag.moved=true;resize(drag.start+dx);
   };
-  cell.onlostpointercapture=run(async()=>{
-    suppressClick=!!drag?.moved;drag=null;
-    if(suppressClick)await saveColumnWidths();
+  grip.onlostpointercapture=run(async()=>{
+    const moved=drag?.moved;drag=null;
+    if(moved)await saveColumnSetting("columnWidths",JSON.stringify(columnWidths));
   });
-  cell.addEventListener("click",e=>{
-    if(e.detail && (drag?.moved || suppressClick)){e.stopPropagation();e.preventDefault();}
-  },true);
   grip.onkeydown=run(async e=>{
     if(e.key!=="ArrowLeft" && e.key!=="ArrowRight")return;
-    e.preventDefault();resize(width()+(e.key==="ArrowLeft"?-8:8));await saveColumnWidths();
+    e.preventDefault();resize(width()+(e.key==="ArrowLeft"?-8:8));await saveColumnSetting("columnWidths",JSON.stringify(columnWidths));
   });
 }
 function headers(){
+  finishColumnMove();
+  columnGrips.disconnect();
   const shown=fields.filter(f=>columns.has(f[0]));
   layoutColumns(shown);$("head").replaceChildren();
   for(const [key,label] of shown){const b=document.createElement("button");b.dataset.field=key;
@@ -577,7 +656,7 @@ $("navPlaylists").ontoggle=run(async()=>{
   if(generation!==navGeneration)return;
   $("navLinks").replaceChildren(...lists.map(list=>{
     const button=document.createElement("button");
-    button.className="nav";button.textContent=list.name;button.dataset.id=list.id;
+    button.className="nav";button.textContent=button.title=list.name;button.dataset.id=list.id;
     button.onclick=run(()=>openNav("playlist",list.id,list.name));
     return button;
   }));
@@ -794,7 +873,7 @@ function savedLocalPlaylists(){
       if(request!==localListRequest)return lists;
       $("localLinks").replaceChildren(...lists.map(playlist=>{
         const button=document.createElement("button");
-        button.className="nav";button.textContent=playlist.name;button.dataset.id=playlist.id;
+        button.className="nav";button.textContent=button.title=playlist.name;button.dataset.id=playlist.id;
         button.onclick=run(()=>openLocal("Local playlists",playlist.id));
         return button;
       }));
@@ -834,8 +913,8 @@ async function newLocalList(){
   localListRequest=null;await savedLocalPlaylists();
   return id;
 }
-async function addLocalSelection(){
-  const tracks=await chosen(selectedEntries(),true),lists=await savedLocalPlaylists();
+async function addLocalSelection(entries=selectedEntries()){
+  const tracks=await chosen(entries,true),lists=await savedLocalPlaylists();
   if(tracks.some(t=>!isLocal(t)))throw Error("Choose tracks from the Local library.");
   let id=await ask("Add to local playlist",{choices:[...lists,{id:"new",name:"New local playlist…"}]});
   if(id==="new")id=await newLocalList();
@@ -1221,26 +1300,26 @@ for(const [id,tab] of [["playerQueue","queue"],["playerAlbum","album"]]){
 $("playerRows").ondblclick=run(async event=>{
   const row=event.target.closest("li[data-index]");
   if(!row)return;
-  let index=Number(row.dataset.index), tracks=playerItems;
-  const selected=tracks[index];
+  const position=Number(row.dataset.index);
+  if(playerTab==="queue")return playQueueTrack(position);
+  const selected=playerItems[position];
   if(!selected?.id)return;
-  if(playerTab==="album"){
-    const album=albumTrack.albumId;
-    tracks=await call(isNav(albumTrack)?"navAlbum":"albumQueue",{id:album});
-    if(albumTrack?.albumId!==album || playerTab!=="album")return;
-    index=tracks.findIndex(t=>t.id===selected.id);
-    if(index<0)throw Error("The album changed. Select the track again.");
-  }
-  if(castDevice){
-    await sendToSpeaker(castTarget,castInstance,tracks.slice(index),0);
-    return;
-  }
-  if(playerTab==="album"){
-    resetPlaybackOrder();queue=tracks;radioQueue=stationName="";sonicQueue=false;
-    if(inQueue())show("Up Next",queue);
-  }
+  const album=albumTrack.albumId;
+  const tracks=await call(isNav(albumTrack)?"navAlbum":"albumQueue",{id:album});
+  if(albumTrack?.albumId!==album || playerTab!=="album")return;
+  const index=tracks.findIndex(t=>t.id===selected.id);
+  if(index<0)throw Error("The album changed. Select the track again.");
+  if(castDevice)return sendToSpeaker(castTarget,castInstance,tracks.slice(index),0);
+  resetPlaybackOrder();queue=tracks;radioQueue=stationName="";sonicQueue=false;
+  if(inQueue())show("Up Next",queue);
   queueAt=index;refreshQueue();await start(selected);
 });
+async function playQueueTrack(index){
+  const tracks=castDevice?castTracks:queue;
+  if(!tracks[index]?.id)throw Error("This queue entry is unavailable.");
+  if(castDevice)return sendToSpeaker(castTarget,castInstance,tracks.slice(index),0);
+  queueAt=index;refreshQueue();await start(tracks[index]);
+}
 $("playerScroll").onscroll=drawPlayerRows;
 new ResizeObserver(drawPlayerRows).observe($("playerScroll"));
 async function refreshAlbum(track){
@@ -1302,6 +1381,7 @@ function stagePlayback(track,seconds){
   refreshAlbum(track);showPosition(seconds,track.duration/1000);updateTransport(false);
 }
 function clearLocalPlayer(){
+  clearQueueAudio("release");
   resumePoint=null;
   audio.pause();audio.removeAttribute("src");audio.load();playing=null;clipEnd=null;
   $("now").textContent=$("now").title="Ready to play";$("by").textContent=$("by").title="";
@@ -1310,7 +1390,8 @@ function clearLocalPlayer(){
 }
 async function start(track,fromSeconds=0){
   if(castDevice)await castControl("stop");
-  const seq=++sequence;
+  ++warmRevision;
+  const seq=sequence=Math.max(sequence+1,Date.now());
   opening?.abort();
   const controller=new AbortController(),signal=controller.signal;
   opening=controller;openingTrack=track;resumePoint=null;
@@ -1331,7 +1412,10 @@ async function start(track,fromSeconds=0){
     if(!isNav(track) && !isLocal(track) && !track.offlineScope && reconnecting && !connected)await reconnecting;
     signal.throwIfAborted();
     if(!isNav(track) && !isLocal(track) && !track.offlineScope && !connected)throw Error("Open Downloads to play saved music offline.");
-    const data=isNav(track)?{track,cue:{},url:navMedia(track.navStation?"station":"stream",track.id),artwork:track.thumb?navMedia("cover",track.thumb):null}:await call(isLocal(track)?"prepareLocal":track.offlineScope?"prepareDownload":"prepare",{id:track.id,extra:track.offlineScope||""},signal);
+    const data=isNav(track)?{
+      track,cue:{},artwork:track.thumb?navMedia("cover",track.thumb):null,
+      url:navMedia(track.navStation?"station":"stream",track.id)+"?play="+seq
+    }:await call(isLocal(track)?"prepareLocal":track.offlineScope?"prepareDownload":"prepare",{id:track.id,extra:track.offlineScope||"",play:seq},signal);
     signal.throwIfAborted();
     playing=track.offlineScope?{...data.track,offlineScope:track.offlineScope}:data.track;clipEnd=data.cue.end==null?null:data.cue.end/1000;
     audio.onloadedmetadata=()=>{
@@ -1350,6 +1434,7 @@ async function start(track,fromSeconds=0){
     await Promise.all([audio.play(),resume]);
     if(seq===sequence && !signal.aborted){
       playingScope=scopeAtStart;
+      warmQueue();
       if(isLocal(playing))void call("localPlayed",{id:playing.id}).catch(()=>{});
       if($("status").textContent===openingMessage)$("status").textContent="";
       run(()=>setTone())();
@@ -1365,13 +1450,53 @@ async function start(track,fromSeconds=0){
 }
 let shuffleOn=false, shuffleBusy=false, playbackRange=null, naturalQueue=null;
 let shufflePending=false, shuffleRevision=0, shuffleHistory=[], shuffleHistoryAt=-1, shuffleSeen=new Set();
+let shuffleNext=[],warmRevision=0;
+const lookahead=3;
 function resetShuffleHistory(){
   shuffleHistory=queueAt>=0?[queueAt]:[];shuffleHistoryAt=shuffleHistory.length-1;
   shuffleSeen=new Set(shuffleHistory);
+  shuffleNext=[];
+}
+// Reserve random draws without adding them to the played history until Next.
+function upcomingShuffle(){
+  if(shuffleHistory[shuffleHistoryAt]!==queueAt)resetShuffleHistory();
+  const forward=shuffleHistory.slice(shuffleHistoryAt+1,shuffleHistoryAt+1+lookahead);
+  if(forward.length+shuffleNext.length<lookahead){
+    const available=queue.map((_,i)=>i).filter(i=>!shuffleSeen.has(i) && !shuffleNext.includes(i));
+    while(available.length && forward.length+shuffleNext.length<lookahead)
+      shuffleNext.push(available.splice(Math.floor(Math.random()*available.length),1)[0]);
+  }
+  return forward.concat(shuffleNext).slice(0,lookahead);
+}
+function clearQueueAudio(value=""){
+  ++warmRevision;
+  void call("clearQueueAudio",{value}).catch(()=>{});
+}
+function warmQueue(){
+  const revision=++warmRevision;
+  const remote=t=>t?.id && !t.offlineScope && !isLocal(t) && !t.navStation;
+  if(!playing || playing.navStation || castDevice || resumePoint || playingScope!==downloadScope || queue[queueAt]?.id!==playing.id)return;
+  async function upcoming(){
+    const range=playbackRange;
+    if(range && shufflePending){
+      const position=range.positions.get(queue[queueAt]) ?? -1;
+      return shuffleOn ? range.peek(lookahead,0,await randomRows(range,position)) : range.peek(lookahead,position+1,null);
+    }
+    if(shuffleOn && !range)return upcomingShuffle().map(i=>queue[i]);
+    const tracks=shufflePending && naturalQueue ? naturalQueue : queue;
+    const start=(tracks===queue ? queueAt : Math.max(0,tracks.indexOf(queue[queueAt])))+1;
+    const next=tracks.slice(start,start+lookahead);
+    if(range && next.length<lookahead)next.push(...await range.peek(lookahead-next.length));
+    return next;
+  }
+  void upcoming().then(tracks=>{
+    if(revision!==warmRevision || castDevice)return;
+    return call("warmQueue",{id:playingScope,ids:tracks.filter(remote).map(t=>t.id)});
+  }).catch(()=>{}); // A prediction or page read must never interrupt playback.
 }
 let queueStep=Promise.resolve();
 function resetPlaybackOrder(){
-  shuffleRevision++;
+  shuffleRevision++;warmRevision++;
   playbackRange?.close();playbackRange=null;naturalQueue=null;shufflePending=false;
   resetShuffleHistory();
   updateShuffleButton();
@@ -1399,7 +1524,12 @@ async function captureRange(){
   return range;
 }
 function randomRows(range,current){
-  return range.shuffled(count=>call("shuffleQueue",{value:range.key,ids:Array.from({length:count},(_,i)=>String(i))}),current);
+  // Share the pending order between speculative reads and the first real Next.
+  if(range.plan?.revision===shuffleRevision && range.plan.current===current)return range.plan.order;
+  const order=range.shuffleOrder(count=>call("shuffleQueue",{value:range.key,ids:Array.from({length:count},(_,i)=>String(i))}),current);
+  range.plan={revision:shuffleRevision,current,order};
+  order.catch(()=>{if(range.plan?.order===order)range.plan=null;});
+  return order;
 }
 async function shuffledTracks(tracks,key){
   if(tracks.some(t=>isNav(t)||isLocal(t))){
@@ -1424,6 +1554,7 @@ async function shuffle(kind){
   if(shuffleBusy)return;
   if(!kind){
     shuffleRevision++;shuffleOn=!shuffleOn;shufflePending=true;resetShuffleHistory();updateShuffleButton();
+    warmQueue();
     return;
   }
   shuffleBusy=true;updateShuffleButton();
@@ -1483,14 +1614,15 @@ async function advanceQueue(step){
   if(shufflePending){
     if(playbackRange){
       const range=playbackRange,current=queue[queueAt],position=range.positions.get(current) ?? -1;
-      if(shuffleOn)await randomRows(range,position);
-      else range.sequential(position);
+      const order=shuffleOn ? await randomRows(range,position) : null;
       if(stale() || range!==playbackRange)return;
+      if(order){range.order=order;range.cursor=0;range.plan=null;}
+      else range.sequential(position);
       queue.splice(queueAt+1);
     }else if(naturalQueue && !shuffleOn){
       const current=queue[queueAt];replaceQueue(naturalQueue,Math.max(0,naturalQueue.indexOf(current)));naturalQueue=null;
     }
-    shufflePending=false;resetShuffleHistory();
+    shufflePending=false;
   }
   if(shuffleOn && !playbackRange){
     if(shuffleHistory[shuffleHistoryAt]!==queueAt)resetShuffleHistory();
@@ -1501,9 +1633,9 @@ async function advanceQueue(step){
     if(shuffleHistoryAt+1<shuffleHistory.length){
       queueAt=shuffleHistory[++shuffleHistoryAt];return queue[queueAt];
     }
-    const available=queue.map((_,i)=>i).filter(i=>!shuffleSeen.has(i));
-    if(available.length){
-      queueAt=available[Math.floor(Math.random()*available.length)];
+    upcomingShuffle();
+    if(shuffleNext.length){
+      queueAt=shuffleNext.shift();
       shuffleSeen.add(queueAt);shuffleHistory.push(queueAt);shuffleHistoryAt++;
       return queue[queueAt];
     }
@@ -1535,12 +1667,18 @@ async function advanceQueue(step){
 function refreshQueue(){
   if(queue[queueAt]?.id===playing?.id)savePlayback(true);
   updateShuffleButton();
+  refreshInspectorQueue();
   if(!$("albumPanel").hidden&&playerTab==="queue")refreshPlayerList();
   if(!inQueue())return;
   if(sort||$("search").value){refreshView();return;}
   visible=queue.slice();$("spacer").style.height=rowCount()*rowHeight+"px";render();
 }
-async function addQueue(){const t=await chosen(selectedEntries(),true);queue.push(...t);if(naturalQueue)naturalQueue.push(...t);$("status").textContent="Added "+t.length+" to Up Next";refreshQueue();}
+async function addQueue(entries=selectedEntries()){
+  const t=await chosen(entries,true);
+  queue.push(...t);if(naturalQueue)naturalQueue.push(...t);
+  $("status").textContent="Added "+t.length+" to Up Next";
+  shuffleNext=[];refreshQueue();warmQueue();
+}
 async function resumeAudio(){
   if(castDevice)return castControl("play");
   if(resumePoint && playing){
@@ -1623,8 +1761,7 @@ audio.onerror=()=>{
   $("status").textContent=audio.error.code===2?"Audio stream interrupted. Press Play to retry.":
     audio.error.code===3?"Couldn’t decode this track.":"Couldn’t open this audio stream.";
 };
-async function chooseMeter(style){
-  await call("setting",{id:"nowPlayingVisualizer",value:style});
+function applyMeter(style){
   meterStyle=style;displayLimeView();$("bars").hidden=style==="Off";
   restartVisualizer();
 }
@@ -1691,7 +1828,7 @@ function bars(ts){
   }
   frame=requestAnimationFrame(bars);
 }
-audio.onplaying=()=>{if($("status").textContent==="Buffering audio…")$("status").textContent="";updateTransport(true);cancelAnimationFrame(frame);frame=requestAnimationFrame(bars);};
+audio.onplaying=()=>{if(!opening)warmQueue();if($("status").textContent==="Buffering audio…")$("status").textContent="";updateTransport(true);cancelAnimationFrame(frame);frame=requestAnimationFrame(bars);};
 audio.onpause=()=>{if(!castDevice)updateTransport(false);cancelAnimationFrame(frame);const c=$("bars");c.getContext("2d").clearRect(0,0,c.width,c.height);};
 async function playlist(p){
   show(p.name,[],p.id);
@@ -1743,10 +1880,11 @@ $("downloadList").onchange=run(()=>openDownloads($("downloadList").value));
 $("downloadPlaylist").onclick=run(()=>downloadMusic({id:listId,name:section}));
 async function loadLists(){lists=await call("playlists");$("lists").replaceChildren();for(const p of lists){
   const b=document.createElement("button");
+  b.title=p.name;
   if(!p.smart)b.dataset.drop="";
   b.textContent=p.name;b.dataset.id=p.id;b.onclick=run(()=>playlist(p));b.oncontextmenu=e=>{e.preventDefault();e.stopPropagation();popup([["Download playlist",()=>downloadMusic(p)],["New playlist",newList],["Remove playlist",async()=>{await ask("Remove "+p.name+"?");await call("removeList",{id:p.id});await reload();}]],e.clientX,e.clientY);};$("lists").append(b);}}
 async function newList(){const value=await ask("New playlist",{value:""});await call("newList",{value});$("folders").open=true;await loadLists();}
-async function addList(){const ids=(await chosen()).map(t=>t.id);await loadLists();
+async function addList(entries){const ids=(await chosen(entries)).map(t=>t.id);await loadLists();
   let id=await ask("Add to playlist",{choices:[...lists,{id:"new",name:"New playlist…"}]});
   if(id==="new"){const value=await ask("New playlist",{value:""});id=await call("newList",{value});await loadLists();}
   await appendToPlaylist(id,ids);}
@@ -1916,9 +2054,14 @@ async function chooseRadio(station,id) {
 }
 $("radio").onclick=$("queueBack").onclick=run(browseRadio);
 $("folders").ontoggle=run(async()=>{if(connected && $("folders").open)await loadLists();});
+let matchLibrary="";
 function setSource(result){
+  matchLibrary=result?.canEdit?result.libraryInstance:"";
   if(result?.scope && result.scope!==downloadScope){
-    if(resumePoint){clearLocalPlayer();replaceQueue([],-1);}
+    const plex=t=>t?.id && !isNav(t) && !isLocal(t) && !t.navStation && !t.offlineScope;
+    if(resumePoint || plex(playing) || plex(openingTrack) || queue.some(plex)){
+      opening?.abort();clearLocalPlayer();replaceQueue([],-1);
+    }
     downloadScope=result.scope;downloadedIds.clear();run(refreshDownloadMarkers)();
   }
   resetPlaybackOrder();
@@ -1928,7 +2071,7 @@ function setSource(result){
   source.hidden=!source.textContent;
 }
 async function reload(checkChanges=true){if(checkChanges)await call("refreshSongs");connected=true;collectionTotal=null;$("importMusic").disabled=importing;connectionMessage="";await openSongs();if($("folders").open)await loadLists();}
-async function apply(plan){await ask(plan.title,{lines:plan.lines});await call("apply",{id:plan.id});await reload();}
+async function apply(plan){await ask(plan.title,{lines:plan.lines});await call("apply",{id:plan.id});warmQueue();await reload();}
 async function review(action){
   const items=await chosen(),ids=items.map(t=>t.id);let value="",extra="";
   if(action==="rename"){const t=await one();value=await ask("Rename file",{value:(t.parts[0]?.file??"").split(/[\\/]/).pop()});}
@@ -1964,6 +2107,7 @@ async function deleteFromLibrary(ids){
         ++sequence;opening?.abort();clearLocalPlayer();
       }
       replaceQueue(queue.filter(keep),at);
+      warmQueue();
       await refreshPlayerList();
       if(ranged() || creditPage){
         const scroll=grid.scrollTop,view=radioView;
@@ -2013,7 +2157,9 @@ async function refreshEditedTracks(invalidate=true,updated){
       const t=queue[i],replacement=updated[t.id];
       if(replacement && !t.offlineScope)queue[i]={...replacement,queueItem:t.queueItem,playlistItem:t.playlistItem};
     }
+    refreshInspectorQueue();
   }
+  warmQueue();
   if(invalidate)await call("refreshSongs");
   if(listId)return refreshOpenPlaylist();
   if(creditPage)return openCredit(creditPage,creditBack);
@@ -2084,9 +2230,9 @@ async function saveTrackEdit(action,id,patch,label){
   finally{trackOperationBusy=false;}
 }
 
-async function editMetadata(){
+async function editMetadata(entries){
   if(trackOperationBusy){$("editNotice").hidden=false;$("editActivity").open=true;return;}
-  const tracks=[...new Map((await chosen()).map(t=>[t.id,t])).values()];
+  const tracks=[...new Map((await chosen(entries)).map(t=>[t.id,t])).values()];
   if(tracks.length>1)await ask(`Edit ${tracks.length} tracks?`,{lines:[`Any field you change will apply to all ${tracks.length} tracks.`]});
   const data=await call("metadata",{ids:tracks.map(t=>t.id)});
   const dlg=$("review"),body=$("reviewBody"),rows=[];
@@ -2154,53 +2300,26 @@ async function editRange(){const t=await one(),c=await call("readCue",{id:t.id})
     const to=await ask("Stop time (blank for end)",{value:c.end==null?"":time(c.end/1000)});
     const keep=(text,ms)=>ms!=null&&text===time(ms/1000)?text+"."+String(ms%1000).padStart(3,"0"):text;
     await call("cue",{id:t.id,value:keep(from,c.start),extra:keep(to,c.end)});
-  detailTrack=null;updateDetails();
+  updateDetails(true);
 }
-let detailTrack=null, detailRequest;
-function detailFact(label,value,track){
-  if(!value)return;
-  const term=document.createElement("dt"), description=document.createElement("dd");
-  term.textContent=label;description.textContent=value;if(track)creditText(description,track,"album",value);$("detailFacts").append(term,description);
-}
-async function updateDetails(){
-  let track=null;
-  if(!$("inspector").hidden){
-    if(grid.hidden || !selection.size)track=nowPlayingTrack()??null;
-    else if(selection.size===1)track=trackAt(selection.values().next().value)??null;
-  }
-  if(track===detailTrack)return;
-  detailRequest?.abort();detailTrack=track;
-  $("detailPrompt").hidden=!!track;$("detailContent").hidden=!track;
-  const art=$("detailArt");art.hidden=true;art.removeAttribute("src");
-  if(!track)return;
-  $("detailTitle").textContent=track.title;creditText($("detailArtist"),track,"artistDisplay",track.artistDisplay);
-  $("detailFacts").replaceChildren();
-  detailFact("Album",track.album,track);detailFact("Year",track.year);detailFact("Genre",track.genre);
-  detailFact("Audio",[track.format?.toUpperCase(),track.bitrate?track.bitrate+" kbps":"",track.length].filter(Boolean).join(" · "));
-  detailFact("File",track.parts?.map(p=>p.file).join("\n"));
-  if(isNav(track)){if(track.thumb){art.onload=()=>{if(detailTrack===track)art.hidden=false;};art.src=navMedia("cover",track.thumb);}return;}
-  if(!connected || track.offlineScope || isLocal(track))return;
-  const request=new AbortController();detailRequest=request;
-  try{
-    const data=await call("trackDetails",{id:track.id},request.signal);
-    if(request.signal.aborted)return;
-    detailFact("Playback range",time((data.range.start??0)/1000)+" – "+time((data.range.end??track.duration)/1000));
-    if(data.artwork){art.onload=()=>{if(!request.signal.aborted)art.hidden=false;};art.src=data.artwork;}
-  }catch(error){if(!request.signal.aborted)detailFact("Playback range",error.message);}
-}
-function setDetailsOpen(open){
-  $("inspector").hidden=!open;
-  $("inspect").setAttribute("aria-expanded",String(open));updateDetails();
-}
-$("inspect").onclick=()=>setDetailsOpen($("inspector").hidden);
+const {updateDetails,setDetailsOpen,refreshInspectorQueue}=createInspector();
 
-function edits(){return [["Undo",()=>historyAction("undo")],["Redo",()=>historyAction("redo")],["Edit…",editMetadata],["Rename track title",async()=>{const t=await one();await call("title",{id:t.id,value:await ask("Track title",{value:t.title})});await reload();}],
+function edits(){
+  const track=selection.size===1?trackAt(selection.values().next().value):null;
+  return [["Undo",()=>historyAction("undo")],["Redo",()=>historyAction("redo")],["Edit…",editMetadata],
+  ...(canFixMatch(track)?[["Fix match…",()=>fixMatch(track)]]:[]),
+  ["Rename track title",async()=>{const t=await one();await call("title",{id:t.id,value:await ask("Track title",{value:t.title})});warmQueue();await reload();}],
   ["Edit file tags",async()=>{const t=await one();const tags={TITLE:"title",ARTIST:"artistDisplay",ALBUM:"album",ALBUMARTIST:"artist",GENRE:"genre"};
     const key=await ask("File tag",{choices:Object.keys(tags).map(k=>({id:k,name:k}))});
     const value=await ask("Edit "+key.toLowerCase(),{value:t[tags[key]]||""});const editor=await call("metadata",{ids:[t.id]});await saveTrackEdit("saveFileMetadata",editor.id,{[key]:value},"“"+t.title+"”");}],
   ["Edit playback range",editRange],
   ["Rename file",()=>review("rename")],["Organize files by artist",()=>review("organize")],["Delete from library…",()=>review("delete")],
   ...(listId?[["Remove from playlist",removePlaylistSelection]]:[])];}
+const eqPresets=["Auto","Flat","Warm","Clarity","Punch"];
+async function chooseEq(value){
+  await call("setting",{id:"eq",value});
+  eqMode=value;await setTone();
+}
 async function customEq(){
   const original=eqMode, dlg=$("review"),body=$("reviewBody");
   let values=original.startsWith("Custom|")?original.split("|").slice(1).map(Number):[0,0,0];
@@ -2210,13 +2329,24 @@ async function customEq(){
   ["Bass · 120 Hz","Midrange · 1 kHz","Treble · 6.5 kHz"].forEach((name,i)=>{
     const label=document.createElement("label"),caption=document.createElement("span"),slider=document.createElement("input");
     slider.type="range";slider.min=-6;slider.max=6;slider.step=.5;slider.value=values[i];
-    const title=()=>caption.textContent=name+"    "+values[i]+" dB";title();slider.oninput=()=>{values[i]=Number(slider.value);title();update();};
+    slider.setAttribute("aria-label",name);
+    const title=()=>{
+      const gain=values[i]+" dB";
+      caption.textContent=name+"    "+gain;slider.setAttribute("aria-valuetext",gain);
+    };
+    title();slider.oninput=()=>{values[i]=Number(slider.value);title();update();};
     label.append(caption,slider);body.append(label);
   });
-  dlg.showModal();update();
+  $("confirm").textContent="Apply";dlg.showModal();body.querySelector("input").focus();update();
   const apply=await new Promise(resolve=>{const done=value=>{dlg.oncancel=null;dlg.close();resolve(value);};
     $("confirm").onclick=()=>done(true);$("cancel").onclick=()=>done(false);dlg.oncancel=e=>{e.preventDefault();done(false);};});
-  if(apply)await call("setting",{id:"eq",value:eqMode});else eqMode=original;await setTone();
+  $("confirm").textContent="Continue";
+  const preview=eqMode;eqMode=original;
+  if(apply){
+    try{await chooseEq(preview);}
+    catch(error){if(eqMode===original)await setTone();throw error;}
+  }else await setTone();
+  return apply;
 }
 $("edit").onclick=run(async e=>{
   const anchor=e.currentTarget.getBoundingClientRect(), history=await call("history");
@@ -2226,7 +2356,7 @@ $("edit").onclick=run(async e=>{
   });
   popup([...actions,...edits().slice(2)],anchor.left,anchor.bottom+2);
 });
-tool("eq",()=>[...["Auto","Flat","Warm","Clarity","Punch"].map(m=>[(m===eqMode?"✓ ":"")+m,async()=>{eqMode=m;await call("setting",{id:"eq",value:m});await setTone();}]),["Custom…",customEq]]);
+tool("eq",()=>[...eqPresets.map(m=>[(m===eqMode?"✓ ":"")+m,()=>chooseEq(m)]),["Custom…",customEq]]);
 let connecting=false;
 async function connectToPlex(reason=""){
   if(connecting)return;
@@ -2283,6 +2413,7 @@ async function importMusic(folderOnly=false){
     if(inSongs()&&result.copied)await firstSongs();
     $("status").textContent=result.summary;
     if(result.errors?.length)await ask("Import results",{lines:[result.summary,...result.errors]});
+    return result.summary;
   }finally{importing=false;$("importMusic").disabled=!connected;}
 }
 $("importMusic").onclick=run(()=>importMusic());
@@ -2312,8 +2443,98 @@ function applyTextSize(value){
 }
 let startupUpdates=false,checkingUpdates=false;
 let generatedTrackCount=50;
+const settings=$("settings");
+function refreshSettings(){
+  const root=document.documentElement;
+  $("settingsTheme").value=currentTheme;
+  $("settingsAccentRow").hidden=!["Clicktunes","Clicktunes Dark"].includes(currentTheme);
+  $("settingsAccent").value=clicktunesAccent.name;
+  $("settingsGlassRow").hidden=["Bitstream 98","LimeWireframe"].includes(currentTheme);
+  $("settingsGlass").checked=glassWanted;
+  $("settingsFont").value=root.dataset.font;
+  $("settingsTextSize").value=textSize;
+  $("settingsBold").checked=root.classList.contains("boldText");
+  $("settingsVisualizer").value=meterStyle;
+  const custom=eqMode.startsWith("Custom|");
+  $("settingsEq").value=custom?"Custom":eqMode;
+  $("settingsEditEq").hidden=!custom;
+  $("settingsTrackCount").value=String(generatedTrackCount);
+  $("settingsUpdates").value=startupUpdates?"on":"off";
+}
+function openSettings(){
+  refreshSettings();
+  $("settingsStatus").textContent="Changes save automatically.";
+  settings.showModal();
+  $("settingsContent").scrollTop=0;
+}
+// Serialize writes so quick changes finish in order. Re-read the applied values
+// after the last write, including when a request failed or a picker was canceled.
+let settingsWrite=Promise.resolve();
+async function settingsAction(action,pending="Saving…"){
+  settings.setAttribute("aria-busy","true");
+  const status=$("settingsStatus");
+  status.textContent=pending;
+  const write=settingsWrite.then(action).catch(error=>{
+    if(error.message==="Canceled")return "";
+    if(!settings.open)$("status").textContent=error.message;
+    return error.message;
+  });
+  settingsWrite=write;
+  const message=await write;
+  if(settingsWrite!==write)return;
+  refreshSettings();
+  settings.removeAttribute("aria-busy");
+  status.textContent=message??"";
+}
+function configureSettings(){
+  function options(id,values){
+    for(const value of values)$(id).add(new Option(value,value));
+  }
+  options("settingsTheme",themes.map(t=>t.name));
+  options("settingsAccent",clicktunesAccents.map(a=>a.name));
+  for(const [key,label] of Object.entries(fontChoices))$("settingsFont").add(new Option(label,key));
+  for(const size of textSizes)$("settingsTextSize").add(new Option(size+"%",size));
+  options("settingsVisualizer",visualizerStyles);
+  options("settingsEq",eqPresets);
+  $("settingsEq").add(new Option("Custom…","Custom"));
+  for(const n of [25,50,75,100])$("settingsTrackCount").add(new Option(n+" tracks",String(n)));
+
+  function bind(controlId,id,apply){
+    const control=$(controlId);
+    control.onchange=()=>{
+      const value=control.type==="checkbox"?(control.checked?"on":"off"):control.value;
+      return settingsAction(async()=>{
+        await call("setting",{id,value});
+        apply(value);
+        return "Saved.";
+      });
+    };
+  }
+  bind("settingsTheme","theme",value=>applyTheme(themes.find(t=>t.name===value)));
+  bind("settingsAccent","clicktunesAccent",value=>applyClicktunesAccent(clicktunesAccents.find(a=>a.name===value)));
+  bind("settingsGlass","glass",value=>{glassWanted=value==="on";syncGlass();});
+  bind("settingsFont","font",applyFont);
+  bind("settingsTextSize","textSize",applyTextSize);
+  bind("settingsBold","boldText",value=>document.documentElement.classList.toggle("boldText",value==="on"));
+  bind("settingsVisualizer","nowPlayingVisualizer",applyMeter);
+  bind("settingsTrackCount","generatedTrackCount",value=>{generatedTrackCount=Number(value);});
+  bind("settingsUpdates","startupUpdates",value=>{startupUpdates=value==="on";});
+  const editEq=()=>settingsAction(async()=>(await customEq())?"Saved.":"","");
+  $("settingsEditEq").onclick=editEq;
+  $("settingsEq").onchange=()=>{
+    const value=$("settingsEq").value;
+    if(value==="Custom")return editEq();
+    return settingsAction(async()=>{await chooseEq(value);return "Saved.";});
+  };
+  $("settingsImport").onclick=()=>settingsAction(()=>importMusic(true),"Opening import folder picker…");
+  $("settingsFileAccess").onclick=()=>settingsAction(async()=>{await call("fileAccessSettings");},"Opening file access settings…");
+  $("settingsDone").onclick=()=>settings.close();
+}
 async function waitForReview(){
-  while($("review").open)await new Promise(resolve=>$("review").addEventListener("close",resolve,{once:true}));
+  while(document.querySelector("dialog[open]")){
+    const active=document.querySelector("dialog[open]");
+    await new Promise(resolve=>active.addEventListener("close",resolve,{once:true}));
+  }
 }
 async function checkUpdates(manual){
   if(checkingUpdates)return;
@@ -2339,61 +2560,19 @@ function installNativeMenus(){
   if(!bridge?.receiveMessage||!bridge?.sendMessage)return;
   const commands=new Map();
   function item(label,action){const id=String(commands.size);commands.set(id,action);return {label,id};}
-  function actions(entries){return entries.map(([raw,fn])=>item(raw.replace(/^✓ /,""),fn));}
-  function themeItem(theme){
-    if(!["Clicktunes","Clicktunes Dark"].includes(theme.name))return item(theme.name,()=>chooseTheme(theme.name));
-    return {label:theme.name,id:theme.name,children:clicktunesAccents.map(a=>item(a.name,()=>chooseClicktunesAccent(theme.name,a)))};
-  }
+  function actions(entries){return entries.map(([label,fn])=>item(label,fn));}
   const groups=[
     {label:"Library",children:actions(libraryActions())},
     {label:"Edit",children:actions(edits().filter(([label])=>label!=="Remove from playlist"))},
-    {label:"Settings",children:[
-      {label:"Themes",children:themes.map(themeItem)},
-      {label:"Font",children:Object.entries(fontChoices).map(([key,label])=>item(label,async()=>{
-        await call("setting",{id:"font",value:key});applyFont(key);
-      }))},
-      {label:"Text size",children:textSizes.map(size=>item(size+"%",async()=>{
-        await call("setting",{id:"textSize",value:size});applyTextSize(size);
-      }))},
-      item("Bold text",async()=>{
-        const root=document.documentElement, enabled=!root.classList.contains("boldText");
-        await call("setting",{id:"boldText",value:enabled?"on":"off"});root.classList.toggle("boldText",enabled);
-      }),
-      {label:"Now Playing visualizer",children:visualizerStyles.map(style=>item(style,()=>chooseMeter(style)))},
-      item("Glass appearance",toggleGlass),
-      {label:"EQ presets",children:actions(toolEntries.get("eq")())},
-      {label:"Generated playlist and radio length",children:[25,50,75,100].map(count=>item(count+" tracks",async()=>{
-        await call("setting",{id:"generatedTrackCount",value:String(count)});generatedTrackCount=count;
-      }))},
-      ...actions(librarySettings()),
-      {label:"Update preferences",children:["Check on startup","Check manually only"].map((label,i)=>item(label,async()=>{
-        await call("setting",{id:"startupUpdates",value:i===0?"on":"off"});startupUpdates=i===0;
-      }))}
-    ]},
-    {label:"Mixamp",children:[item("Check for Updates…",()=>checkUpdates(true))]}
+    {label:"Mixamp",children:[
+      item("Settings…",()=>{openSettings();bridge.sendMessage("settings-open");}),
+      item("Check for Updates…",()=>checkUpdates(true))
+    ]}
   ];
-  function menuOptions(entries){
-    return entries.flatMap(entry=>entry.children?[entry,...menuOptions(entry.children)]:[entry]);
-  }
-  const options=menuOptions(groups).filter(entry=>entry.id);
-  function checks(){
-    const active=new Set([currentTheme,meterStyle,eqMode.startsWith("Custom|")?"Custom…":eqMode]);
-    active.add(clicktunesAccent.name);
-    active.add(startupUpdates?"Check on startup":"Check manually only");
-    active.add(generatedTrackCount+" tracks");
-    active.add(textSize+"%");
-    active.add(fontChoices[document.documentElement.dataset.font]);
-    if(document.documentElement.classList.contains("boldText"))active.add("Bold text");
-    if(glassWanted)active.add("Glass appearance");
-    const checked=options.filter(e=>active.has(e.label)).map(e=>e.id);
-    const hidden=[];
-    if(["Bitstream 98","LimeWireframe"].includes(currentTheme))hidden.push(options.find(e=>e.label==="Glass appearance").id);
-    bridge.sendMessage("checks:"+JSON.stringify({checked,hidden}));
-  }
   bridge.receiveMessage(run(async msg=>{
     if(msg==="library-changes"){
       if(connected && inSongs() && selection.size===0)await displaySongPage(0,false,true);
-      else $("status").textContent="Library changes found. Reopen Songs to refresh this view.";
+      else $("status").textContent="Library changes found. Reopen Library to refresh this view.";
       return;
     }
     if(msg.startsWith("artist-index:")){
@@ -2415,19 +2594,17 @@ function installNativeMenus(){
     if(msg==="menus-ready"){
       syncGlass();
       for(const id of ["library","edit","eq"])$(id).hidden=true;
-      checks();return;
+      return;
     }
-    if(!msg.startsWith("menu:")||$("review").open||setupBusy)return;
-    menu.hidden=true;
+    if(!msg.startsWith("menu:")||document.querySelector("dialog[open]")||setupBusy)return;
+    closePopup();
     const action=commands.get(msg.slice(5));if(action)await action();
-    checks();
   }));
-  document.addEventListener("mixamp-theme",checks);
   bridge.sendMessage("menus:"+JSON.stringify(groups));
 }
 document.onkeydown=run(async e=>{
   if(setupBusy)return;
-  if(e.defaultPrevented||$("review").open||!menu.hidden)return;
+  if(e.defaultPrevented||document.querySelector("dialog[open]")||!menu.hidden)return;
   const mod=e.metaKey||e.ctrlKey, key=e.key;
   const browsing=section==="Radio"&&!listId;
   const back=(key==="Escape" || e.altKey&&key==="ArrowLeft" || e.metaKey&&key==="[");
@@ -2436,6 +2613,12 @@ document.onkeydown=run(async e=>{
     e.preventDefault();await browseRadio();return;
   }
   const target=e.target;
+  if(key===" "&&!mod&&!e.altKey&&!e.shiftKey&&!e.isComposing &&
+      !target.isContentEditable&&!target.closest("input:not([type=range]),textarea")){
+    e.preventDefault();
+    if(!e.repeat)await toggleAudio();
+    return;
+  }
   if(target.closest("input:not([type=range]),select,textarea,[contenteditable=true]"))return;
   if((key==="ArrowDown"||key==="ArrowUp")&&!mod && target.matches(".station, aside button")){
     const items=[...document.querySelectorAll(target.matches(".station")?"#radioPane .station":"aside button")].filter(b=>b.offsetHeight);
@@ -2451,9 +2634,6 @@ document.onkeydown=run(async e=>{
     e.preventDefault();
     if(key==="2")await browseRadio();else{if(key==="1")await openSongs();else show("Up Next",queue);grid.focus();}
     return;
-  }
-  if(key===" "&&!mod&&!e.altKey&&!e.shiftKey && !target.closest(".creditLink,#cover,#albumPanel,#artistPane button,#artistTracks,.wingClose")){
-    e.preventDefault();if(!e.repeat)await toggleAudio();return;
   }
   if(mod && (key==="ArrowLeft"||key==="ArrowRight")){
     e.preventDefault();if(!e.repeat)await advance(key==="ArrowRight"?1:-1);return;
@@ -2479,7 +2659,13 @@ run(async()=>{const config=await call("config");initializeSources(config);themes
   startupUpdates=config.startupUpdates===true;
   if(startupUpdates)void checkUpdates(false);
   generatedTrackCount=config.generatedTrackCount??50;
-  configureSidebarWidth(config.sidebarWidth);
+  configurePaneWidth($("sourcesSplitter"),config,"sidebarWidth",132,1);
+  configurePaneWidth($("inspectorSplitter"),config,"detailsWidth",180,-1);
+  if(typeof config.columnOrder==="string"){
+    const order=config.columnOrder.split("|");
+    const rank=([key])=>{const i=order.indexOf(key);return i<0?order.length:i;};
+    fields.sort((a,b)=>rank(a)-rank(b));
+  }
   if(config.columnWidths){
     try{
       const saved=JSON.parse(config.columnWidths);
@@ -2500,7 +2686,7 @@ run(async()=>{const config=await call("config");initializeSources(config);themes
   if(config.columns){const saved=config.columns.split("|").filter(k=>fields.some(f=>f[0]===k));if(saved.length)columns=new Set(saved);}
   const [key,order]=(config.songSort??"").split("|");
   if(fields.some(f=>f[0]===key) && (order==="1"||order==="-1")){songSort=key;songDirection=Number(order);}
-  downloadScope=config.scope;installNativeMenus();show("Songs",[]);restorePlayback(config);await refreshDownloadMarkers();
+  downloadScope=config.scope;configureSettings();installNativeMenus();show("Songs",[]);restorePlayback(config);await refreshDownloadMarkers();
   let savedSearch;
   try{savedSearch=JSON.parse(config.librarySearch||"null");}catch{/* Older profiles have no saved search. */}
   const savedPage=savedSearch?.credit?.id?savedSearch:null;
@@ -2528,7 +2714,7 @@ run(async()=>{const config=await call("config");initializeSources(config);themes
   reconnecting=call("resume",{},restore.signal).then(resumed=>{
     setSource(resumed);
     connected=!!resumed && !resumed.needsSignIn;
-    $("importMusic").disabled=!connected;updateShuffleButton();updateTotals();detailTrack=null;updateDetails();
+    $("importMusic").disabled=!connected;updateShuffleButton();updateTotals();updateDetails(true);
     needsReconnect=!connected && (!!cached || !!resumed?.needsSignIn);
   }).catch(error=>{needsReconnect=true;reason=restore.signal.aborted?"Plex is taking longer than expected to reconnect.":error.message;});
   try{await reconnecting;}finally{clearTimeout(timeout);reconnecting=null;connectionMessage="";updateBrowseActivity();setSetupBusy(false);}

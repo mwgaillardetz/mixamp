@@ -7,6 +7,10 @@ namespace Mixamp.Core;
 
 public record Mapping(string ServerRoot, string Share, string? SmbAddress = null)
 {
+    // Recognizing a Finder mount is not permission to sign into it later.
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool MountedOnly { get; init; }
+
     public static Mapping[] Saved(Store store, Scope scope)
     {
         if (store.Get(scope.Key,"mappings") is string saved)
@@ -17,11 +21,19 @@ public record Mapping(string ServerRoot, string Share, string? SmbAddress = null
 
     public void Save(Store store, Scope scope)
     {
-        var maps = Saved(store,scope).Where(m => m.ServerRoot != ServerRoot).Append(this);
+        var maps = Saved(store,scope).Where(m => !m.MapsRoot(ServerRoot)).Append(this);
         store.Set(scope.Key,"mappings",JsonSerializer.Serialize(maps));
     }
 
-    public static char Separator(string root) => root.StartsWith('/') ? '/' : '\\';
+    static bool IsSmbUrl(string root) => root.StartsWith("smb://",StringComparison.OrdinalIgnoreCase);
+    public static char Separator(string root) => root.StartsWith('/') || IsSmbUrl(root) ? '/' : '\\';
+
+    public bool MapsRoot(string root)
+    {
+        char separator = Separator(root);
+        return string.Equals(ServerRoot.TrimEnd(separator),root.TrimEnd(separator),
+            separator == '/' ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase);
+    }
 
     internal static bool Contains(string root,string path)
     {
@@ -35,6 +47,11 @@ public record Mapping(string ServerRoot, string Share, string? SmbAddress = null
         if (!Contains(ServerRoot,path)) throw new IOException("File is outside the music folder.");
         char separator = Separator(ServerRoot);
         var parts = path[(ServerRoot.TrimEnd(separator).Length + 1)..].Split(separator);
+        if (IsSmbUrl(ServerRoot))
+        {
+            parts = parts.Select(Uri.UnescapeDataString).ToArray();
+            if (parts.Any(p => p.Contains('\\'))) throw new IOException("Invalid SMB file path.");
+        }
         if (parts.Any(p => p is "" or "." or ".." || p.Contains('/') || p.Any(char.IsControl)))
             throw new IOException("Invalid file path.");
         return parts;
@@ -43,7 +60,15 @@ public record Mapping(string ServerRoot, string Share, string? SmbAddress = null
     public string ServerPath(params string[] parts)
     {
         char separator = Separator(ServerRoot);
+        if (IsSmbUrl(ServerRoot)) parts = parts.Select(Uri.EscapeDataString).ToArray();
         return ServerRoot.TrimEnd(separator) + separator + string.Join(separator,parts);
+    }
+
+    public string Renamed(string path, string name)
+    {
+        var parts = Parts(path);
+        parts[^1] = name;
+        return ServerPath(parts);
     }
 
     public static string RootFor(string path, IEnumerable<string> roots) =>
@@ -52,7 +77,12 @@ public record Mapping(string ServerRoot, string Share, string? SmbAddress = null
 
     public static Uri SmbUri(string address)
     {
-        if (!Uri.TryCreate(address,UriKind.Absolute,out var uri) || uri.Scheme != "smb" ||
+        // System.Uri normalizes dot segments; validate before that can change
+        // the share or move a nested folder outside the reported library.
+        if (!IsSmbUrl(address) || address.Any(char.IsControl) || address.Contains('\\') ||
+            address.Split('/').Any(s => Uri.UnescapeDataString(s) is "." or "..") ||
+            !Uri.TryCreate(address,UriKind.Absolute,out var uri) || uri.Scheme != "smb" ||
+            uri.HostNameType is not (UriHostNameType.Dns or UriHostNameType.IPv4 or UriHostNameType.IPv6) ||
             uri.Host.Length == 0 || uri.UserInfo.Length != 0 || uri.Query.Length != 0 ||
             uri.Fragment.Length != 0 || uri.Segments.Length < 2 ||
             uri.Segments.Skip(1).Select(s => Uri.UnescapeDataString(s.TrimEnd('/'))).Any(s =>

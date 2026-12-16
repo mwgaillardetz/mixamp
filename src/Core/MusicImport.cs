@@ -11,7 +11,7 @@ public static class MusicImport
 
     public static string? SavedFolder(Store store, Scope scope, string root, IEnumerable<Mapping> mappings)
     {
-        var mapped = mappings.FirstOrDefault(m => m.ServerRoot.TrimEnd('/', '\\') == root.TrimEnd('/', '\\'));
+        var mapped = mappings.FirstOrDefault(m => m.MapsRoot(root));
         return store.Get(scope.Key, "import-folder:" + root) ?? mapped?.Share;
     }
 
@@ -56,9 +56,8 @@ public static class MusicImport
         {
             try
             {
-                char separator = serverRoot.Contains('\\') ? '\\' : '/';
                 string scanPath = commonFolder.Length == 0 ? serverRoot :
-                    serverRoot.TrimEnd(separator) + separator + string.Join(separator, commonFolder);
+                    new Mapping(serverRoot,folder).ServerPath(commonFolder);
                 await api.Call("/library/sections/" + Plex.E(scope.Library) + "/refresh?path=" + Plex.E(scanPath), ct: ct);
                 scan = "Plex scan requested.";
                 for (int attempt = 0; attempt < 10; attempt++)
