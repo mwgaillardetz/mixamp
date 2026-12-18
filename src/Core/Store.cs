@@ -532,6 +532,7 @@ public sealed partial class Store
     public void SaveLaunchSongs(Scope scope, string column, bool descending, SongPage page)
     {
         if (page.Tracks.Count > SongPage.Size) return;
+        WarmRangeFolders(scope, page);
         var json = JsonSerializer.Serialize(new LaunchSongs(scope,column,descending,page,1));
         if (System.Text.Encoding.UTF8.GetByteCount(json) > LaunchLimit) json = "";
         try
@@ -546,10 +547,10 @@ public sealed partial class Store
         catch (SqliteException) { /* Live browsing also works when the optional snapshot cannot be saved. */ }
     }
 
-    public Cue FindCue(Scope s, Track t, out bool verifyIdentity)
+    Cue FindLocalCue(Scope s, Track t, out bool verifyIdentity)
     {
         verifyIdentity = false;
-        string key = "cue/" + t.Id + "/" + t.Identity;
+        string key = CueKey(t);
         if (Get(s.Key, key) is { } value)
             return JsonSerializer.Deserialize<Cue>(value)!;
         if (t.Guid == "" || t.Parts.Length != 1 || t.Parts[0].File == "" || t.Parts[0].Size <= 0)
@@ -598,9 +599,4 @@ public sealed partial class Store
         return cue;
     }
 
-    public void SaveCue(Scope s, Track t, Cue cue)
-    {
-        cue.Validate(t.Duration);
-        Set(s.Key, "cue/" + t.Id + "/" + t.Identity, JsonSerializer.Serialize(cue));
-    }
 }

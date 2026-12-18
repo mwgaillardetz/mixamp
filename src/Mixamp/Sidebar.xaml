@@ -24,7 +24,7 @@
  </Style>
  <Style x:Key="SidebarLink" TargetType="Button">
   <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
-  <Setter Property="Padding" Value="8,6"/><Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Padding" Value="7,4"/><Setter Property="Cursor" Value="Hand"/>
   <Setter Property="ToolTip" Value="{Binding Content,RelativeSource={RelativeSource Self}}"/>
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
    <Border x:Name="row" CornerRadius="{DynamicResource NavRadius}" BorderBrush="Transparent" BorderThickness="1"
@@ -99,7 +99,7 @@
                    Tag="{TemplateBinding Tag}" Foreground="{TemplateBinding Foreground}" Cursor="Hand"
                    IsChecked="{Binding IsExpanded,RelativeSource={RelativeSource TemplatedParent},Mode=TwoWay}">
       <ToggleButton.Template><ControlTemplate TargetType="ToggleButton">
-       <Border x:Name="face" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="{DynamicResource NavRadius}" Padding="8,6">
+        <Border x:Name="face" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="{DynamicResource NavRadius}" Padding="7,4">
         <DockPanel>
          <Path x:Name="arrow" DockPanel.Dock="Right" Margin="6,0,2,0" Data="M1,1 L5,5 L1,9" Stroke="{DynamicResource Muted}"
                StrokeThickness="1.4" StrokeLineJoin="Round" VerticalAlignment="Center" RenderTransformOrigin=".5,.5"/>

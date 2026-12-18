@@ -258,6 +258,7 @@ function createInspector(){
     const rail=$("cueRail"),start=$("cueStart"),end=$("cueEnd"),save=$("cueSave"),reset=$("cueReset");
     const stamp=ms=>time(ms/1000)+(ms%1000?"."+String(ms%1000).padStart(3,"0"):"");
     let from=range.start??0,to=range.end??duration,drag=null;
+    let expectedCue={start:range.start??null,end:range.end??null};
     start.max=end.max=duration;start.value=from;end.value=to;
     function paint(){
       const a=start.valueAsNumber,b=end.valueAsNumber;
@@ -301,9 +302,10 @@ function createInspector(){
       const a=start.valueAsNumber,b=end.valueAsNumber;
       start.disabled=end.disabled=save.disabled=reset.disabled=true;
       try{
-        await call("cue",{id:view.track.id,value:a===0?"":stamp(a),extra:b===duration?"":stamp(b)});
+        const {shared}=await call("cue",{id:view.track.id,value:a===0?"":stamp(a),extra:b===duration?"":stamp(b),expectedCue});
         if(view!==current)return;
-        from=a;to=b;$("status").textContent="Playback range saved.";
+        expectedCue={start:a===0?null:a,end:b===duration?null:b};
+        from=a;to=b;$("status").textContent=shared?"Playback range saved to the music folder.":"Saved on this device. Connect the music folder in File access settings to share ranges.";
       }finally{
         if(view===current){start.disabled=end.disabled=false;paint();}
       }

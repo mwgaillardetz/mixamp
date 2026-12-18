@@ -305,12 +305,14 @@ public partial class MainWindow
         {
             Directory.CreateDirectory(destination);
             Activate();
-            var mixamp = Menus.Items.OfType<MenuItem>().Single(m => Equals(m.Header, "_Mixamp"));
-            if (Menus.Items.OfType<MenuItem>().Any(m => Equals(m.Header, "_Settings")) ||
-                !mixamp.Items.OfType<MenuItem>().Any(m => Equals(m.Header, "Check for Updates…")))
-                throw new IOException("Settings and Check for Updates must be in Mixamp.");
-            await CheckMenuTheme(mixamp);
-            var command = mixamp.Items.OfType<MenuItem>().Single(m => Equals(m.Header, "_Settings…"));
+            var library = Menus.Items.OfType<MenuItem>().Single(m => Equals(m.Header, "_Library"));
+            if (Menus.Items.OfType<MenuItem>().Any(m => m.Header is "_Mixamp" or "_Settings") ||
+                !library.Items.OfType<MenuItem>().Any(m => Equals(m.Header, "Check for Updates…")))
+                throw new IOException("Settings and Check for Updates must be under Library, without a separate app menu.");
+            await CheckMenuTheme(library);
+            var command = library.Items.OfType<MenuItem>().Single(m => Equals(m.Header, "_Settings…"));
+            if (command.InputGestureText != "Ctrl+,")
+                throw new IOException("Settings must show its Ctrl+, shortcut.");
             // The click runs a modal dispatcher loop. Inspect the real window and close it even if a check fails.
             var inspect = Dispatcher.InvokeAsync(() =>
             {
@@ -368,6 +370,7 @@ public partial class MainWindow
             TrackCredits.Inlines.Clear();
             TrackCredits.Inlines.Add(new System.Windows.Documents.Run("A long artist byline · Album title · FLAC"));
             var geometry = new List<object>();
+            foreach (bool requestGlass in new[] { false, true })
             foreach (var sample in new[]
             {
                 (System: 1d, App: 1d, Width: 1100d),
@@ -377,6 +380,7 @@ public partial class MainWindow
                 (System: 2d, App: 1.3, Width: 640d),
             })
             {
+                glassEnabled = requestGlass;
                 foreach (var sampleTheme in new[] { ThemeCatalog.Clicktunes, ThemeCatalog.ClicktunesDark, "Bitstream 98", "Groovamp" })
                 {
                     FontSize = 12 * sample.System;
@@ -385,6 +389,23 @@ public partial class MainWindow
                     Width = sample.Width;
                     UpdateLayout();
                     await Dispatcher.InvokeAsync(() => UpdateLayout(), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    Rect PlayerBounds(FrameworkElement part) =>
+                        part.TransformToVisual(DeckLayout).TransformBounds(new Rect(part.RenderSize));
+                    var display = PlayerBounds(PlayerScreen);
+                    if (display.IntersectsWith(PlayerBounds(TransportKeys)) || display.IntersectsWith(PlayerBounds(VolumePanel)))
+                        throw new IOException($"{theme} playback controls overlap the display at {sample.Width}px, app {sample.App:P0}.");
+                    if (TrackDisplay.ActualWidth < 40)
+                        throw new IOException($"{theme} title collapsed to {TrackDisplay.ActualWidth}px at {sample.Width}px, app {sample.App:P0}.");
+                    if (sampleTheme == "Bitstream 98" && glassActive)
+                    {
+                        var seek = PlayerBounds(SeekBar);
+                        var cast = PlayerBounds(CastControls);
+                        if (PlayerBounds(TimeDisplay).Right > PlayerBounds(CoverToggle).Left ||
+                            PlayerBounds(TransportCapsule).Right > seek.Left || seek.Width < 40 ||
+                            seek.Right > PlayerBounds(VolumeCapsule).Left ||
+                            PlayerBounds(VolumeBar).Right + 8 > cast.Left || cast.Right > DeckLayout.ActualWidth + 1)
+                            throw new IOException($"Bitstream glass controls overlap at {sample.Width}px, app {sample.App:P0}: seek={seek}, cast={cast}.");
+                    }
                     foreach (double angle in new[] { 0d, 27d, 90d })
                     {
                         CoverArt.RenderTransform = new RotateTransform(angle);
@@ -404,13 +425,14 @@ public partial class MainWindow
                             throw new IOException($"Rotating artwork overlaps title/byline at system {sample.System:P0}, app {sample.App:P0}, {sample.Width}px, angle {angle}°: art={art}, title={title}, credits={credits}.");
                         geometry.Add(new
                         {
-                            theme = sampleTheme, systemScale = sample.System, appScale = sample.App,
+                            theme = sampleTheme, requestGlass, glassActive, systemScale = sample.System, appScale = sample.App,
                             width = sample.Width, angle, art = art.ToString(),
                             title = title.ToString(), credits = credits.ToString()
                         });
                         if (angle == 27 &&
                             ((sampleTheme == ThemeCatalog.Clicktunes && sample.System == 1 && sample.App == 1 && sample.Width == 1100) ||
                              (sampleTheme == ThemeCatalog.ClicktunesDark && sample.System == 2 && sample.App == 1.3 && sample.Width == 640) ||
+                             (sampleTheme == "Bitstream 98" && glassActive && sample.System == 2 && sample.App == 1.3 && sample.Width == 640) ||
                              (sampleTheme == "Groovamp" && sample.System == 2 && sample.App == 1 && sample.Width == 1100)))
                         {
                             var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(
@@ -419,7 +441,7 @@ public partial class MainWindow
                             var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
                             encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
                             using var output = File.Create(Path.Combine(destination,
-                                $"appearance-{sampleTheme.Replace(" ", "-")}-{(int)sample.Width}-{sample.App:P0}.png"));
+                                $"appearance-{(requestGlass ? "glass-" : "")}{sampleTheme.Replace(" ", "-")}-{(int)sample.Width}-{sample.App:P0}.png"));
                             encoder.Save(output);
                         }
                     }
@@ -434,6 +456,58 @@ public partial class MainWindow
             System.Windows.Input.Mouse.Capture(null);
             File.WriteAllText(Path.Combine(destination, "failure.txt"), ex.ToString());
             Application.Current.Shutdown(1);
+        }
+    }
+
+    void CaptureLibrary(string path)
+    {
+        var visual = (FrameworkElement)Content;
+        var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(
+            (int)visual.ActualWidth, (int)visual.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+        if (glassActive)
+        {
+            // Render the window tint, leaving alpha for the desktop material supplied by DWM.
+            var tint = new DrawingVisual();
+            using (var dc = tint.RenderOpen()) dc.DrawRectangle(Background, null, new Rect(visual.RenderSize));
+            bitmap.Render(tint);
+        }
+        bitmap.Render(visual);
+        var png = new System.Windows.Media.Imaging.PngBitmapEncoder();
+        png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+        using var stream = File.Create(path);
+        png.Save(stream);
+    }
+
+    void CheckLibraryScrollbars()
+    {
+        // Constrain the real grid so both tracks are needed, including the short
+        // vertical thumb produced by a large library in a small viewport.
+        Songs.MaxWidth = 420;
+        Songs.MaxHeight = 220;
+        try
+        {
+            UpdateLayout();
+            var bars = VisualChildren<System.Windows.Controls.Primitives.ScrollBar>(Songs).Where(b => b.IsVisible).ToArray();
+            foreach (var axis in new[] { Orientation.Vertical, Orientation.Horizontal })
+            {
+                var bar = bars.Single(b => b.Orientation == axis);
+                if (bar.Template.FindName("PART_Track", bar) is not System.Windows.Controls.Primitives.Track { Thumb: { } thumb } track)
+                    throw new IOException($"The grid did not use the theme scrollbar for {axis}.");
+                double thickness = axis == Orientation.Vertical ? bar.ActualWidth : bar.ActualHeight;
+                double expected = (double)FindResource("ScrollThickness");
+                var bounds = thumb.TransformToVisual(track).TransformBounds(new Rect(thumb.RenderSize));
+                double length = axis == Orientation.Vertical ? bounds.Height : bounds.Width;
+                var area = new Rect(track.RenderSize);
+                area.Inflate(1, 1); // allow for display scaling and layout rounding
+                if (Math.Abs(thickness - expected) > 1 || length < 19 || !area.Contains(bounds))
+                    throw new IOException($"{theme} {axis} scrollbar: bar={bar.RenderSize}, thumb={bounds}, expected thickness={expected}.");
+            }
+        }
+        finally
+        {
+            Songs.ClearValue(MaxWidthProperty);
+            Songs.ClearValue(MaxHeightProperty);
+            UpdateLayout();
         }
     }
 
@@ -650,6 +724,14 @@ public partial class MainWindow
                 settings.SizeChoice.SelectedItem = enabled ? 115 : 100;
                 settings.Meter.SelectedItem = enabled ? VisualizerStyles.Off : VisualizerStyles.Pixels;
                 UpdateLayout();
+                // Windows can deny the backdrop even with the preference on.
+                bool translucent = Background.Opacity < 1;
+                if (translucent != (LibraryPane.Background.Opacity < 1) ||
+                    translucent != (Songs.AlternatingRowBackground.Opacity < 1) ||
+                    (translucent && (!enabled || SystemParameters.HighContrast ||
+                        Songs.Background is not SolidColorBrush { Color.A: 0 } ||
+                        Songs.RowBackground is not SolidColorBrush { Color.A: 0 })))
+                    throw new IOException("Library surfaces did not follow the active Windows backdrop.");
                 if (Levels.IsVisible != enabled || (NowBars.Visibility == Visibility.Collapsed) != enabled ||
                     (FontWeight == FontWeights.Bold) != enabled || ((ScaleTransform)Shell.LayoutTransform).ScaleX != (enabled ? 1.15 : 1) ||
                     new[] { "boldText", "glass", "visualizer", "startupUpdates" }.Any(key =>
@@ -681,25 +763,62 @@ public partial class MainWindow
                     throw new IOException("Unexpected playlist download button for " + name);
                 if (!ReferenceEquals(selected, Songs.SelectedItem))
                     throw new IOException("Theme lost the selected track.");
+                if (name is not (ThemeCatalog.Clicktunes or ThemeCatalog.ClicktunesDark))
+                {
+                    var rim = name == "Bitstream 98" && !SystemParameters.HighContrast ? "Canvas" : "Line";
+                    if (PlayerScreen.BorderBrush is not SolidColorBrush brush || brush.Color != ((SolidColorBrush)FindResource(rim)).Color)
+                        throw new IOException($"Player border did not follow the {name} palette.");
+                }
                 if(Math.Abs(SpectrumColumn.ActualWidth-PlayerContent.ActualWidth/2)>1 ||
                     TrackDisplay.TranslatePoint(new Point(TrackDisplay.ActualWidth,0),PlayerContent).X >
                     SpectrumColumn.Offset+1)
                     throw new IOException("Now Playing text overlaps the spectrum.");
                 await CheckMenuTheme(libraryMenu);
                 await CheckMenuTheme((MenuItem)CastControls.Items[0]);
-                var visual = (FrameworkElement)Content;
-                var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(
-                    (int)visual.ActualWidth,
-                    (int)visual.ActualHeight,
-                    96,
-                    96,
-                    PixelFormats.Pbgra32
-                );
-                bitmap.Render(visual);
-                var png = new System.Windows.Media.Imaging.PngBitmapEncoder();
-                png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
-                using var stream = File.Create(Path.Combine(destination, name + ".png"));
-                png.Save(stream);
+                if (name is ThemeCatalog.Clicktunes or "Groovamp") CheckLibraryScrollbars();
+                if (!SidebarBrand.IsVisible || SidebarBrand.Source == null ||
+                    Math.Abs(PlayerScreen.CornerRadius.TopLeft - PlayerScreen.ActualHeight / 2) > 1)
+                    throw new IOException($"Missing sidebar icon or non-pill player in {name}.");
+                CaptureLibrary(Path.Combine(destination, name + ".png"));
+                try
+                {
+                    ToggleSetting(settings.Glass, true);
+                    UpdateLayout();
+                    if (glassActive)
+                    {
+                        if (PlayerDeck.Background != Brushes.Transparent || Menus.Background != Brushes.Transparent)
+                            throw new IOException("The glass player is obscured by an opaque header.");
+                        if (new[] { TransportCapsule, PlayerScreen, VolumeCapsule }.Any(lens => !lens.GlassEnabled))
+                            throw new IOException($"Unexpected glass controls for {name}.");
+                        CaptureLibrary(Path.Combine(destination, $"Glass-{name}.png"));
+                        if (name == "Bitstream 98")
+                        {
+                            if (NextTrack.Style != FindResource("GlassAmpKey") || VolumeBar.Style != FindResource("GlassAmpVolume") ||
+                                SeekBar.Style != FindResource("GlassAmpSeek"))
+                                throw new IOException("Bitstream glass retained the metal playback controls.");
+                            var castItem = (MenuItem)CastControls.Items[0];
+                            var glyph = (TextBlock)castItem.Header;
+                            var glyphBounds = glyph.TransformToVisual(CastOutline).TransformBounds(new Rect(glyph.RenderSize));
+                            var surface = (Border)castItem.Template.FindName("surface", castItem);
+                            if (CastControls.ActualWidth - surface.Padding.Left - surface.Padding.Right < glyph.FontSize ||
+                                glyphBounds.Width < glyph.FontSize - 1 || glyphBounds.Left < 0 ||
+                                glyphBounds.Right > CastOutline.ActualWidth + 1)
+                                throw new IOException($"Bitstream Cast glyph is clipped: {glyphBounds} within {CastOutline.RenderSize}.");
+                            await CheckMenuTheme(castItem);
+                        }
+                    }
+                }
+                finally
+                {
+                    ToggleSetting(settings.Glass, false);
+                    UpdateLayout();
+                    if (glassActive || PlayerScreen.GlassEnabled || Background.Opacity != 1 || PlayerDeck.Background != FindResource("Deck"))
+                        throw new IOException("The opaque player did not return after disabling glass.");
+                    if (name == "Bitstream 98" && !SystemParameters.HighContrast &&
+                        (NextTrack.Style != FindResource("MetalKey") || VolumeBar.Style != FindResource("MetalFader") ||
+                        SeekBar.Style != FindResource("SeekFader") || CoverToggle.Width != 28))
+                        throw new IOException("Bitstream did not restore the metal controls.");
+                }
             }
             settings.FontChoice.SelectedValue = "ubuntu";
             settings.ThemeChoice.SelectedValue = "Bitstream 98";
@@ -729,11 +848,7 @@ public partial class MainWindow
             }
             finally { lengthChoices.SelectedItem = savedLength; settings.Close(); }
             var selectedTrack = (Mixamp.Core.Track)selected;
-            await ExerciseEditor(selectedTrack);
-            var scroll = VisualChildren<System.Windows.Controls.Primitives.ScrollBar>(Songs)
-                .First(bar => bar.IsVisible && bar.Orientation == Orientation.Vertical);
-            if (scroll.Template.FindName("grip",scroll) is not System.Windows.Controls.Primitives.Thumb)
-                throw new IOException("The grid did not use the theme scrollbar.");
+            await ExerciseEditor(selectedTrack, destination);
             await vm.Run("Radio");
             await vm.PlayRadio(vm.Stations.First(s => s.Kind == "station"), []);
             UpdateLayout();
@@ -742,6 +857,35 @@ public partial class MainWindow
             var originalQueue = vm.Queue.ToArray();
             var originalTrack = vm.Current;
             var originalIndex = vm.PlayingQueueIndex;
+            // Exercise the live seek binding, pause icon and credits, not only the idle player.
+            glassEnabled = true;
+            ApplyCaption();
+            if (glassActive && vm.Seekable)
+            {
+                long position = vm.Position;
+                vm.Seek(vm.Minimum + (vm.Maximum - vm.Minimum) / 3);
+                TimeDisplay.GetBindingExpression(TextBlock.TextProperty)?.UpdateTarget();
+                await Dispatcher.InvokeAsync(() => UpdateLayout(), System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                if (SeekBar.Value != vm.Position || !SeekBar.IsEnabled)
+                    throw new IOException("The Bitstream glass slider lost its playback binding.");
+                CaptureLibrary(Path.Combine(destination, "Bitstream-playing.png"));
+                Apply(ThemeCatalog.Clicktunes);
+                UpdateLayout();
+                CaptureLibrary(Path.Combine(destination, "Clicktunes-playing.png"));
+                ToggleAlbum(this, new RoutedEventArgs());
+                UpdateLayout();
+                if (!PlayerScreen.Expanded || PlayerScreen.CornerRadius.TopLeft != 22)
+                    throw new IOException("The expanded player did not switch to rounded panel corners.");
+                CaptureLibrary(Path.Combine(destination, "Clicktunes-expanded.png"));
+                ToggleAlbum(this, new RoutedEventArgs());
+                UpdateLayout();
+                if (PlayerScreen.Expanded || Math.Abs(PlayerScreen.CornerRadius.TopLeft - PlayerScreen.ActualHeight / 2) > 1)
+                    throw new IOException("The collapsed player did not return to its pill shape.");
+                Apply("Bitstream 98");
+                vm.Seek(position);
+            }
+            glassEnabled = false;
+            ApplyCaption();
             void SpaceFrom(Control control, bool expectedPlaying)
             {
                 if (originalTrack == null || vm.Playing == expectedPlaying)
@@ -916,7 +1060,7 @@ public partial class MainWindow
             throw new IOException($"Expected one visible sort indicator on {column} ({direction}); found {string.Join(", ",marked.Select(h=>$"{h.Content} {h.SortDirection}"))}.");
     }
 
-    async Task ExerciseEditor(Mixamp.Core.Track track)
+    async Task ExerciseEditor(Mixamp.Core.Track track, string destination)
     {
         Exception? failure = null;
         var dispatch = Dispatcher.InvokeAsync(
@@ -938,9 +1082,23 @@ public partial class MainWindow
                                 : "4:08";
                     var save = VisualChildren<Button>(editor)
                         .Single(b => b.Content as string == "Save changes");
+                    var listener = new Store(Path.Combine(destination, "listener-" + Guid.NewGuid().ToString("N")), useCatalog:false);
+                    listener.ConfigureRangeFolders(vm.Scope, vm.MatchRoots, owned:true);
+                    if (track.FilePath.StartsWith("/demo/", StringComparison.Ordinal))
+                    {
+                        // The standard mock reports a virtual path, not its physical temp folder.
+                        var music = Directory.CreateDirectory(Path.Combine(destination, "music-" + Guid.NewGuid().ToString("N")));
+                        var mapping = new Mapping("/demo", music.FullName);
+                        mapping.Save(vm.Store, vm.Scope);
+                        mapping.Save(listener, vm.Scope);
+                    }
                     save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    if (vm.Store.ReadCue(vm.Scope, track) != new Cue(42000, 248000))
-                        throw new IOException("Song Info did not save the range.");
+                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(70));
+                    while (!save.IsEnabled)
+                        await Task.Delay(50, timeout.Token);
+                    if (listener.ReadCue(vm.Scope, track) != new Cue(42000, 248000))
+                        throw new IOException("Song Info did not share the playback range.");
+                    File.WriteAllText(Path.Combine(destination, "shared-track.txt"), track.Id);
                     tabs.SelectedIndex = 0;
                     editor.UpdateLayout();
                     var title = VisualChildren<TextBox>(editor)
@@ -949,7 +1107,6 @@ public partial class MainWindow
                         );
                     title.Text = "Demo · verified title";
                     save.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(70));
                     while (!save.IsEnabled)
                         await Task.Delay(50, timeout.Token);
                     if ((await vm.Api!.Fresh(track.Id)).Title != title.Text)

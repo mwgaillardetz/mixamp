@@ -56,6 +56,10 @@ static class SmbVolume
         return null;
     }
 
+    public static IEnumerable<string> MountedSmbVolumes() =>
+        DriveInfo.GetDrives().Select(d => Path.TrimEndingDirectorySeparator(d.Name))
+            .Where(path => path.StartsWith("/Volumes/",StringComparison.Ordinal) && Remote(path) != null);
+
     // Only inspect existing mounts. Preview must never ask NetAuth to sign in.
     public static bool Available(Mapping map)
     {

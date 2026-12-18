@@ -97,7 +97,7 @@ sealed partial class Session
                         var cue = await ReadCue(scope,c.Track);
                         if (cue != JsonSerializer.Deserialize<Cue>(c.Before) && cue != JsonSerializer.Deserialize<Cue>(c.After))
                             throw new IOException("The playback range changed after this edit.");
-                        Store.SaveCue(scope, c.Track, JsonSerializer.Deserialize<Cue>(c.Before)!);
+                        await Store.SaveCueAsync(scope, c.Track, JsonSerializer.Deserialize<Cue>(c.Before)!, cue);
                         break;
                     default: throw new IOException("Unknown undo operation.");
                 }

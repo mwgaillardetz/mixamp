@@ -35,7 +35,7 @@ public static class ThemeCatalog
         new(Clicktunes, "Classic iTunes · brushed graphite, glossy blue scrollbars and a pale green LCD", new(
             "#8C8C8C", "#C4CBD1", "#F8F9FA", "#E2EAF2", "#111316", "#2F353A",
             "#191D20", "#DEE5EB", "#62666A", "#B2B2B2", "#848484")),
-        new(ClicktunesDark, "Graphite controls, slate library stripes and a dim olive LCD", new(
+        new(ClicktunesDark, "Graphite controls, slate library stripes and a pale green LCD", new(
             "#24272C", "#272D35", "#1A1D22", "#22272F", "#EEF1F5", "#B6BFCB",
             "#89BAF2", "#334B65", "#48505B", "#454A52", "#292D33")),
         new("Silver Halide", "Brushed silver with cool teal detailing", new(

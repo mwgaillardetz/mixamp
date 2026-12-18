@@ -420,7 +420,7 @@ public sealed partial class Library
 
     public async Task<Cue> PlaybackCue(Store store,Track track,CancellationToken ct=default)
     {
-        var cue=store.FindCue(scope,track,out bool verifyIdentity);
+        var (cue,verifyIdentity)=await store.FindCueAsync(scope,track,ct);
         if (!verifyIdentity) return cue;
         var matches=await api.Call($"/library/sections/{E(scope.Library)}/all?type=10&guid={E(track.Guid)}&X-Plex-Container-Size={SongPage.Size}",ct:ct);
         var rows=matches.Items("Metadata").ToArray();

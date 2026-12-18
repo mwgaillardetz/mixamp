@@ -85,8 +85,9 @@ public partial class MainWindow
         CoverToggle.ToolTip = label;
         System.Windows.Automation.AutomationProperties.SetName(AlbumToggle, "Open album "+vm.PlayingAlbumTitle);
         System.Windows.Automation.AutomationProperties.SetName(CoverToggle, label);
+        PlayerScreen.Expanded = open;
         AlbumPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-        TransportKeys.VerticalAlignment = VolumePanel.VerticalAlignment = open ? VerticalAlignment.Top : VerticalAlignment.Center;
+        TransportCapsule.VerticalAlignment = VolumeCapsule.VerticalAlignment = open ? VerticalAlignment.Top : VerticalAlignment.Center;
         RefreshPlayerList();
         var api=vm.Api;
         bool nav=Session.IsNav(id);

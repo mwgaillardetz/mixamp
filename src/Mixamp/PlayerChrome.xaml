@@ -3,10 +3,10 @@
   <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="MenuItem">
    <Grid>
-    <Border x:Name="surface" Background="Transparent" CornerRadius="3" Padding="8,5">
+    <Border x:Name="surface" Background="Transparent" CornerRadius="9" Padding="8,5">
      <Grid><Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
       <Grid x:Name="mark" Width="20"><Path x:Name="tick" Visibility="Hidden" Stroke="{DynamicResource Accent}" StrokeThickness="2" Data="M 1,6 L 4,9 L 10,2" VerticalAlignment="Center"/></Grid>
-      <ContentPresenter Grid.Column="1" ContentSource="Header" RecognizesAccessKey="True" VerticalAlignment="Center"/>
+       <ContentPresenter x:Name="HeaderPresenter" Grid.Column="1" ContentSource="Header" RecognizesAccessKey="True" VerticalAlignment="Center"/>
       <TextBlock x:Name="gesture" Grid.Column="2" Margin="16,0,0,0" Text="{TemplateBinding InputGestureText}" Foreground="{DynamicResource Muted}"/>
       <Path x:Name="arrow" Grid.Column="3" Margin="10,0,0,0" Visibility="Hidden" Data="M0,0 L4,4 L0,8" Stroke="{DynamicResource Muted}" VerticalAlignment="Center"/>
      </Grid>
@@ -20,8 +20,31 @@
     <Trigger Property="Role" Value="SubmenuHeader"><Setter TargetName="arrow" Property="Visibility" Value="Visible"/></Trigger>
     <Trigger Property="IsChecked" Value="True"><Setter TargetName="tick" Property="Visibility" Value="Visible"/></Trigger>
     <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="surface" Property="Background" Value="{DynamicResource Tint}"/></Trigger>
-    <Trigger Property="IsSubmenuOpen" Value="True"><Setter TargetName="surface" Property="Background" Value="{DynamicResource Tint}"/></Trigger>
-    <Trigger Property="IsEnabled" Value="False"><Setter TargetName="surface" Property="Opacity" Value=".55"/></Trigger>
+     <Trigger Property="IsSubmenuOpen" Value="True"><Setter TargetName="surface" Property="Background" Value="{DynamicResource Tint}"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter TargetName="surface" Property="Opacity" Value=".55"/></Trigger>
+      <Trigger Property="Tag" Value="GlassAmp">
+       <Setter Property="MinWidth" Value="26"/><Setter Property="HorizontalContentAlignment" Value="Center"/>
+       <Setter TargetName="surface" Property="Padding" Value="4,5"/>
+       <Setter TargetName="surface" Property="CornerRadius" Value="16"/>
+       <Setter TargetName="surface" Property="Background" Value="Transparent"/>
+       <Setter TargetName="surface" Property="BorderBrush" Value="Transparent"/>
+       <Setter TargetName="surface" Property="BorderThickness" Value="0"/>
+       <Setter TargetName="HeaderPresenter" Property="HorizontalAlignment" Value="Center"/>
+      </Trigger>
+      <MultiTrigger>
+       <MultiTrigger.Conditions>
+        <Condition Property="Tag" Value="GlassAmp"/>
+        <Condition Property="IsHighlighted" Value="True"/>
+       </MultiTrigger.Conditions>
+       <Setter TargetName="surface" Property="Background" Value="#20FFFFFF"/>
+      </MultiTrigger>
+      <MultiTrigger>
+       <MultiTrigger.Conditions>
+        <Condition Property="Tag" Value="GlassAmp"/>
+        <Condition Property="IsSubmenuOpen" Value="True"/>
+       </MultiTrigger.Conditions>
+       <Setter TargetName="surface" Property="Background" Value="#28FFFFFF"/>
+      </MultiTrigger>
    </ControlTemplate.Triggers>
   </ControlTemplate></Setter.Value></Setter>
  </Style>
@@ -35,10 +58,6 @@
    <GeometryDrawing Brush="#0B000000" Geometry="M64,3 h93 v1 H64 Z M6,5 h43 v1 H6 Z M132,8 h57 v1 H132 Z M37,10 h79 v1 H37 Z M108,14 h69 v1 H108 Z"/>
   </DrawingGroup></DrawingBrush.Drawing>
  </DrawingBrush>
- <LinearGradientBrush x:Key="ClicktunesEngraving" StartPoint="0,0" EndPoint="1,0">
-  <GradientStop Color="#6A000000" Offset="0"/><GradientStop Color="#53000000" Offset=".48"/>
-  <GradientStop Color="#B0FFFFFF" Offset=".5"/><GradientStop Color="#80FFFFFF" Offset="1"/>
- </LinearGradientBrush>
  <LinearGradientBrush x:Key="ClicktunesLcd" StartPoint="0,0" EndPoint="0,1">
   <GradientStop Color="#A3A891" Offset="0"/><GradientStop Color="#D0D6B9" Offset=".08"/>
   <GradientStop Color="#DFE4CB" Offset=".48"/><GradientStop Color="#E9ECD6" Offset=".94"/>
@@ -72,13 +91,13 @@
   <GradientStop Color="#A7ACB1" Offset="1"/>
  </LinearGradientBrush>
  <LinearGradientBrush x:Key="ClicktunesRail" StartPoint="0,0" EndPoint="1,0">
-  <GradientStop Color="#BCC1C8" Offset="0"/><GradientStop Color="#E3E6E9" Offset=".12"/>
-  <GradientStop Color="#F5F7F9" Offset=".38"/><GradientStop Color="#FFFFFF" Offset=".70"/>
-  <GradientStop Color="#E6E8EB" Offset=".94"/><GradientStop Color="#C9CDD2" Offset="1"/>
+  <GradientStop Color="#00FFFFFF" Offset="0"/><GradientStop Color="#28FFFFFF" Offset=".28"/>
+  <GradientStop Color="#48FFFFFF" Offset=".5"/><GradientStop Color="#28FFFFFF" Offset=".72"/>
+  <GradientStop Color="#00FFFFFF" Offset="1"/>
  </LinearGradientBrush>
  <ControlTemplate x:Key="ClicktunesScrollThumb" TargetType="Thumb">
   <Border Background="Transparent" Padding="1">
-   <Border x:Name="capsule" CornerRadius="5" BorderBrush="#2A69B0" BorderThickness="1">
+   <Border x:Name="capsule" CornerRadius="4" BorderBrush="#2A69B0" BorderThickness="1">
     <Border.Background>
      <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
       <GradientStop Color="#398AE4" Offset="0"/><GradientStop Color="#80C8FF" Offset=".23"/>
@@ -107,15 +126,6 @@
    <Trigger Property="IsDragging" Value="True"><Setter TargetName="tint" Property="Background" Value="#57002688"/></Trigger>
   </ControlTemplate.Triggers>
  </ControlTemplate>
- <LinearGradientBrush x:Key="ClicktunesDarkLcd" StartPoint="0,0" EndPoint="0,1">
-  <GradientStop Color="#0D1511" Offset="0"/><GradientStop Color="#252E25" Offset=".06"/>
-  <GradientStop Color="#18211C" Offset=".52"/><GradientStop Color="#222B23" Offset=".96"/>
-  <GradientStop Color="#354034" Offset="1"/>
- </LinearGradientBrush>
- <LinearGradientBrush x:Key="ClicktunesDarkLcdRim" StartPoint="0,0" EndPoint="0,1">
-  <GradientStop Color="#535F56" Offset="0"/><GradientStop Color="#687567" Offset=".68"/>
-  <GradientStop Color="#909B88" Offset="1"/>
- </LinearGradientBrush>
  <LinearGradientBrush x:Key="ClicktunesDarkKey" StartPoint="0,0" EndPoint="0,1">
   <GradientStop Color="#525861" Offset="0"/><GradientStop Color="#484E57" Offset=".42"/>
   <GradientStop Color="#363B43" Offset=".58"/><GradientStop Color="#2C3037" Offset="1"/>
@@ -172,7 +182,7 @@
    </ControlTemplate.Triggers>
   </ControlTemplate></Setter.Value></Setter>
  </Style>
- <Style x:Key="SeekFader" TargetType="Slider">
+  <Style x:Key="SeekFader" TargetType="Slider">
   <Setter Property="Height" Value="18"/>
   <Setter Property="Cursor" Value="Hand"/>
   <Setter Property="SmallChange" Value="1000"/>
@@ -200,5 +210,65 @@
     <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".55"/><Setter Property="Cursor" Value="Arrow"/></Trigger>
    </ControlTemplate.Triggers>
   </ControlTemplate></Setter.Value></Setter>
- </Style>
-</ResourceDictionary>
+  </Style>
+  <Style x:Key="GlassAmpVolume" TargetType="Slider">
+   <Setter Property="Height" Value="24"/><Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Slider">
+    <Grid Background="Transparent">
+     <Border x:Name="focus" BorderThickness="1" CornerRadius="4"/>
+     <Track x:Name="PART_Track" Margin="4,0">
+      <Track.DecreaseRepeatButton><RepeatButton Focusable="False" Command="Slider.DecreaseLarge">
+       <RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Grid Background="Transparent"><Border Height="4" CornerRadius="2" Background="#11121A"/></Grid></ControlTemplate></RepeatButton.Template>
+      </RepeatButton></Track.DecreaseRepeatButton>
+      <Track.IncreaseRepeatButton><RepeatButton Focusable="False" Command="Slider.IncreaseLarge">
+       <RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Grid Background="Transparent"><Border Height="4" CornerRadius="2" Background="#555963"/></Grid></ControlTemplate></RepeatButton.Template>
+      </RepeatButton></Track.IncreaseRepeatButton>
+      <Track.Thumb><Thumb Width="10" Height="14">
+       <Thumb.Template><ControlTemplate TargetType="Thumb">
+        <Border x:Name="amber" CornerRadius="3" BorderThickness="1" BorderBrush="#F6D596">
+         <Border.Background><LinearGradientBrush StartPoint="0,0" EndPoint="0,1"><GradientStop Color="#EFD197" Offset="0"/><GradientStop Color="#C18B3B" Offset=".52"/><GradientStop Color="#A66D29" Offset="1"/></LinearGradientBrush></Border.Background>
+        </Border>
+        <ControlTemplate.Triggers>
+         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="amber" Property="BorderBrush" Value="#FFF0C8"/></Trigger>
+         <Trigger Property="IsDragging" Value="True"><Setter TargetName="amber" Property="Opacity" Value=".82"/></Trigger>
+        </ControlTemplate.Triggers>
+       </ControlTemplate></Thumb.Template>
+      </Thumb></Track.Thumb>
+     </Track>
+    </Grid>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="focus" Property="BorderBrush" Value="{DynamicResource Ink}"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".45"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="GlassAmpSeek" TargetType="Slider">
+   <Setter Property="Height" Value="18"/><Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="SmallChange" Value="1000"/><Setter Property="LargeChange" Value="10000"/>
+   <Setter Property="ToolTip" Value="Click or drag to seek"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Slider">
+    <Grid Background="Transparent">
+     <Border x:Name="focus" CornerRadius="5" BorderThickness="2"/>
+     <Border Height="4" Margin="4,0" CornerRadius="2" Background="#838690" Opacity=".62"/>
+     <Track x:Name="PART_Track" Margin="3,0">
+      <Track.DecreaseRepeatButton><RepeatButton Focusable="False" Command="Slider.DecreaseLarge">
+       <RepeatButton.Template><ControlTemplate TargetType="RepeatButton"><Grid Background="Transparent"><Border Height="4" CornerRadius="2,0,0,2" Background="#35C957"/></Grid></ControlTemplate></RepeatButton.Template>
+      </RepeatButton></Track.DecreaseRepeatButton>
+      <Track.IncreaseRepeatButton><RepeatButton Focusable="False" Command="Slider.IncreaseLarge" Opacity="0"/></Track.IncreaseRepeatButton>
+      <Track.Thumb><Thumb Width="14" Height="14">
+       <Thumb.Template><ControlTemplate TargetType="Thumb">
+        <Grid Width="14" Height="14" Background="Transparent">
+         <Ellipse Fill="#11121A" Stroke="#E1E2E8" StrokeThickness="1.2"/>
+         <Ellipse Width="6" Height="6" Fill="#42D35E"/>
+        </Grid>
+       </ControlTemplate></Thumb.Template>
+      </Thumb></Track.Thumb>
+     </Track>
+    </Grid>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="focus" Property="BorderBrush" Value="#72D982"/></Trigger>
+     <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".55"/><Setter Property="Cursor" Value="Arrow"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+ </ResourceDictionary>

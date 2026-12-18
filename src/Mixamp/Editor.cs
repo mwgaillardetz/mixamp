@@ -20,6 +20,7 @@ sealed class Editor : Window
     readonly Button save = new() { Content = "Save changes", MinWidth = 110 };
     readonly HashSet<string> completed = [];
     bool saving;
+    Cue displayedCue;
 
     public Editor(Session vm, Track[] tracks,Cue cue,bool fileTags=false)
     {
@@ -28,6 +29,7 @@ sealed class Editor : Window
         System.Windows.Automation.AutomationProperties.SetName(target, "Save target");
         this.vm = vm;
         this.tracks = tracks;
+        displayedCue = cue;
         Title = "Song Info";
         Width = 610;
         Height = 610;
@@ -302,12 +304,15 @@ sealed class Editor : Window
             {
                 var cue = Read();
                 var track = tracks.Single();
+                var scope = vm.Scope;
                 cue.Validate(track.Duration);
-                var before = await vm.ReadCue(vm.Scope, track);
-                if (cue != before) vm.Store.Remember(vm.Scope, batch, "Edit playback range",
-                    new(track, "Cue", "", "", System.Text.Json.JsonSerializer.Serialize(before), System.Text.Json.JsonSerializer.Serialize(cue)));
-                vm.Store.SaveCue(vm.Scope, track, cue);
-                result.Text = "Playback range saved. Applies in Mixamp.";
+                var before = await vm.ReadCue(scope, track);
+                if (before != displayedCue)
+                    throw new IOException("The playback range changed. Reopen the editor before saving.");
+                var shared = await vm.Store.SaveRangeAsync(scope, track, displayedCue, cue, batch);
+                displayedCue = cue;
+                result.Text = shared ? "Playback range saved to the music folder."
+                    : "Saved on this device. Connect the music folder in File access settings to share ranges.";
                 return;
             }
             if (edits.Count == 0)

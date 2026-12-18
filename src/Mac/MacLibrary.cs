@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Http;
 
 namespace Mixamp;
 
-sealed record Request(string Action, string Id = "", string Value = "", string Extra = "", string[]? Ids = null, int Offset = 0, bool Descending = false, string SearchField = "", CastSong[]? Songs = null, double Seconds = 0, bool Local = false, int? TrackCount = null, long Play = 0);
+sealed record Request(string Action, string Id = "", string Value = "", string Extra = "", string[]? Ids = null, int Offset = 0, bool Descending = false, string SearchField = "", CastSong[]? Songs = null, double Seconds = 0, bool Local = false, int? TrackCount = null, long Play = 0, Cue? ExpectedCue = null);
 
 sealed partial class MacLibrary : IDisposable
 {
@@ -144,6 +144,10 @@ sealed partial class MacLibrary : IDisposable
         var session = new BrowseSession(api!,scope,libraryInstance,importRoots,
             candidateOwned || section.Str("allowSync").ToLowerInvariant() is "1" or "true",
             candidateOwned || section.Str("allowEdit").ToLowerInvariant() is "1" or "true",candidateOwned);
+        Func<string,Track,Task<Mapping?>>? resolver =
+            OperatingSystem.IsMacOS() && session.OwnServer && session.Scope.Server != "mixamp-demo"
+                ? ResolveRangeFolder : null;
+        store.ConfigureRangeFolders(session.Scope,session.ImportRoots,session.OwnServer,resolver);
         session.Library.ArtistIndexProgress += (done,total) => { if(browse==session)ArtistIndexProgress?.Invoke(done,total); };
         bool cached = await session.Library.PrepareBrowse(store, ct);
         browse=session;
@@ -523,16 +527,16 @@ sealed partial class MacLibrary : IDisposable
                     if (!r.Value.StartsWith('/') || !Directory.Exists(mount) || mount == "/") throw new IOException("Choose an existing mounted music directory.");
                     new Mapping(root,mount).Save(store,scope); return true;
                 case "cue":
+                    var cueScope=scope;
+                    var cueLibrary=Library;
                     var cueTrack=await Fresh(r.Id);
                     var cue=r.Value==""&&r.Extra=="" ? new Cue() : new Cue(r.Value==""?null:Cue.Parse(r.Value),r.Extra==""?null:Cue.Parse(r.Extra));
                     cue.Validate(cueTrack.Duration);
-                    var saved=await Library.PlaybackCue(store,cueTrack);
-                    if(saved!=cue)
-                    {
-                        store.Remember(scope,Guid.NewGuid().ToString(),"Edit playback range",new(cueTrack,"Cue","","",JsonSerializer.Serialize(saved),JsonSerializer.Serialize(cue)));
-                        store.SaveCue(scope,cueTrack,cue);
-                    }
-                    return true;
+                    var saved=await cueLibrary.PlaybackCue(store,cueTrack);
+                    if(r.ExpectedCue is not null && r.ExpectedCue!=saved)
+                        throw new IOException("The playback range changed. Reopen the editor before saving.");
+                    var shared=await store.SaveRangeAsync(cueScope,cueTrack,r.ExpectedCue ?? saved,cue,Guid.NewGuid().ToString());
+                    return new { shared };
                 case "readCue": return await Library.PlaybackCue(store,await Fresh(r.Id));
                 case "editFile":
                     var edited=await Fresh(r.Id);
@@ -800,6 +804,7 @@ sealed partial class MacLibrary : IDisposable
     }
     object ReviewHistory(bool redo)
     {
+        var scope=this.scope;
         var steps=store.LastChanges(scope, redo);
         var action = redo ? "Redo" : "Undo";
         if(steps.Count==0) throw new IOException($"No changes to {action.ToLowerInvariant()}.");
@@ -830,7 +835,7 @@ sealed partial class MacLibrary : IDisposable
                         var next=JsonSerializer.Deserialize<Cue>(c.After)!;
                         var actual=await Library.PlaybackCue(store,c.Track);
                         if(actual!=previous && actual!=next)throw new IOException("Playback range changed after this edit.");
-                        store.SaveCue(scope,c.Track,previous);
+                        await store.SaveCueAsync(scope,c.Track,previous,actual);
                     }
                     else if(c.Type=="Tags")
                     {

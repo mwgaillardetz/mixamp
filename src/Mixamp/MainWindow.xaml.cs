@@ -95,11 +95,13 @@ public partial class MainWindow : Window
                 m.Items.Add(Item(c));
             return m;
         }
-        var mixampMenu = Menu("_Mixamp");
+        var libraryMenu = Menu("_Library", "Plex connection…", "Downloads", "Download playlist", "Download selected tracks", "Remove downloaded playlist…", "Cancel", "Sync", "Import music…", "Local clip");
+        libraryMenu.Items.Add(new Separator());
         var settings = new MenuItem { Header = "_Settings…", InputGestureText = "Ctrl+," };
         settings.Click += (_, _) => ShowSettings();
-        mixampMenu.Items.Add(settings);
-        Menu("_Library", "Plex connection…", "Downloads", "Download playlist", "Download selected tracks", "Remove downloaded playlist…", "Cancel", "Sync", "Import music…", "Local clip");
+        libraryMenu.Items.Add(settings);
+        var checkUpdates=new MenuItem { Header="Check for Updates…" };
+        libraryMenu.Items.Add(checkUpdates);
         var editMenu = Menu(
             "_Edit",
             "Undo",
@@ -157,6 +159,7 @@ public partial class MainWindow : Window
         FontWeight = vm.Store.Get("installation","boldText") == "on" ? FontWeights.Bold : FontWeights.Normal;
         ConfigureGlass();
         LibraryToolsScroll.SizeChanged += (_, _) => ArrangeLibraryTools();
+        DeckLayout.SizeChanged += (_, _) => ArrangeDeckLayout();
         InitializeLetterIndex();
         ConfigureColumns();
         vm.RestoreSort(Songs.Columns.Select(ColumnKey));
@@ -395,8 +398,6 @@ public partial class MainWindow : Window
         Apply(vm.Store.Get("installation", "theme"));
         Closed += (s, e) => vm.Dispose();
         Closing += (_,_)=>vm.SaveLibrarySearch();
-        var checkUpdates=new MenuItem { Header="Check for Updates…" };
-        mixampMenu.Items.Add(checkUpdates);
         bool StartupUpdates()=>vm.Store.Get("installation","startupUpdates")=="on";
         bool checkingUpdates=false;
         async Task CheckUpdates(bool manual)
@@ -708,16 +709,21 @@ public partial class MainWindow : Window
     void ApplyCaption()
     {
         var handle = new WindowInteropHelper(this).Handle;
-        if (handle == 0) return;
+        if (handle == 0)
+        {
+            ApplyPlayerChrome(false);
+            return;
+        }
         static int ColorRef(Color c) => c.R | (c.G << 8) | (c.B << 16);
         var side = ((SolidColorBrush)FindResource("Side")).Color;
         var ink = ((SolidColorBrush)FindResource("Ink")).Color;
         int dark = !SystemParameters.HighContrast && side.R + side.G + side.B < 384 ? 1 : 0;
+        DwmSetWindowAttribute(handle, 20, ref dark, sizeof(int));    // DWMWA_USE_IMMERSIVE_DARK_MODE
         ApplyGlass(handle);
         var chrome = theme == ThemeCatalog.Clicktunes ? Paint(ThemeCatalog.Resolve(theme).Palette.DeckTop).Color : side;
-        int caption = SystemParameters.HighContrast ? -1 : ColorRef(chrome);
+        // An explicit caption color paints a solid strip over the extended DWM frame.
+        int caption = glassActive || SystemParameters.HighContrast ? -1 : ColorRef(chrome);
         int title = SystemParameters.HighContrast ? -1 : ColorRef(ink);
-        DwmSetWindowAttribute(handle, 20, ref dark, sizeof(int));    // DWMWA_USE_IMMERSIVE_DARK_MODE
         DwmSetWindowAttribute(handle, 35, ref caption, sizeof(int)); // DWMWA_CAPTION_COLOR
         DwmSetWindowAttribute(handle, 36, ref title, sizeof(int));   // DWMWA_TEXT_COLOR
     }
@@ -745,6 +751,18 @@ public partial class MainWindow : Window
         Grid.SetColumn(TrackSearch, narrow ? 0 : 1);
         Grid.SetRow(TrackSearch, narrow ? 1 : 0);
         TrackSearch.Margin = new Thickness(0, narrow ? 6 : 0, 0, 0);
+    }
+
+    void ArrangeDeckLayout()
+    {
+        bool amp = theme == "Bitstream 98" && !SystemParameters.HighContrast;
+        bool stacked = amp || DeckLayout.ActualWidth < (glassActive ? 650 : 610);
+        double gap = glassActive ? 14 : 8;
+        PlayerScreen.Margin = stacked ? new Thickness(0,0,0,!glassActive ? 4 : amp ? 6 : 8) : new Thickness(gap,0,gap,0);
+        Grid.SetColumn(PlayerScreen, stacked ? 0 : 1);
+        Grid.SetColumnSpan(PlayerScreen, stacked ? 3 : 1);
+        Grid.SetRow(TransportCapsule, stacked ? 1 : 0);
+        Grid.SetRow(VolumeCapsule, stacked ? 1 : 0);
     }
 
     readonly ColumnDefinition foldedRail=new(){Width=new GridLength(0)};
@@ -950,6 +968,10 @@ public partial class MainWindow : Window
         var p = selected.Palette;
         // The window tracks Windows text scaling. The user's app zoom is applied separately to Shell.
         double scale = FontSize / 12d;
+        var deckTopColor=Paint(p.DeckTop).Color;
+        var deckBottomColor=Paint(p.DeckBottom).Color;
+        var lineColor=Paint(p.Line).Color;
+        static Color Alpha(Color color,byte alpha)=>Color.FromArgb(alpha,color.R,color.G,color.B);
         var dict = new ResourceDictionary
         {
             ["HeadingSize"] = 22 * scale, ["PlayingSize"] = 17 * scale, ["SidebarSize"] = 14 * scale,
@@ -957,7 +979,10 @@ public partial class MainWindow : Window
             ["Canvas"] = Paint(p.Canvas), ["Side"] = Paint(p.Side), ["Paper"] = Paint(p.Paper),
             ["Stripe"] = Paint(p.Stripe), ["Ink"] = Paint(p.Ink), ["Muted"] = Paint(p.Muted),
             ["Accent"] = Paint(p.Accent), ["Tint"] = Paint(p.Tint), ["Line"] = Paint(p.Line),
-            ["Deck"] = new LinearGradientBrush(Paint(p.DeckTop).Color, Paint(p.DeckBottom).Color, 90)
+            ["Deck"] = new LinearGradientBrush(deckTopColor,deckBottomColor,90),
+            ["GlassTint"] = theme == "LimeWireframe" ? Paint(p.Side) : new SolidColorBrush(deckTopColor),
+            ["CapsuleFace"] = new LinearGradientBrush(Alpha(deckTopColor,220),Alpha(deckBottomColor,150),90),
+            ["CapsuleRim"] = new LinearGradientBrush(Alpha(Color.FromRgb(255,255,255),210),Alpha(lineColor,150),90)
         };
         if (SystemParameters.HighContrast)
         {
@@ -966,10 +991,13 @@ public partial class MainWindow : Window
             foreach (var k in new[] { "Ink", "Muted", "Line" })
                 dict[k] = SystemColors.WindowTextBrush;
             dict["Accent"] = SystemColors.HighlightBrush;
+            dict["CapsuleFace"] = SystemColors.WindowBrush;
+            dict["CapsuleRim"] = SystemColors.WindowTextBrush;
         }
         bool clicktunes = (theme is ThemeCatalog.Clicktunes or ThemeCatalog.ClicktunesDark) && !SystemParameters.HighContrast;
         bool darkTunes = clicktunes && theme == ThemeCatalog.ClicktunesDark;
         bool silver = clicktunes && !darkTunes;
+        bool ampTheme = theme=="Bitstream 98" && !SystemParameters.HighContrast;
         dict["SourceReady"] = SystemParameters.HighContrast ? dict["Ink"] : Paint("#6A9976");
         dict["SourceWarning"] = SystemParameters.HighContrast ? dict["Ink"] : Paint("#BC853E");
         dict["NavHover"] = clicktunes ? MixPaint(p.Tint,p.Side,.54) : dict["Tint"];
@@ -977,9 +1005,21 @@ public partial class MainWindow : Window
             darkTunes ? clicktunesAccent.Top : clicktunesAccent.Bottom;
         dict["PlayingAccent"] = silver ? MixPaint(marker,p.Ink,.5) : darkTunes ? Paint(marker) : dict["Accent"];
         LinearGradientBrush Gradient(string top,string bottom) => new(Paint(top).Color,Paint(bottom).Color,90);
-        dict["PlayerDisplay"] = clicktunes ? FindResource(darkTunes ? "ClicktunesDarkLcd" : "ClicktunesLcd") :
+        dict["PlayerDisplay"] = clicktunes ? FindResource("ClicktunesLcd") :
             dict[theme is "Bitstream 98" or "LimeWireframe" ? "Paper" : "Side"];
-        if (clicktunes) dict["ClicktunesLcdText"] = Paint(darkTunes ? "#E1E8CA" : "#313329");
+        if (clicktunes) dict["ClicktunesLcdText"] = Paint("#313329");
+        // Keep the visualizer, seek bar and expanded queue legible on the light LCD.
+        if (darkTunes)
+        {
+            var lcd = ThemeCatalog.Resolve(ThemeCatalog.Clicktunes).Palette;
+            PlayerContent.Resources["Ink"] = Paint(lcd.Ink);
+            PlayerContent.Resources["Muted"] = Paint(lcd.Muted);
+            PlayerContent.Resources["Accent"] = Paint(lcd.Accent);
+            PlayerContent.Resources["Paper"] = Paint(lcd.Paper);
+        }
+        else
+            foreach (var key in new[] { "Ink", "Muted", "Accent", "Paper" })
+                PlayerContent.Resources.Remove(key);
         dict["ColumnFace"] = dict["Side"];
         dict["ChromeText"] = dict[silver ? "Ink" : "Muted"];
         dict["FooterFace"] = darkTunes ? Gradient("#383D45","#282C32") : dict["Side"];
@@ -991,6 +1031,8 @@ public partial class MainWindow : Window
             dict["Line"] = MixPaint(p.Line,p.Paper,.72);
         dict["DeckLine"] = silver ? frameLine : dict["Line"];
         dict["SearchLine"] = silver ? dict["Line"] : frameLine;
+        dict["DisplayRim"] = clicktunes ? FindResource("ClicktunesLcdRim") :
+            dict[ampTheme ? "Canvas" : "Line"];
         if (silver)
         {
             dict["FrameFace"] = BrushedSilver((Brush)dict["Canvas"],640);
@@ -1000,16 +1042,16 @@ public partial class MainWindow : Window
             dict["ToolbarFace"] = BrushedSilver(Gradient(p.Side,p.DeckTop),70);
             dict["ColumnFace"] = FindResource("ClicktunesColumn");
         }
-        dict["Engraving"] = silver ? FindResource("ClicktunesEngraving") : Brushes.Transparent;
         dict["KeyFace"] = silver ? FindResource("ClicktunesKey") : dict["Paper"];
         dict["KeyHot"] = darkTunes ? Paint("#383F48") : dict["Tint"];
         dict["KeyRim"] = silver ? Paint("#A4A7AB") : dict["Line"];
-        dict["ToolFace"] = clicktunes ? Brushes.Transparent : dict["KeyFace"];
-        dict["ToolRim"] = clicktunes ? Brushes.Transparent : dict["KeyRim"];
-        dict["KeyRadius"] = new CornerRadius(clicktunes ? 4 : 14);
+        dict["ToolFace"] = Brushes.Transparent;
+        dict["ToolRim"] = Brushes.Transparent;
+        dict["ColumnSurface"] = dict["ColumnFace"];
+        dict["KeyRadius"] = new CornerRadius(14);
         dict["KeyPadding"] = clicktunes ? new Thickness(9,4,9,4) : new Thickness(12,6,12,6);
-        dict["LetterKeyRadius"] = new CornerRadius(clicktunes ? 4 : 10);
-        dict["NavRadius"] = new CornerRadius(clicktunes ? 4 : 8);
+        dict["LetterKeyRadius"] = new CornerRadius(12);
+        dict["NavRadius"] = new CornerRadius(12);
         dict["TransportBevel"] = silver ? FindResource("ClicktunesDiscBevel") : Brushes.Transparent;
         dict["FaderFace"] = dict[silver ? "KeyFace" : "Accent"];
         dict["FaderRim"] = silver ? Paint("#55585C") : dict["Paper"];
@@ -1029,7 +1071,7 @@ public partial class MainWindow : Window
         // Keep the hardware's pressed treatment separate from flat library selections.
         dict["SelectedChip"] = clicktunes ? Gradient(clicktunesAccent.Top,clicktunesAccent.Bottom) : dict["Ink"];
         dict["SelectedChipText"] = clicktunes ? Paint(clicktunesAccent.Text) : dict["Paper"];
-        dict["FilterRadius"] = new CornerRadius(clicktunes ? 4 : 16);
+        dict["FilterRadius"] = new CornerRadius(16);
         dict["FilterSelection"] = clicktunes ? dict["NavSelection"] : dict["SelectedChip"];
         dict["FilterSelectionText"] = clicktunes ? dict["NavSelectionText"] : dict["SelectedChipText"];
         dict["PlayerChoice"] = clicktunes ? dict["SelectedChip"] : dict["NavSelection"];
@@ -1038,21 +1080,17 @@ public partial class MainWindow : Window
         dict["PlayerChoiceMarker"] = clicktunes || SystemParameters.HighContrast ? dict["PlayerChoiceText"] : dict["Accent"];
         Songs.Resources[SystemColors.HighlightBrushKey] = dict["NavSelection"];
         Songs.Resources[SystemColors.InactiveSelectionHighlightBrushKey] = dict["NavSelection"];
-        Application.Current.Resources["ScrollThickness"] = 12d;
-        Application.Current.Resources["ScrollThumbTemplate"] = FindResource(silver ? "ClicktunesScrollThumb" : "PlainScrollThumb");
-        Application.Current.Resources["ScrollRail"] = silver ? FindResource("ClicktunesRail") : dict["Side"];
-        Application.Current.Resources["ScrollGrip"] = dict["Muted"];
-        Application.Current.Resources["ScrollHighlight"] = dict["Accent"];
+        Application.Current.Resources["ScrollThickness"] = SystemParameters.HighContrast ? SystemParameters.VerticalScrollBarWidth : 8d;
+        Application.Current.Resources["ScrollThumbTemplate"] = FindResource(silver && !SystemParameters.HighContrast ? "ClicktunesScrollThumb" : "PlainScrollThumb");
+        Application.Current.Resources["ScrollRail"] = SystemParameters.HighContrast ? SystemColors.ControlBrush :
+            silver ? FindResource("ClicktunesRail") : Brushes.Transparent;
+        Application.Current.Resources["ScrollGrip"] = SystemParameters.HighContrast ? SystemColors.ControlTextBrush : dict["Muted"];
+        Application.Current.Resources["ScrollHighlight"] = SystemParameters.HighContrast ? SystemColors.HighlightBrush : dict["Accent"];
         Songs.Resources[SystemColors.HighlightTextBrushKey] = dict["NavSelectionText"];
         Songs.Resources[SystemColors.InactiveSelectionHighlightTextBrushKey] = dict["NavSelectionText"];
         Resources.MergedDictionaries.Clear();
         Resources.MergedDictionaries.Add(dict);
-        foreach (var pane in new[] { Rail, LibraryPane, Inspector })
-        {
-            pane.CornerRadius = new CornerRadius(silver ? 3 : darkTunes ? 5 : 14);
-            UpdatePaneClip(pane); // Switching the theme need not resize the pane.
-        }
-        bool amp = theme == "Bitstream 98" && !SystemParameters.HighContrast;
+        bool amp = ampTheme;
         DownloadPlaylistButton.Content = amp ? FindResource("PlaylistDownloadGlyph") : "Download playlist";
         // Windows uses the standard library layout for LimeWireframe, including saved traditional preferences.
         DetailsButton.Visibility = Visibility.Visible;
@@ -1061,75 +1099,84 @@ public partial class MainWindow : Window
         LimeShell.Visibility = Visibility.Collapsed;
         TransportKeys.Visibility = VolumePanel.Visibility = SeekBar.Visibility = Visibility.Visible;
         NowBars.Visibility = NowBars.MeterStyle == VisualizerStyles.Off ? Visibility.Collapsed : Visibility.Visible;
-        ClassicTitle.Visibility = amp ? Visibility.Visible : Visibility.Collapsed;
-        SidebarBrand.Visibility = amp ? Visibility.Collapsed : Visibility.Visible;
         ApplyFont();
         ArrangeLibraryTools();
         Songs.RowHeight = Math.Ceiling((amp ? 22 : 26) * scale);
         Songs.SetResourceReference(ForegroundProperty, amp ? "Accent" : "Ink");
-        Grid.SetColumn(PlayerScreen, amp ? 0 : 1);
-        Grid.SetColumnSpan(PlayerScreen, amp ? 3 : 1);
-        Grid.SetRow(TransportKeys, amp ? 1 : 0);
-        Grid.SetRow(VolumePanel, amp ? 1 : 0);
-        PlayerScreen.Margin = amp ? new Thickness(0,0,0,4) : new Thickness(18,0,18,0);
         if (amp && SeekBar.Parent == SeekRow)
         {
             SeekRow.Children.Remove(SeekBar);
             DeckLayout.Children.Add(SeekBar);
             Grid.SetRow(SeekBar, 1);
-            SeekBar.Margin = new Thickness(14,0,18,0);
         }
         else if (!amp && SeekBar.Parent == DeckLayout)
         {
             DeckLayout.Children.Remove(SeekBar);
             Grid.SetRow(SeekBar,0);
             SeekRow.Children.Add(SeekBar);
-            SeekBar.Margin = new Thickness(0);
         }
-        PlayerScreen.CornerRadius = new CornerRadius(amp ? 0 : clicktunes ? 18 : 12);
-        PlayerScreen.BorderThickness = new Thickness(amp || silver ? 2 : 1);
-        PlayerScreen.SetResourceReference(Border.BorderBrushProperty,
-            darkTunes ? "ClicktunesDarkLcdRim" : silver ? "ClicktunesLcdRim" : amp ? "Canvas" : "Line");
-        PlayerDeck.Padding = amp ? new Thickness(8,4,8,6) : new Thickness(12,9,12,9);
+        PlayerScreen.BorderThickness = new Thickness(amp || clicktunes ? 2 : 1);
+        PlayerScreen.BorderBrush = (Brush)dict["DisplayRim"];
         TrackDisplay.SetResourceReference(TextBlock.ForegroundProperty, clicktunes ? "ClicktunesLcdText" : amp ? "Accent" : "Ink");
         TrackCredits.SetResourceReference(TextBlock.ForegroundProperty, clicktunes ? "ClicktunesLcdText" : "Muted");
         TimeDisplay.SetResourceReference(TextBlock.ForegroundProperty, clicktunes ? "ClicktunesLcdText" : "Accent");
-        TimeDisplay.FontSize = amp ? 32 : 18;
-        var clockLine = amp ? RecordLine : MeterLine;
-        if (TimeDisplay.Parent != clockLine)
-        {
-            ((DockPanel)TimeDisplay.Parent).Children.Remove(TimeDisplay);
-            clockLine.Children.Insert(amp ? 1 : 0, TimeDisplay);
-        }
-        DockPanel.SetDock(TimeDisplay, Dock.Left);
         SpectrumColumn.Width = new GridLength(amp && NowBars.MeterStyle == VisualizerStyles.Off ? 0 : 1, GridUnitType.Star);
         Grid.SetRowSpan(RecordLine, amp ? 1 : 2);
         NowBars.Height = amp ? 26 : 36;
-        double coverSize = amp ? 28 : 40;
+        TrackCredits.SetResourceReference(TextBlock.FontSizeProperty, amp ? "SectionSize" : "MetaSize");
+        ApplyCaption();
+        vm.Store.Set("installation", "theme", theme);
+    }
+
+    // Reapply when Windows changes the backdrop without changing the theme.
+    void ApplyPlayerChrome(bool glass)
+    {
+        bool amp = theme == "Bitstream 98" && !SystemParameters.HighContrast;
+        bool glassAmp = amp && glass;
+        bool clicktunes = (theme is ThemeCatalog.Clicktunes or ThemeCatalog.ClicktunesDark) && !SystemParameters.HighContrast;
+        bool darkTunes = clicktunes && theme == ThemeCatalog.ClicktunesDark;
+        bool silver = clicktunes && !darkTunes;
+        PlayerDeck.Padding = glassAmp ? new Thickness(12,7,12,8) : amp ? new Thickness(8,4,8,6) : new Thickness(12,9,12,9);
+        SeekBar.Margin = glassAmp ? new Thickness(12,0,12,0) : amp ? new Thickness(14,0,18,0) : new Thickness(0);
+        TimeDisplay.FontSize = amp ? 32 : 18;
+        var clockLine = amp ? RecordLine : MeterLine;
+        int clockIndex = amp && !glassAmp ? 1 : 0;
+        if (clockLine.Children.IndexOf(TimeDisplay) != clockIndex)
+        {
+            ((DockPanel)TimeDisplay.Parent).Children.Remove(TimeDisplay);
+            clockLine.Children.Insert(clockIndex, TimeDisplay);
+        }
+        DockPanel.SetDock(TimeDisplay, Dock.Left);
+        double coverSize = amp && !glassAmp ? 28 : 40;
+        CoverToggle.Margin = new Thickness(0,0,glassAmp ? 9 : 6,0);
         CoverArt.Width = CoverArt.Height = coverSize;
         CoverToggle.Width = coverSize;
         CoverToggle.Height = coverSize;
         CoverArt.Clip = new EllipseGeometry(new Point(coverSize/2, coverSize/2), coverSize/2, coverSize/2);
-        if (amp) TrackDisplay.ClearValue(FontSizeProperty);
+        if (glassAmp) TrackDisplay.SetResourceReference(TextBlock.FontSizeProperty, "RowSize");
+        else if (amp) TrackDisplay.ClearValue(FontSizeProperty);
         else TrackDisplay.SetResourceReference(TextBlock.FontSizeProperty, "PlayingSize");
-        TrackCredits.SetResourceReference(TextBlock.FontSizeProperty, amp ? "SectionSize" : "MetaSize");
-        TimeDisplay.Margin = amp ? new Thickness(0,0,12,0) : new Thickness(0);
+        TrackDisplay.FontWeight = glassAmp ? FontWeights.Bold : FontWeights.SemiBold;
+        TimeDisplay.Margin = new Thickness(0,0,glassAmp ? 8 : amp ? 12 : 0,0);
         foreach (var button in TransportKeys.Children.OfType<Button>())
         {
             bool play = Equals(button.CommandParameter,"Toggle");
-            button.Style = (Style)FindResource(amp ? "MetalKey" : play ? "PlayKey" : "TransportKey");
+            var key = glassAmp ? (play ? "GlassAmpPlayKey" : "GlassAmpKey") :
+                amp ? "MetalKey" : play ? "PlayKey" : "TransportKey";
+            button.Style = (Style)FindResource(key);
             if (clicktunes) button.SetResourceReference(Control.BackgroundProperty,darkTunes ? "ClicktunesDarkKey" : "ClicktunesDisc");
             else button.ClearValue(Control.BackgroundProperty);
             if (silver) button.SetResourceReference(Control.BorderBrushProperty,"ClicktunesDiscRim");
             else button.ClearValue(Control.BorderBrushProperty);
             var icon = (System.Windows.Shapes.Path)button.Content;
-            if (amp) icon.Fill = Paint("#212331");
+            if (glassAmp) icon.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, play ? "Accent" : "Ink");
+            else if (amp) icon.Fill = Paint("#212331");
             else if (play && SystemParameters.HighContrast) icon.Fill = SystemColors.HighlightTextBrush;
             else icon.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, play && !clicktunes ? "Paper" : "Ink");
         }
-        VolumeBar.Style = (Style)FindResource(amp ? "MetalFader" : "PlayerFader");
-        ApplyCaption();
-        vm.Store.Set("installation", "theme", theme);
+        VolumeBar.Style = (Style)FindResource(glassAmp ? "GlassAmpVolume" : amp ? "MetalFader" : "PlayerFader");
+        SeekBar.Style = (Style)FindResource(glassAmp ? "GlassAmpSeek" : "SeekFader");
+        ArrangeDeckLayout();
     }
 
     void ApplyFont()
@@ -1291,6 +1338,11 @@ public partial class MainWindow : Window
     }
 
     void ClipPane(object sender, SizeChangedEventArgs e) => UpdatePaneClip((Border)sender);
+
+    void RoundDisplay(object sender, SizeChangedEventArgs e)
+    {
+        PlayerScreen.CornerRadius = new CornerRadius(PlayerScreen.Expanded ? 22 : e.NewSize.Height / 2);
+    }
 
     static void UpdatePaneClip(Border pane)
     {

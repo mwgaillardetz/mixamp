@@ -5,6 +5,25 @@ namespace Mixamp;
 
 sealed partial class MacLibrary
 {
+    static Task<Mapping?> ResolveRangeFolder(string root,Track track)
+    {
+        Mapping? mapping = null;
+        if (SmbFolder.FromRoot(root) is {} share)
+        {
+            bool allowMount = share.CanAutoConnect(true);
+            var mount = SmbVolume.Connect(share,allowMount:allowMount,silent:true);
+            if (mount != null)
+                mapping = share.AtMount(root,mount) with { MountedOnly=!allowMount };
+        }
+        else
+        {
+            var matches = ShareDiscovery.MountedCandidates(root,SmbVolume.MountedSmbVolumes())
+                .Where(map => ShareDiscovery.Matches(map,[track])).Take(2).ToArray();
+            if (matches.Length == 1) mapping = matches[0] with { MountedOnly=true };
+        }
+        return Task.FromResult(mapping);
+    }
+
     void EnsureFolders(IEnumerable<Track> tracks,bool checkingMatch=false)
     {
         var session = browse ?? throw new IOException("Connect to a Plex library first.");

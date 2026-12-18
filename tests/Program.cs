@@ -318,6 +318,8 @@ try
         store.Search(scope).Count == 1 && store.Search(other).Count == 1,
         "confirmed removal is scoped"
     );
+    await SharedRangeChecks.Run(dir.FullName, track, Check);
+    await RangeFolderChecks.Run(dir.FullName, track, Check);
     store.SaveCue(scope, track, cue);
     Check(
         new Store(dir.FullName).ReadCue(scope, track) == cue

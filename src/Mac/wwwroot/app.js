@@ -73,7 +73,11 @@ function applyTheme(entry) {
   const classic=entry.name==="Bitstream 98", seek=$("seek");
   const seekParent=document.querySelector(traditionalLime()?"#limeSeek":classic?"header":".deck");
   if(seek.parentElement!==seekParent)seekParent.append(seek);
-  spectrumInk=entry.palette.accent;
+  // Only the LCD uses the light palette in Clicktunes Dark.
+  const lcd=entry.name==="Clicktunes Dark" ? themes.find(t=>t.name==="Clicktunes")?.palette : null;
+  const deck=document.querySelector(".deck");
+  for(const key of ["ink","muted","accent","paper"])deck.style.setProperty("--"+key,lcd?.[key]??"");
+  spectrumInk=lcd?.accent ?? entry.palette.accent;
 }
 // Keep the original controls (and their playback state) when docking them in the skin.
 const limeSlots=[[".transport","limeKeys"],["#cast","limeCast"],[".volume","limeVolume"],["#bars","limeScreen"]]
@@ -2299,7 +2303,8 @@ async function editRange(){const t=await one(),c=await call("readCue",{id:t.id})
     const from=await ask("Start time (blank for beginning)",{value:c.start==null?"":time(c.start/1000)});
     const to=await ask("Stop time (blank for end)",{value:c.end==null?"":time(c.end/1000)});
     const keep=(text,ms)=>ms!=null&&text===time(ms/1000)?text+"."+String(ms%1000).padStart(3,"0"):text;
-    await call("cue",{id:t.id,value:keep(from,c.start),extra:keep(to,c.end)});
+    const {shared}=await call("cue",{id:t.id,value:keep(from,c.start),extra:keep(to,c.end),expectedCue:{start:c.start??null,end:c.end??null}});
+    $("status").textContent=shared?"Playback range saved to the music folder.":"Saved on this device. Connect the music folder in File access settings to share ranges.";
   updateDetails(true);
 }
 const {updateDetails,setDetailsOpen,refreshInspectorQueue}=createInspector();

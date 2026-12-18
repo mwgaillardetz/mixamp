@@ -78,15 +78,13 @@ aside{min-width:132px;overflow:auto;background:var(--side);border-right:1px soli
 .radioActions{flex:none}
 #radioPane button:disabled{opacity:.5;cursor:default}
 
-#classicTitle{display:none}
+
 input,select,textarea,dialog{color:var(--ink);background-color:var(--paper)}
 #grid{background:var(--paper)}
 :root[data-theme="Phosphor FM"]{font-family:Menlo,Consolas,monospace}
 :root[data-theme="Bitstream 98"]{font-family:Tahoma,Geneva,sans-serif}
-[data-theme="Bitstream 98"] #classicTitle{display:flex;align-items:center;justify-content:center;height:21px;flex-shrink:0;
- border:3px solid #292938;border-width:3px 6px;background:repeating-linear-gradient(#9494ab 0 1px,#4e4d67 1px 2px,#27273b 2px 4px)}
-#classicTitle span{background:#303043;color:#f4f3fa;padding:0 10px;font:bold italic calc(11px * var(--text-scale)) Tahoma,Geneva,sans-serif}
-[data-theme="Bitstream 98"] .brand{display:none}
+
+
 [data-theme="Bitstream 98"] header{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;padding:5px 10px;gap:4px 14px;border:2px outset #777887}
 [data-theme="Bitstream 98"] .transport{grid-row:2;grid-column:1;gap:0}
 [data-theme="Bitstream 98"] header>#cast{grid-row:2;grid-column:4}
@@ -94,7 +92,7 @@ input,select,textarea,dialog{color:var(--ink);background-color:var(--paper)}
 [data-theme="Bitstream 98"] header>#seek{grid-row:2;grid-column:2;width:100%}
 [data-theme="Bitstream 98"] .transport button,[data-theme="Bitstream 98"] #play{width:35px;height:25px;padding:1px;background:#9697a5;color:#20212d;border:2px outset #b9b9cb;border-radius:0;font-weight:900}
 [data-theme="Bitstream 98"] .transport button:active{border-style:inset}
-[data-theme="Bitstream 98"] .deck{grid-column:1/-1;grid-row:1;background:#080909;border:2px inset #616273;border-radius:0;column-gap:8px}
+[data-theme="Bitstream 98"] .deck{grid-column:1/-1;grid-row:1;background:#080909;border:2px inset #616273;border-radius:999px;column-gap:8px;padding-inline:22px}
 [data-theme="Bitstream 98"] .record{grid-column:2;grid-row:1;font-family:Menlo,Consolas,monospace}
 [data-theme="Bitstream 98"] .deck strong{color:var(--accent)}
 [data-theme="Bitstream 98"] .deck time{grid-column:1;grid-row:1;font:calc(32px * var(--text-scale)) "Mixamp Meter",monospace}
@@ -106,7 +104,7 @@ input,select,textarea,dialog{color:var(--ink);background-color:var(--paper)}
 [data-theme="Bitstream 98"] .row{color:var(--accent);font-family:Arial,sans-serif}
 [data-theme="Bitstream 98"] .row.selected{color:white}
 [data-theme="Bitstream 98"] .toolbar button,[data-theme="Bitstream 98"] .toolbar input{border-radius:0}
-@media(forced-colors:active){#classicTitle{forced-color-adjust:auto}}
+
 ::-webkit-scrollbar{width:12px;height:12px}
 ::-webkit-scrollbar-track,::-webkit-scrollbar-corner{background:var(--side)}
 ::-webkit-scrollbar-thumb{background:var(--muted);border:2px solid var(--side);border-radius:5px}
@@ -202,15 +200,10 @@ input,select,textarea,dialog{color:var(--ink);background-color:var(--paper)}
 .liquid .volume{min-height:40px}
 .liquid .transport button:active{background:color-mix(in srgb,var(--accent) 20%,transparent)}
 .glass #grid{background:color-mix(in srgb,var(--paper) 38%,transparent)}
-/* Keep the LED display and amber faders visible on the graphite glass. */
-.glass[data-theme="Bitstream 98"] #classicTitle{
- border:0;border-bottom:1px solid var(--line);
- background:repeating-linear-gradient(0deg,transparent 0 3px,#a9aac020 3px 4px),#292a3a80
-}
-.glass[data-theme="Bitstream 98"] #classicTitle span{background:var(--side);border-radius:8px}
+
 .glass[data-theme="Bitstream 98"] header{padding:8px 12px;gap:6px 12px;border:0;border-bottom:1px solid var(--line)}
 .glass[data-theme="Bitstream 98"] .deck{
- padding:5px 14px;border:0;border-radius:14px;background:#08090960;box-shadow:inset 0 0 0 1px #ced0e020
+ padding:5px 14px;border:0;border-radius:999px;background:#08090960;box-shadow:inset 0 0 0 1px #ced0e020
 }
 .glass[data-theme="Bitstream 98"] .transport{gap:2px;padding:3px}
 .glass[data-theme="Bitstream 98"] .transport button{
@@ -236,7 +229,6 @@ input,select,textarea,dialog{color:var(--ink);background-color:var(--paper)}
 #cover{padding:0;border:0;background:transparent;cursor:pointer}
 #cover:focus-visible{outline:1px solid var(--accent);outline-offset:2px}
 #albumPanel:not([hidden]){grid-column:1/-1;grid-row:3;display:grid;grid-template-rows:minmax(0,1fr);grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:clamp(10px,2vw,28px);margin-top:3px;padding:12px 0 10px;border-top:1px solid var(--line)}
-.liquid header .deck:has(#albumPanel:not([hidden])){border-radius:20px}
 .deck input#seek{grid-row:2}
 :root:not([data-theme="Bitstream 98"]) header:has(#albumPanel:not([hidden]))>:is(.transport,.volume,#cast){align-self:flex-start;margin-top:8px}
 .sleeve{margin:0;min-width:0;min-height:0;display:grid;grid-template-rows:minmax(0,1fr) auto;justify-items:center;align-items:center}
@@ -261,7 +253,7 @@ input,select,textarea,dialog{color:var(--ink);background-color:var(--paper)}
 
 /* Compact library chrome inherits the active theme, including its glass surfaces. */
 :root:not([data-theme="Bitstream 98"]) header{padding:4px 14px;gap:12px}
-:root:not([data-theme="Bitstream 98"]) .deck{padding:4px 12px;gap:0 8px;grid-template-columns:minmax(0,calc(50% - 8px)) auto minmax(0,1fr)}
+:root:not([data-theme="Bitstream 98"]) .deck{padding:4px 12px;gap:0 8px;grid-template-columns:minmax(0,calc(50% - 8px)) auto minmax(0,1fr);border-radius:999px;padding-inline:22px}
 :root:not([data-theme="Bitstream 98"]) .recordLine{display:contents}
 :root:not([data-theme="Bitstream 98"]) .record{grid-column:1;grid-row:1/3}
 :root:not([data-theme="Bitstream 98"]) #cover{width:40px;height:40px}
@@ -404,16 +396,18 @@ footer #editActivity{position:relative;min-width:0;flex:1;margin-right:auto;colo
 @media not (forced-colors:active){
   [data-theme~="Clicktunes"]{
     --ct-selection:var(--ct-accent-top,#696969);
-    --ct-highlight-text:var(--ct-accent-text,white)
+    --ct-highlight-text:var(--ct-accent-text,white);
+    --ct-lcd:linear-gradient(#bfc4a7,#dde2c8 28%,#e9edd5 74%,#d6dabe);
+    --ct-lcd-line:#666858;
+    --ct-lcd-ink:#282c20;
+    --seek-fill:#484848;
+    --seek-rail:#bbc0a7;
   }
   [data-theme="Clicktunes"]{
     --ct-grain:url("clicktunes-grain.svg");
     --ct-header:var(--ct-grain),linear-gradient(var(--deckTop),var(--deckBottom));
     --ct-footer:var(--ct-header);
     --ct-toolbar:linear-gradient(var(--side),var(--deckTop));
-    --ct-lcd:linear-gradient(#bfc4a7,#dde2c8 28%,#e9edd5 74%,#d6dabe);
-    --ct-lcd-line:#666858;
-    --ct-lcd-ink:#282c20;
     --ct-key:radial-gradient(ellipse 45% 28% at 50% 22%,white,#ffffffaf 66%,transparent 75%),
       radial-gradient(ellipse 45% 26% at 50% 84%,white,transparent),
       linear-gradient(#f7f7f7,#cecece 42%,#aaa 56%,#e7e7e7 90%,#bbb);
@@ -428,8 +422,6 @@ footer #editActivity{position:relative;min-width:0;flex:1;margin-right:auto;colo
     --ct-search-line:var(--ct-hairline);
     --ct-key-glint:white;
     --ct-key-hover:#282828;
-    --seek-fill:#484848;
-    --seek-rail:#bbc0a7;
     --ct-slider:var(--accent);
     --ct-rail:var(--side);
     --ct-scroll-track:#ddd,#f4f4f4 26%,#fafafa 75%,#e8e8e8;
@@ -438,9 +430,6 @@ footer #editActivity{position:relative;min-width:0;flex:1;margin-right:auto;colo
   [data-theme="Clicktunes Dark"]{
     --ct-header:linear-gradient(var(--deckTop),#363b43 50%,var(--deckBottom));
     --ct-footer:linear-gradient(#383d45,#282c32);
-    --ct-lcd:linear-gradient(#252e25,#18211c 52%,#222b23);
-    --ct-lcd-line:#879484;
-    --ct-lcd-ink:#e1e8ca;
     --ct-key:linear-gradient(#525861,#484e57 42%,#363b43 58%,#2c3037);
     --ct-key-line:#707984;
     --ct-glint:#ffffff26;
@@ -452,7 +441,6 @@ footer #editActivity{position:relative;min-width:0;flex:1;margin-right:auto;colo
     --ct-search-line:var(--line);
     --ct-key-glint:#ffffff35;
     --ct-key-hover:#a4b2c3;
-    --seek-fill:#89baf2;
     --ct-slider:#b8c3d1;
     --ct-rail:#636c79;
   }
@@ -461,27 +449,17 @@ footer #editActivity{position:relative;min-width:0;flex:1;margin-right:auto;colo
     box-shadow:inset 0 1px var(--ct-glint)
   }
   [data-theme~="Clicktunes"] footer{background:var(--ct-footer);color:var(--ink)}
-  [data-theme~="Clicktunes"] .deck{
-    border:1px solid var(--ct-lcd-line);border-radius:6px;
-    background:var(--ct-lcd);
-    box-shadow:inset 0 1px 2px #63664d25,0 1px var(--ct-glint)
-  }
-  [data-theme="Clicktunes"] .deck{border-radius:18px}
-  [data-theme="Clicktunes"] header .deck{
-    border:1px solid var(--ct-lcd-line);background:var(--ct-lcd);
-    box-shadow:inset 0 2px 3px #40442e70,inset 0 -1px 1px #fffff5a6,0 1px var(--ct-glint)
-  }
   /* Keep the LCD inset inside both compact and expanded Liquid Glass capsules. */
-  [data-theme="Clicktunes Dark"] header .deck,
-  [data-theme="Clicktunes Dark"] header .deck:has(#albumPanel:not([hidden])){
-    border:1px solid var(--ct-lcd-line);border-radius:18px;background:var(--ct-lcd);
-    box-shadow:inset 0 2px 4px #0009,inset 0 -1px 1px #e1e8ca24,0 -1px #0006,0 1px var(--ct-glint)
+  [data-theme~="Clicktunes"] header .deck{
+    border:1px solid var(--ct-lcd-line);border-radius:999px;background:var(--ct-lcd);
+    color:var(--ink);
+    box-shadow:inset 0 2px 3px #40442e70,inset 0 -1px 1px #fffff5a6,0 1px var(--ct-glint)
   }
   .glass[data-theme="Clicktunes"]{
     --ct-header:var(--ct-grain),linear-gradient(color-mix(in srgb,var(--deckTop) 34%,transparent),color-mix(in srgb,var(--deckBottom) 44%,transparent));
     --ct-footer:var(--ct-grain),linear-gradient(color-mix(in srgb,var(--deckTop) 60%,transparent),color-mix(in srgb,var(--deckBottom) 65%,transparent))
   }
-  .liquid[data-theme="Clicktunes"]{--ct-lcd:linear-gradient(#bfc4a7cc,#e9edd5cc 72%,#d6dabecc)}
+  .liquid[data-theme~="Clicktunes"]{--ct-lcd:linear-gradient(#bfc4a7cc,#e9edd5cc 72%,#d6dabecc)}
   [data-theme~="Clicktunes"] .deck :is(#now,#clock,#album,#by){color:var(--ct-lcd-ink)}
   [data-theme~="Clicktunes"] .transport button,[data-theme~="Clicktunes"] #play{
     color:var(--ink);border:1px solid var(--ct-key-line);
@@ -503,7 +481,7 @@ footer #editActivity{position:relative;min-width:0;flex:1;margin-right:auto;colo
    even when the column headers or a selected track reach the panel edge. */
 :root:not(.headOnly) .body{padding:8px;gap:8px}
 :root:not(.glass):not(.headOnly) .body{background:var(--canvas)}
-:is(#sourcesRail,#trackLibrary,#inspector){border-radius:14px}
+:is(#sourcesRail,#trackLibrary,#inspector){border-radius:18px}
 :root:not(.headOnly) :is(#sourcesRail,#trackLibrary,#inspector){border:1px solid var(--line)}
 :root:not(.headOnly) #trackLibrary{overflow:hidden;background:var(--paper)}
 :root.glass:not(.headOnly) #trackLibrary{background:color-mix(in srgb,var(--paper) 38%,transparent)}
@@ -511,25 +489,16 @@ footer #editActivity{position:relative;min-width:0;flex:1;margin-right:auto;colo
 @media not (forced-colors:active){
   :root[data-theme="Clicktunes"]:not(.glass) .body{background:var(--ct-grain),var(--canvas)}
   [data-theme="Clicktunes"] :is(#sourcesRail,#trackLibrary,#inspector){
-    border-radius:3px;box-shadow:0 1px var(--ct-glint),0 -1px 1px #0002
+    border-radius:18px;box-shadow:0 1px var(--ct-glint),0 -1px 1px #0002
   }
   :root[data-theme="Clicktunes Dark"]:not(.headOnly) :is(#sourcesRail,#trackLibrary,#inspector){
-    border-radius:5px;border-color:var(--ct-hairline)
+    border-radius:18px;border-color:var(--ct-hairline)
   }
-  [data-theme="Clicktunes"] :is(.nav,#lists button,#detailArt){border-radius:2px}
+  [data-theme="Clicktunes"] :is(.nav,#lists button,#detailArt){border-radius:10px}
   [data-theme="Clicktunes"] footer{
     background:var(--ct-footer);box-shadow:inset 0 1px var(--ct-glint);text-shadow:0 1px #ffffff65
   }
-  /* Engraved dividers sit in the gaps, not over the native glass capsules. */
-  [data-theme="Clicktunes"] header :is(.transport,.volume){position:relative}
-  [data-theme="Clicktunes"] .transport::after,[data-theme="Clicktunes"] .volume::before{
-    content:"";position:absolute;top:50%;transform:translateY(-50%);height:30px;width:1px;
-    background:linear-gradient(transparent,#0004 16% 84%,transparent);
-    filter:drop-shadow(1px 0 var(--ct-glint));pointer-events:none
-  }
-  [data-theme="Clicktunes"] .transport::after{right:-6px}
-  [data-theme="Clicktunes"] .volume::before{left:-7px}
-  [data-theme="Clicktunes"] #cast{background:var(--ct-key)}
+[data-theme="Clicktunes"] #cast{background:var(--ct-key)}
   [data-theme="Clicktunes"] :is(.transport button,#cast){
     border-color:var(--ct-key-line);text-shadow:0 1px #fffc;
     box-shadow:inset 0 1px 1px white,inset 0 -1px 2px #0003,0 -1px 1px #0003,0 1px 1px var(--ct-glint)
@@ -572,11 +541,11 @@ footer #editActivity{position:relative;min-width:0;flex:1;margin-right:auto;colo
   .glass[data-theme~="Clicktunes"] .toolbar{background:var(--ct-grain,none),color-mix(in srgb,var(--side) 56%,transparent)}
   [data-theme~="Clicktunes"] #search{
     /* Let the field give up space when the details pane narrows the library. */
-    width:clamp(98px,min(16vw,22%),210px);border-radius:6px;box-shadow:none;
+    width:clamp(98px,min(16vw,22%),210px);border-radius:10px;box-shadow:none;
     border-color:var(--ct-search-line)
   }
   :root[data-theme~="Clicktunes"] .toolbar :is(button,select){
-    appearance:none;border:0;border-radius:4px;background:transparent;min-height:28px;padding:4px 6px;
+    appearance:none;border:0;border-radius:10px;background:transparent;min-height:28px;padding:4px 6px;
     max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis
   }
   :root[data-theme~="Clicktunes"] .toolbar select{
@@ -671,7 +640,7 @@ button.creditLink:disabled{color:inherit;opacity:1}
     background:var(--ct-highlight);color:var(--ct-highlight-text);border-color:var(--ct-accent-bottom)
   }
   [data-theme~="Clicktunes"] #playerRows li[aria-current=true] span{color:inherit}
-  [data-theme="Clicktunes Dark"] #releaseFilters button{border-radius:4px;border-color:var(--ct-hairline)}
+  [data-theme="Clicktunes Dark"] #releaseFilters button{border-radius:10px;border-color:var(--ct-hairline)}
   [data-theme~="Clicktunes"] #releaseFilters button[aria-pressed=true]{background:var(--ct-selection)}
 }
 
@@ -692,6 +661,13 @@ button.creditLink:disabled{color:inherit;opacity:1}
 .sourceGroup>details>summary{font:inherit;color:inherit;letter-spacing:normal}
 .sourceGroup :is(#lists,#localLinks,#navLinks){margin-inline-start:8px;border-inline-start:1px solid var(--line)}
 #addSource{margin-top:6px}
+
+:root[data-theme] header .deck{border-radius:999px}
+:root[data-theme] header .deck:has(#albumPanel:not([hidden])){border-radius:22px}
+:root[data-theme] .toolbar :is(input,select,button),:root[data-theme] .radioChoices{border-radius:12px}
+:root[data-theme] aside :is(.nav,#lists button,summary){border-radius:12px}
+.brand{justify-content:flex-start;margin:0 3px 10px}
+.brand img{width:34px;height:34px}
 
 /* Keep labels as plain button text: the mask takes the active theme's ink and
    inline layout allows the native ellipsis to work for generated playlists. */

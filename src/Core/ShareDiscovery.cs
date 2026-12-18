@@ -3,18 +3,25 @@ namespace Mixamp.Core;
 public static class ShareDiscovery
 {
     // A Plex mount such as /volume1/Music may be exported as Music, or below Media.
-    public static IEnumerable<Mapping> Candidates(string root, IEnumerable<string> shares)
+    public static IEnumerable<Mapping> Candidates(string root, IEnumerable<string> shares) =>
+        Candidates(root, shares, '\\');
+
+    public static IEnumerable<Mapping> MountedCandidates(string root, IEnumerable<string> mounts) =>
+        Candidates(root, mounts, Path.DirectorySeparatorChar);
+
+    static IEnumerable<Mapping> Candidates(string root, IEnumerable<string> shares, char separator)
     {
         var parts = root.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
         if (parts.Any(p => p is "." or "..")) yield break;
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seen = new HashSet<string>(separator == '\\' ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         foreach (var share in shares)
         {
-            if (seen.Add(share.TrimEnd('\\'))) yield return new(root, share.TrimEnd('\\'));
+            string folder = share.TrimEnd(separator);
+            if (seen.Add(folder)) yield return new(root, folder);
             for (int start = 0; start < parts.Length; start++)
             {
                 if (parts.Skip(start).Any(p => p.IndexOfAny([':', '*', '?', '"', '<', '>', '|']) >= 0)) continue;
-                string candidate = share.TrimEnd('\\') + "\\" + string.Join("\\", parts.Skip(start));
+                string candidate = folder + separator + string.Join(separator, parts.Skip(start));
                 if (seen.Add(candidate)) yield return new(root, candidate);
             }
         }

@@ -51,6 +51,14 @@ sealed partial class Session
         }
     }
 
+    static async Task<Mapping?> ResolveRangeFolder(string root,Track track,Plex api)
+    {
+        if (SmbFolder.FromRoot(root) is {} share)
+            return share.CanAutoConnect(true) ? new Mapping(root,share.WindowsPath()) : null;
+        var matches = await ShareDiscoveryWindows.Find(root,[track],api);
+        return matches.Length == 1 ? matches[0] : null;
+    }
+
     async Task FileAccessSettings()
     {
         var scope = Scope;

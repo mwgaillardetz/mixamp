@@ -912,6 +912,11 @@ sealed partial class Session : INotifyPropertyChanged
             var openedLibrary = library;
             LibraryName = lib.Str("title");
             importRoots = MusicImport.Roots(lib);
+            var rangeApi = Api;
+            Func<string,Track,Task<Mapping?>>? rangeResolver = !demo && owner
+                ? (root,track) => ResolveRangeFolder(root,track,rangeApi)
+                : null;
+            Store.ConfigureRangeFolders(Scope,importRoots,owner,rangeResolver);
             serverName = name;
             owned = canDelete;
             serverOwned = owner;
@@ -1092,14 +1097,14 @@ sealed partial class Session : INotifyPropertyChanged
         }
     }
 
-    public Task<Cue> ReadCue(Scope scope,Track track,CancellationToken ct=default)
+    public async Task<Cue> ReadCue(Scope scope,Track track,CancellationToken ct=default)
     {
         if(Api==null)
         {
-            var cue=Store.FindCue(scope,track,out bool verify);
-            return Task.FromResult(verify ? new Cue() : cue);
+            var (cue,verify)=await Store.FindCueAsync(scope,track,ct);
+            return verify ? new Cue() : cue;
         }
-        return new Library(Api,scope).PlaybackCue(Store,track,ct);
+        return await new Library(Api,scope).PlaybackCue(Store,track,ct);
     }
 
     void Show(IReadOnlyList<Track> list)
@@ -1223,7 +1228,8 @@ sealed partial class Session : INotifyPropertyChanged
             full || localMusic || uri?.IsFile == false
                 ? new Cue()
                 : preview
-                    ?? download?.Cue ?? await ReadCue(cueScope, track, ct);
+                    ?? (download == null ? await ReadCue(cueScope, track, ct)
+                        : (await Store.FindCueAsync(cueScope, track, ct, download.Cue)).Cue);
         if (track.Duration > 0)
             cue.Validate(track.Duration);
         if (cached != null)

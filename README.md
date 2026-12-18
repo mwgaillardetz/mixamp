@@ -10,9 +10,9 @@ A music player for Plex, Navidrome, and local audio files, inspired by classic i
 
 On Windows 11, run `Mixamp-win-x64.msi`. The installer supports upgrades and uninstalling through Windows Settings. A portable ZIP is also available: extract it completely and open `Mixamp.exe`. On macOS 14 or newer, unzip the download and open `Mixamp.app`. Pick `mac-silicon` for an M-series Mac or `mac-intel` for an Intel Mac.
 
-Choose **Mixamp → Settings…** (Mac: **⌘,** · Windows: **Ctrl+,**) to change appearance, playback, library, and update preferences. Changes save automatically, except in the custom equalizer, where you can preview adjustments before choosing **Apply**.
+Choose **Library → Settings…** on Windows (**Ctrl+,**) or **Mixamp → Settings…** on Mac (**⌘,**) to change appearance, playback, library, and update preferences. Changes save automatically, except in the custom equalizer, where you can preview adjustments before choosing **Apply**.
 
-Choose **Mixamp → Check for Updates…** to check manually. Accept the prompt to download, verify, install, and restart. Windows installer updates may ask for administrator approval; portable copies update in place.
+To check manually, choose **Library → Check for Updates…** on Windows or **Mixamp → Check for Updates…** on Mac. Accept the prompt to download, verify, install, and restart. Windows installer updates may ask for administrator approval; portable copies update in place.
 
 ## Connect your library
 
@@ -58,7 +58,15 @@ Downloads use your Plex connection and save audio on this computer. A shared lib
 
 Right-click one or more tracks and choose **Edit…**. Only the fields you change are saved to the selected tracks.
 
-For file edits, Mixamp recognizes network folders such as `\\NAS\Media\Music` and `smb://nas/Media/Music`. It reuses a saved mapping or an existing mount. For a Plex server you own, it can connect to a local SMB share using the system’s saved login. If the server reports only a local path such as `/volume1/Music`, you may still need to choose the corresponding folder in **File access settings**.
+For file edits, Mixamp recognizes network folders such as `\\NAS\Media\Music` and `smb://nas/Media/Music`. It reuses a saved mapping or an existing mount. For a Plex server you own, it can connect to a local SMB share using the system's saved login. If the server reports only a local path such as `/volume1/Music`, you may still need to choose the corresponding folder in **File access settings**.
+
+### Share playback ranges between Mixamp devices
+
+Select the same Plex profile and music library on each device. Mixamp uses the folders Plex reports during setup and checks the file path and size of a song before using a discovered folder. For a server you own, it can find a local folder, a trusted SMB share, or a matching mounted share. An explicit **File access** mapping takes priority. Existing libraries get the same check when you reconnect.
+
+Save a range in **Track details**. Mixamp stores the start and stop times under `Music/.mixamp/playback-ranges/` without trimming or duplicating the audio. Other Mixamp devices check for changes when you reopen the track or start playback. **Reset → Save** shares the return to full playback, too.
+
+If Mixamp can’t identify the folder, saves stay on this device. Mount the share or choose **Settings → Library → File access settings** to point to the correct folder, then save the range again in **Edit playback range** or **Song Info**. If the folder is offline, playback uses the last range this device read. Plex streaming alone doesn't provide file access, and Plexamp doesn't read these settings.
 
 ### Fix a track matched to the wrong album
 

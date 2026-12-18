@@ -30,10 +30,12 @@ sealed partial class MacLibrary
         if(r.Action=="prepareDownload")
         {
             var entry=cache.Get(r.Id) ?? throw new IOException("This download is missing. Download the track again.");
+            var (cue,_) = await store.FindCueAsync(selected,entry.Track,ct,entry.Cue);
+            if (selected != scope) throw new IOException("The library changed. Reopen Downloads.");
             var audio=new LocalAudio(Guid.NewGuid().ToString("N"),selected,entry.File);
             SetStream(null,r.Play);
             localAudio=audio;
-            return new {track=entry.Track,cue=entry.Cue,url="/offline-audio/"+audio.Name,artwork=(string?)null};
+            return new {track=entry.Track,cue,url="/offline-audio/"+audio.Name,artwork=(string?)null};
         }
         var session=browse ?? throw new IOException("Connect to Plex to download music.");
         if(session.Scope!=selected)throw new IOException("The library changed. Select the tracks again.");

@@ -1,4 +1,3 @@
-using System.Text.Json;
 using System.Windows.Automation;
 using System.Windows.Input;
 
@@ -88,6 +87,7 @@ public partial class TrackInspector
     {
         if (track == null || request == null || api == null) return;
         var item = track;
+        var saveScope = scope;
         var ct = request.Token;
         PlaybackSection.IsEnabled = false;
         try
@@ -95,7 +95,7 @@ public partial class TrackInspector
             var cue = new Cue(Start.Value == 0 ? null : (long)Start.Value,
                 End.Value == item.Duration ? null : (long)End.Value);
             cue.Validate(item.Duration);
-            var before = await vm.ReadCue(scope, item, ct);
+            var before = await vm.ReadCue(saveScope, item, ct);
             if (!Current(ct)) return;
             if (before != saved)
             {
@@ -104,17 +104,13 @@ public partial class TrackInspector
                 Message.Text = "The playback range changed. Review it before saving.";
                 return;
             }
-            if (before != cue)
-            {
-                var id = vm.Store.Remember(scope, Guid.NewGuid().ToString(), "Edit playback range",
-                    new(item, "Cue", "", "", JsonSerializer.Serialize(before), JsonSerializer.Serialize(cue)));
-                try { vm.Store.SaveCue(scope, item, cue); }
-                catch { vm.Store.Forget(scope, id); throw; }
-            }
+            var shared = await vm.Store.SaveRangeAsync(saveScope, item, before, cue, Guid.NewGuid().ToString());
+            if (!Current(ct)) return;
             saved = cue;
             PaintRange();
-            Message.Text = vm.DownloadedIds.Contains(item.Id) ? "Download again to update the offline range." : "";
-            vm.Status = "Playback range saved.";
+            Message.Text = "";
+            vm.Status = shared ? "Playback range saved to the music folder."
+                : "Saved on this device. Connect the music folder in File access settings to share ranges.";
         }
         catch (Exception ex) { if (Current(ct)) Message.Text = Session.Message(ex); }
         finally { if (Current(ct)) PlaybackSection.IsEnabled = true; }
