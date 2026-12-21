@@ -18,7 +18,10 @@ public sealed class DownloadedMarker : IMultiValueConverter
 public sealed class PlayingMarker : IMultiValueConverter
 {
     public object Convert(object[] values, Type targetType, object parameter, System.Globalization.CultureInfo culture) =>
-        values is [string id,string current,true] && id.Length>0 && id==current ? Visibility.Visible : Visibility.Collapsed;
+        values is [int index,int playing,true] && index==playing ||
+        values is [string id,string current,true,var row,var speakerRow] &&
+            (speakerRow is Mixamp.Core.Track ? ReferenceEquals(row,speakerRow) : id.Length>0 && id==current)
+                ? Visibility.Visible : Visibility.Collapsed;
     public object[] ConvertBack(object value, Type[] types, object parameter, System.Globalization.CultureInfo culture) =>
         throw new NotSupportedException();
 }
@@ -152,6 +155,7 @@ public partial class MainWindow : Window
         var repeat = new MenuItem { Header = "Repeat track", IsCheckable = true };
         repeat.Click += (s, e) => vm.Repeat = repeat.IsChecked;
         playbackMenu.Items.Add(repeat);
+        ConfigureCastMenu(castMenu,repeat,Item);
         var viewMenu = Menu("_View");
         clicktunesAccent = ThemeCatalog.ResolveClicktunesAccent(vm.Store.Get("installation","clicktunesAccent"));
         fontKey = vm.Store.Get("installation","font") ?? "system";
@@ -939,8 +943,8 @@ public partial class MainWindow : Window
 
     async void PlayLimeQueue(object sender, MouseButtonEventArgs e)
     {
-        if (ItemsControl.ContainerFromElement(LimeQueue,e.OriginalSource as DependencyObject) is not ListBoxItem row) return;
-        try { await vm.PlayExpanded(LimeQueue.ItemContainerGenerator.IndexFromContainer(row),row.DataContext); }
+        if (sender is not ListBox list || ItemsControl.ContainerFromElement(list,e.OriginalSource as DependencyObject) is not ListBoxItem row) return;
+        try { await vm.PlayExpanded(list.ItemContainerGenerator.IndexFromContainer(row),row.DataContext); }
         catch(Exception ex){vm.Status=Session.Message(ex);}
     }
 

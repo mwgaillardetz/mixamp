@@ -188,6 +188,20 @@
     <label>Generated playlist and radio length<select id="settingsTrackCount"></select></label>
    </div>
   </section>
+  <section aria-labelledby="assistantTitle" id="assistantSettings">
+   <h3 id="assistantTitle">Music Assistant <small id="assistantStatus" role="status">Disabled</small></h3>
+   <div class="settingsGroup">
+    <p>Connect to Music Assistant to see your players in the Cast menu. Mixamp adjusts playback controls automatically for each player.</p>
+    <label>Server URL<input id="assistantUrl" type="url" placeholder="http://musicassistant.local:8095" autocomplete="off" spellcheck="false"></label>
+    <label>Access token<input id="assistantToken" type="password" autocomplete="new-password" spellcheck="false"></label>
+    <p>In Music Assistant, open Profile → Long-lived access tokens → Create new token. Use HTTPS outside your trusted network. The token is stored in Keychain.</p>
+    <div class="assistantActions">
+     <button id="assistantTest">Test connection</button>
+     <button id="assistantSave">Save and enable</button>
+     <button id="assistantForget" hidden>Disable and forget</button>
+    </div>
+   </div>
+  </section>
   <section aria-labelledby="libraryTitle">
    <h3 id="libraryTitle">Library</h3>
    <div class="settingsGroup">

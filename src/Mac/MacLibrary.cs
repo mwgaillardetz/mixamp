@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Http;
 
 namespace Mixamp;
 
-sealed record Request(string Action, string Id = "", string Value = "", string Extra = "", string[]? Ids = null, int Offset = 0, bool Descending = false, string SearchField = "", CastSong[]? Songs = null, double Seconds = 0, bool Local = false, int? TrackCount = null, long Play = 0, Cue? ExpectedCue = null);
+sealed record Request(string Action, string Id = "", string Value = "", string Extra = "", string[]? Ids = null, int Offset = 0, bool Descending = false, string SearchField = "", Track[]? Songs = null, double Seconds = 0, bool Local = false, int? TrackCount = null, long Play = 0, Cue? ExpectedCue = null);
 
 sealed partial class MacLibrary : IDisposable
 {
@@ -78,6 +78,7 @@ sealed partial class MacLibrary : IDisposable
         this.fixtureHost=fixtureHost;
         store = new Store(directory,useCatalog:false);
         keychain = new(store);
+        assistantKey = new(store,"assistantKeychainAccount","Mixamp Music Assistant");
         navCredentials = new(store,"navKeychainAccount","Mixamp Navidrome");
         allowCredentialPrompt=allowKeychainPrompt;
         profileKeychain = new(store, "plexProfileKeychainAccount");
@@ -383,14 +384,17 @@ sealed partial class MacLibrary : IDisposable
             return new { instance = session.Instance, roots = session.ImportRoots };
         }
         if (r.Action is "importMusic" or "importFolder") return await ImportMusic(r, ct);
-        if (r.Action=="castDevices")
+        if(r.Action is "assistantInfo" or "assistantTest" or "assistantSave" or "assistantForget" or "castDevices")
+            return await AssistantCommand(r,ct);
+        if(r.Action=="castPlaylist")return await CastPlaylist(r,ct);
+        if(r.Action is "castControl" or "castEnqueue")
         {
-            var instance=libraryInstance;
-            return new {instance,devices=await cast.Discover()};
+            if(r.Extra!=cast.DeviceId || r.Value!=libraryInstance)throw new IOException("The player or library changed.");
+            if(r.Action=="castEnqueue")await cast.Enqueue(scope,CastSongs(r),r.Id=="next");
+            else await cast.Control(r.Id,r.Seconds);
+            return CastState(r.Play);
         }
-        if (r.Action=="castControl")await cast.Control(r.Id);
-        if (r.Action is "castControl" or "castState")
-            return new {device=cast.DeviceName,playing=cast.Playing,song=cast.CurrentSong,index=cast.CurrentIndex,seconds=cast.Position};
+        if(r.Action=="castState")return CastState(r.Play);
         if (r.Action=="soundOutput")
         {
             using var settings=System.Diagnostics.Process.Start("/usr/bin/open","x-apple.systempreferences:com.apple.Sound-Settings.extension");
@@ -441,9 +445,9 @@ sealed partial class MacLibrary : IDisposable
                 case "castStart":
                     var castLibrary=browse ?? throw new IOException("Connect to Plex first.");
                     if(libraryInstance!=r.Extra)throw new IOException("The library changed. Choose the speaker again.");
-                    await cast.Start(r.Id,castLibrary.Server,castLibrary.Scope,r.Songs ?? [],r.Seconds);
+                    await cast.Start(r.Id,castLibrary.Server,castLibrary.Scope,CastSongs(r),r.Seconds,r.Offset);
                     queueAudio.Clear();
-                    return cast.DeviceName!;
+                    return CastState();
                 case "resume":
                 case "reconnect":
                     if (scope.Library == "") return false;
@@ -565,7 +569,7 @@ sealed partial class MacLibrary : IDisposable
                     else if (cover?.Key != track.Thumb) cover = new(Guid.NewGuid().ToString("N"),api!,track.Thumb);
                     return new { url="/audio/"+name, cue=playCue, track, artwork=cover == null ? null : "/artwork/"+cover.Id };
                 case "launchSongs": return (object?)store.ReadLaunchSongs(scope,r.Id,r.Extra=="-1") ?? false;
-                case "config": return new { navAddress=store.Get("installation","navAddress"), sourceGroups=store.Get("installation","sourceGroups"), hasPlex=scope.Library.Length>0, hasLocalPlaylists=store.LocalPlaylists().Length>0, hasLocalMusic=store.HasLocalMusic, setupNeeded=scope.Library.Length>0 && !store.HasBrowseCache(scope), hasDownloads=new OfflineLibrary(store,scope).HasTracks, remoteRoute=store.Get("server/"+scope.Server,"route")=="remote", scope=scope.Key, eq=store.Get("installation","eq") ?? "Auto", columns=store.Get("installation","columns"),
+                case "config": return new { assistantEnabled=assistantKey.HasItem, navAddress=store.Get("installation","navAddress"), sourceGroups=store.Get("installation","sourceGroups"), hasPlex=scope.Library.Length>0, hasLocalPlaylists=store.LocalPlaylists().Length>0, hasLocalMusic=store.HasLocalMusic, setupNeeded=scope.Library.Length>0 && !store.HasBrowseCache(scope), hasDownloads=new OfflineLibrary(store,scope).HasTracks, remoteRoute=store.Get("server/"+scope.Server,"route")=="remote", scope=scope.Key, eq=store.Get("installation","eq") ?? "Auto", columns=store.Get("installation","columns"),
                     startupUpdates=store.Get("installation","startupUpdates")=="on",
                     generatedTrackCount=store.GeneratedTrackCount,
                     columnOrder=store.Get("installation","columnOrder"),columnWidths=store.Get("installation","columnWidths"),librarySearch=store.Get(scope.Key,"librarySearch"),
@@ -666,10 +670,22 @@ sealed partial class MacLibrary : IDisposable
         var fileCover=inspectorFileCover;
         bool fromFile=fileCover?.Id==id && fileCover.Scope==scope;
         discographyCovers.TryGetValue(id,out var release);
-        if (!fromFile && release==null && current?.Id!=id) return Results.NotFound();
+        var remote=cast.Remote?.Artwork;
+        bool fromAssistant=!string.IsNullOrEmpty(remote) && ImageId(remote)==id;
+        var song=cast.CurrentSong;
+        var session=browse;
+        bool fromPlex=session!=null && song?.Id.Length>0 && id=="cast-"+song.Id;
+        if (!fromPlex && !fromAssistant && !fromFile && release==null && current?.Id!=id) return Results.NotFound();
         try
         {
-            var bytes = fromFile ? store.InspectorCover(fileCover!.Scope,fileCover.TrackId) :
+            if(fromPlex)
+            {
+                var track=await session!.Library.InspectorTrack(song!.Id,ct);
+                if(track.Thumb.Length==0 || session!=browse)return Results.NotFound();
+                current=new Cover(id,session.Server,track.Thumb);
+            }
+            var bytes = fromAssistant ? await artClient.GetByteArrayAsync(remote!,ct) :
+                fromFile ? store.InspectorCover(fileCover!.Scope,fileCover.TrackId) :
                 release!=null ? (release.Server==null ? store.LocalCover(release.Key) :
                 await release.Server.Thumbnail(release.Key,ct,true)) : await current!.Server.Thumbnail(current.Key,ct,current.Expanded);
             string? mime = bytes switch
@@ -888,7 +904,7 @@ sealed partial class MacLibrary : IDisposable
         browseCheck.Cancel();
         SetStream(null);
         queueAudio.Dispose();
-        Task.Run(()=>cast.Control("stop")).GetAwaiter().GetResult();
+        cast.Dispose();
         api?.Dispose();
         candidate?.Dispose();
     }

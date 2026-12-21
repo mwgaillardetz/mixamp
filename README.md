@@ -10,7 +10,7 @@ A music player for Plex, Navidrome, and local audio files, inspired by classic i
 
 On Windows 11, run `Mixamp-win-x64.msi`. The installer supports upgrades and uninstalling through Windows Settings. A portable ZIP is also available: extract it completely and open `Mixamp.exe`. On macOS 14 or newer, unzip the download and open `Mixamp.app`. Pick `mac-silicon` for an M-series Mac or `mac-intel` for an Intel Mac.
 
-Choose **Library → Settings…** on Windows (**Ctrl+,**) or **Mixamp → Settings…** on Mac (**⌘,**) to change appearance, playback, library, and update preferences. Changes save automatically, except in the custom equalizer, where you can preview adjustments before choosing **Apply**.
+Choose **Library → Settings…** on Windows (**Ctrl+,**) or **Mixamp → Settings…** on Mac (**⌘,**) to change appearance, playback, library, and update preferences. Changes save automatically except for Music Assistant connections (**Save and enable**) and the custom equalizer (**Apply**).
 
 To check manually, choose **Library → Check for Updates…** on Windows or **Mixamp → Check for Updates…** on Mac. Accept the prompt to download, verify, install, and restart. Windows installer updates may ask for administrator approval; portable copies update in place.
 
@@ -25,6 +25,29 @@ Mixamp reopens your saved library on launch. The first time a library is prepare
 Choose **Add source…** in the sidebar to connect Plex, add local audio files, or connect Navidrome. For Navidrome, enter your server URL (including its base path if it has one), username, and password. Mixamp saves the login in macOS Keychain or with Windows user-account encryption.
 
 Each configured source has a collapsible group. Open **Navidrome → Library** to browse and play tracks, **Playlists** to open a server playlist, or **Radio** to play an internet station configured on the server. **Up Next** is shared across sources.
+
+## Music Assistant support
+
+Cast Plex music to the speakers and groups on your own [Music Assistant](https://www.music-assistant.io/) server. This is optional and off by default. Direct Chromecast playback still works without Music Assistant. Mixamp does not need Home Assistant, an Alexa skill, or a separate bridge.
+
+1. In Music Assistant, configure the [Plex music provider](https://www.music-assistant.io/music-providers/plex/) for the same server and music library you use in Mixamp. Let the library sync finish. **Test playback in Music Assistant first.** Alexa devices and other speakers must already be configured and playable there. Mixamp does not set up or contact them directly.
+2. In Music Assistant, open [Profile → Long-lived access tokens](https://www.music-assistant.io/settings/profile/#long-lived-access-tokens) and choose **Create new token**. Use an account allowed to read the library and providers and read and control the desired players and queues. Copy the token when it appears.
+3. In Mixamp **Settings → Music Assistant**, enter the server URL (for example `http://music-assistant.local:8095`) and paste the token in the access token field. Choose **Test connection**, then save and enable the integration. Prefer HTTPS: HTTP sends credentials unencrypted and should only be used on a trusted network. A reverse proxy must forward WebSocket upgrades at `/ws` under the base path.
+4. Play or select Plex music, then choose a destination under **Cast → Music Assistant**. Selecting a destination to play music replaces its queue. If a speaker also appears under Chromecast, the heading tells you which service will play it.
+
+Once your speakers and Plex library work in Music Assistant, Mixamp needs only the server URL and access token. On Windows and Mac, Mixamp checks each player's capabilities and queue automatically. You don't need to select a device profile or install a Mixamp service on your server.
+
+Music Assistant owns the queue and handles streaming and transcoding. Use Mixamp for albums, playlists, multiple selections, Play Next, Add to Queue, pause/resume, previous/next, seeking, volume, mute, shuffle and repeat. Available controls depend on the player and queue. **Disconnect** leaves the speaker playing, as does quitting Mixamp. **Stop casting** stops playback. **Play on this computer** returns a recognized Plex track to local playback.
+
+**Troubleshooting and limitations**
+
+- Mixamp uses the [Music Assistant API](https://www.music-assistant.io/api/) directly. The WebSocket commands and response formats were checked against the server source for [2.10.13](https://github.com/music-assistant/server/tree/2.10.13) and [2.11.1](https://github.com/music-assistant/server/tree/2.11.1). Tests use simulated responses, not live speakers.
+- If a connection fails, check the URL, certificate, proxy, token and account permissions. Don't put credentials in the URL. Credentials are stored using macOS Keychain or Windows user-account encryption. Forget the server in Mixamp to remove the saved login; revoke the token separately in Music Assistant.
+- If a player is missing or unavailable, check its output, visibility, group membership and permissions in Music Assistant. Choose the group rather than a synchronized child. Reopen Cast to refresh the list.
+- Only Plex music is supported for handoff, not local files, Navidrome or radio. Mixamp checks the Plex provider mapping, rating key and server identity when available. Missing or ambiguous matches can block the whole handoff. Check the selected Plex library, sync status, tags and duplicate Plex provider instances. Tracks added elsewhere may be controllable remotely but not available to resume locally.
+- Mixamp pauses local audio as soon as it starts connecting to Music Assistant. Resolving a long queue can take time. If the transfer fails, check the speaker before pressing Play to resume locally: a network interruption may have left some or all of the queue on the speaker.
+- **Pausing** and **Resuming** mean Mixamp is waiting for Music Assistant. On speakers without native pause, Music Assistant may save the position and reopen the stream when you resume. Mixamp holds the clock during that wait.
+- **Playback stalled** means the queue keeps reporting the same position despite a “playing” status. Press **Play** to retry from the last reported position. Mixamp never restarts a stalled stream on its own. If a voice command isn't reflected in Music Assistant itself, Mixamp may not know the speaker's actual state.
 
 ## Offline playback
 

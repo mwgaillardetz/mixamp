@@ -34,7 +34,8 @@ sealed partial class Session
         var byId=ArtistProfile.Tracks.ToDictionary(t=>t.Id);
         var popular=ArtistProfile.Popular.Select(id=>byId[id]).ToArray();
         var at=Array.IndexOf(popular,track);
-        if(at<0)return;
+        if(at<0 || ChangingPlayer)return;
+        if(OnAssistant){await SendQueue(CastDevice!,popular,at);return;}
         Queue.Clear();
         foreach(var item in popular)Queue.Add(item);
         queueId="";SetStationName("");index=at;

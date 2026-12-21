@@ -27,6 +27,13 @@ void Reject(Action act, string message)
 var dir = Directory.CreateTempSubdirectory("mixamp-check-");
 try
 {
+    if (args.Length == 0 || args.Contains("--mock") || args.Contains("--assistant"))
+    {
+        await AssistantPlaybackChecks.Run(Check);
+        await AssistantClientChecks.Run(Check);
+        await AssistantResolverChecks.Run(Check);
+        if (args.Contains("--assistant")) return;
+    }
     var scope = new Scope("account", "fixture", "1");
     var store = new Store(dir.FullName);
     var homeOwner = new JsonObject { ["id"]=23, ["home"]=true, ["homeAdmin"]=true, ["protected"]=false, ["restricted"]=false };

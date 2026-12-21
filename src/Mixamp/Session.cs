@@ -149,7 +149,7 @@ sealed partial class Session : INotifyPropertyChanged
     }
     public string Status
     {
-        get => status;
+        get => AssistantTransportPending ? pendingTransport!.Message : status;
         set
         {
             status = value;
@@ -176,6 +176,7 @@ sealed partial class Session : INotifyPropertyChanged
             Changed();
             Changed(nameof(ViewTitle));Changed(nameof(LocalOptionsVisible));Changed(nameof(CurrentLocalPlaylist));
             Changed(nameof(IsStationQueue));
+            Changed(nameof(SpeakerQueueRow));
             Changed(nameof(ShuffleLabel));
         }
     }
@@ -199,11 +200,12 @@ sealed partial class Session : INotifyPropertyChanged
         : Section is "Artist" or "Album" ? creditPage?.Name ?? Section
         : Section==NavLists ? navPlaylist?.Name ?? Section
         : Section=="Local playlists" ? localPlaylist?.Name ?? Section
+        : OnAssistant && Section=="Up Next" ? CastName + " · Up Next"
         : IsStationQueue ? stationName + " · Up Next" : Section;
     bool shuffleEnabled;
     public bool IsShuffleEnabled
     {
-        get => shuffleEnabled;
+        get => OnAssistant ? cast.Remote?.Shuffle == true : shuffleEnabled;
         private set
         {
             if(shuffleEnabled==value)return;
@@ -344,7 +346,7 @@ sealed partial class Session : INotifyPropertyChanged
     string stationName = "";
     bool sonicRadio;
     int stationLimit;
-    public bool IsStationQueue => Section == "Up Next" && stationName.Length > 0;
+    public bool IsStationQueue => !OnAssistant && Section == "Up Next" && stationName.Length > 0;
     void SetStationName(string name,bool sonic=false,int limit=0)
     {
         radioCursor = "";
@@ -361,7 +363,8 @@ sealed partial class Session : INotifyPropertyChanged
         get => audio.EqMode;
         set { audio.EqMode = value; Store.Set("installation", "eq", value); Status = $"EQ · {audio.EqProfile}"; }
     }
-    public bool Playing => cast.DeviceName==null ? audio.Playing : cast.Playing;
+    public bool Playing => cast.DeviceName==null ? audio.Playing : OnAssistant
+        ? !AssistantTransportPending && shownPlaying : cast.Playing;
     public string TransportAction => Playing ? "Pause" : "Play";
     public bool Descending => Section=="Playlists" ? playlistDescending : descending;
     public string SortColumn => Section=="Playlists" ? playlistSort : order;
@@ -378,10 +381,10 @@ sealed partial class Session : INotifyPropertyChanged
     public sealed record PlaylistEntry(string Id, string Name, bool Smart = false);
     public IReadOnlyList<PlaylistEntry> Playlists { get; private set; } = [];
     public Func<Track,bool> IsRowSelected { get; set; } = _ => false;
-    public string Now => cast.CurrentSong?.Title ?? Current?.Title ?? "Ready to play";
+    public string Now => cast.CurrentSong?.Title ?? (OnAssistant ? CastName : Current?.Title) ?? "Ready to play";
     public System.Windows.Media.Imaging.BitmapImage? Artwork { get; private set; }
-    public string Byline => cast.CurrentSong?.Artist ?? Current?.ArtistDisplay ?? "";
-    public string PlayerFormat => cast.CurrentSong==null && Current?.Format is {Length:>0} format ? "   ·   "+format.ToUpperInvariant() : "";
+    public string Byline => cast.CurrentSong?.Artist ?? NowPlayingTrack?.ArtistDisplay ?? "";
+    public string PlayerFormat => cast.CurrentSong==null && NowPlayingTrack?.Format is {Length:>0} format ? "   ·   "+format.ToUpperInvariant() : "";
     public MusicCredit? PlayingCredit(string field)
     {
         if(cast.CurrentSong is {} song)
@@ -390,32 +393,44 @@ sealed partial class Session : INotifyPropertyChanged
             if(field=="performer" && song.Artist!=song.AlbumArtistDisplay)return new("Performer",song.Artist,song.Artist,false);
             return song.ArtistId=="" ? null : new("Artist",song.ArtistId,song.AlbumArtistDisplay,false);
         }
-        return Current==null ? null : MusicCredit.For(Current,field);
+        return NowPlayingTrack is {} track ? MusicCredit.For(track,field) : null;
     }
     public Track? Current { get; private set; }
-    public Track? NowPlayingTrack => cast.CurrentSong?.SourceTrack ?? Current;
-    public string PlayingAlbumId => cast.CurrentSong?.AlbumId ?? Current?.AlbumId ?? "";
-    public string PlayingTrackId => cast.CurrentSong?.Id ?? Current?.Id ?? "";
+    public Track? NowPlayingTrack => cast.DeviceName == null ? Current : cast.CurrentSong?.SourceTrack;
+    public string PlayingAlbumId => cast.CurrentSong?.AlbumId ?? NowPlayingTrack?.AlbumId ?? "";
+    public string PlayingTrackId => cast.CurrentSong?.Id ?? NowPlayingTrack?.Id ?? "";
     public System.Collections.IEnumerable PlayingQueue => cast.DeviceName == null ? Queue : cast.Songs;
     public int PlayingQueueIndex => cast.DeviceName != null ? cast.CurrentIndex :
         (uint)index < Queue.Count && Queue[index].Id == Current?.Id ? index : -1;
-    public string PlayingAlbumTitle => cast.CurrentSong?.Album ?? Current?.Album ?? "";
+    public string PlayingAlbumTitle => cast.CurrentSong?.Album ?? NowPlayingTrack?.Album ?? "";
     public string Clock => Cue.Format(Position);
     long? resumePosition;
-    public long Position => cast.DeviceName==null ? resumePosition ?? audio.Position : (long)(cast.Position*1000);
-    public bool Seekable => cast.DeviceName==null && Current?.Duration > 0;
+    public long Position => cast.DeviceName==null ? resumePosition ?? audio.Position : OnAssistant && AssistantTransportPending
+        ? Math.Clamp(pendingTransport!.Position, 0, Maximum)
+        : (long)(cast.Position*1000);
+    object? speakerRemoteSnapshot;
+    object? speakerQueueSnapshot;
+    int speakerIndexSnapshot = -1;
+    bool speakerPlayingSnapshot;
+    public bool Seekable => !ChangingPlayer && (cast.DeviceName==null ? Current?.Duration > 0 :
+        cast.Remote is { Available:true, CanSeek:true } && Maximum>0);
     Cue activeCue = new();
     bool previewing;
-    public long Minimum => Current == null ? 0 : activeCue.Start ?? 0;
-    public long Maximum => Current == null ? 0 : activeCue.End ?? Current.Duration;
+    public long Minimum => cast.DeviceName!=null || Current == null ? 0 : activeCue.Start ?? 0;
+    public long Maximum => cast.DeviceName!=null ? (long)((cast.Remote is {Duration:>0} r ? r.Duration : cast.CurrentSong?.Duration ?? 0)*1000)
+        : Current == null ? 0 : activeCue.End ?? Current.Duration;
     public string ClipClock =>
-        Current == null
+        cast.DeviceName!=null ? $"{Clock} / {Cue.Format(Maximum)}" : Current == null
             ? ""
             : $"Original {Clock} / {Current.Length}   ·   Playback {Cue.Format(Math.Clamp(Position - Minimum, 0, Maximum - Minimum))} / {Cue.Format(Maximum - Minimum)}";
     public double Volume
     {
-        get => audio.Volume;
-        set => audio.Volume = value;
+        get => OnAssistant ? (cast.Remote?.Volume ?? 0)/100d : audio.Volume;
+        set
+        {
+            if (!OnAssistant) audio.Volume = value;
+            else if (CanVolume && Math.Round(value*100)!=cast.Remote?.Volume) ChangeRemote("volume",Math.Round(value*100));
+        }
     }
     public bool Repeat { get; set; }
     Track? selected;
@@ -444,6 +459,7 @@ sealed partial class Session : INotifyPropertyChanged
         this.audio = audio;
         audio.EqMode = store.Get("installation", "eq") ?? "Auto";
         Store = store;
+        RestoreAssistant();
         account = new(store, names => Dialogs.Choose("Choose your Plex Home profile", names), Dialogs.HomePin);
         Action = new Command(
             Run,
@@ -459,26 +475,36 @@ sealed partial class Session : INotifyPropertyChanged
                     "Download playlist" => Section=="Playlists" && Api!=null,
                     "Remove downloaded playlist…" => Section=="Downloads" && downloadedPlaylist.Length>0,
                     "Remove downloads…" => Section=="Downloads" && Selected!=null,
-                    "Google Cast…" => Api!=null && (Queue.Count>0 || Selected!=null),
-                    "Resume on speaker" or "Pause on speaker" or "Previous on speaker" or "Next on speaker" or "Stop casting" => cast.DeviceName!=null,
+                    "Google Cast…" => CanCast,
+                    "Play on this computer" => CanReturn && !ChangingPlayer,
+                    "Disconnect" => OnAssistant && !ChangingPlayer,
+                    "Stop casting" => cast.DeviceName!=null && SpeakerAvailable && !ChangingPlayer,
+                    "Resume on speaker" => cast.DeviceName!=null && SpeakerAvailable && !ChangingPlayer && !AssistantTransportPending,
+                    "Pause on speaker" => cast.DeviceName!=null && !ChangingPlayer && !AssistantTransportPending && SpeakerAvailable && (!OnAssistant || cast.Remote?.CanPause==true),
+                    "Previous on speaker" or "Previous" => !ChangingPlayer && (cmd=="Previous" || cast.DeviceName!=null) &&
+                        (!OnAssistant || cast.Remote is { Available:true, CanPrevious:true }),
+                    "Next on speaker" or "Next" => !ChangingPlayer && (cmd=="Next" || cast.DeviceName!=null) &&
+                        (!OnAssistant || cast.Remote is { Available:true, CanNext:true }),
+                    "Toggle" => !ChangingPlayer && !AssistantTransportPending && SpeakerAvailable && (!OnAssistant || !Playing || cast.Remote?.CanPause==true),
+                    "Ended" => !ChangingPlayer && cast.DeviceName == null,
+                    "Stop" or "Shuffle" or "Repeat off" or "Repeat one" or "Repeat all" => !ChangingPlayer && SpeakerAvailable,
+                    "Mute" or "Unmute" => CanMute && !ChangingPlayer,
+                    "Internet radio" or "Local clip" when OnAssistant => false,
                     "Delete tracks from server" => !batchBusy && Api != null && Selected != null,
                     "Undo" or "Redo" => !batchBusy && Api != null,
                     "Rename file" => !batchBusy && Api != null && Selected != null && Selection().Length == 1,
                     "Organize files by artist" => !batchBusy && Api != null && Selected != null,
-                    "Remove from queue" => Section == "Up Next" && Selected != null,
+                    "Remove from queue" => !OnAssistant && Section == "Up Next" && Selected != null,
                     "Remove from playlist" or "Move up" => Section == "Playlists"
                         && Selected?.PlaylistItem.Length > 0,
                     "New playlist" => Api != null,
-                     "Shuffle" => true,
                      "Library Shuffle" => Api != null,
                     "Shuffle artist" or "Sonically similar radio" => Api != null && Selected != null && Selection().Length == 1,
                     "Edit…" => !batchBusy && Api != null && Selected != null,
                     "Add to playlist" => Api != null && Selected != null,
-                    "Song Info"
-                    or "Play"
-                    or "Play full track once"
-                    or "Add to Queue"
-                    or "Play Next" => Selected != null,
+                    "Song Info" => Selected != null,
+                    "Play" or "Play full track once" or "Add to Queue" or "Play Next" =>
+                        Selected != null && !ChangingPlayer && SpeakerAvailable,
                     "Choose import folder…" or "Import music…" or "Sync" or "File access settings…" or "Radio" or "Playlists" => Api != null,
                     _ => true,
                 }),
@@ -527,10 +553,16 @@ sealed partial class Session : INotifyPropertyChanged
                 }
             }
         };
-        audio.Ended += () => Action.Execute("Ended");
-        audio.Skip += d => Action.Execute(d < 0 ? "Previous" : "Next");
+        audio.Ended += () => { if (!resumePosition.HasValue) Action.Execute("Ended"); };
+        audio.Skip += d => { if (!resumePosition.HasValue && !OnAssistant) Action.Execute(d < 0 ? "Previous" : "Next"); };
         audio.StateChanged += playing =>
         {
+            if (OnAssistant || resumePosition.HasValue)
+            {
+                if (playing && audio.Playing) audio.Stop();
+                return;
+            }
+            if(cast.DeviceName!=null)return;
             Changed(nameof(Playing));
             Changed(nameof(TransportAction));
             if (Current == null)
@@ -553,6 +585,7 @@ sealed partial class Session : INotifyPropertyChanged
         };
         audio.Failed += async msg =>
         {
+            if(cast.DeviceName!=null || resumePosition.HasValue)return;
             ClearQueueAudio();
             Changed(nameof(Playing));
             Changed(nameof(TransportAction));
@@ -579,7 +612,20 @@ sealed partial class Session : INotifyPropertyChanged
         };
         timer.Tick += (s, e) =>
         {
-            if(cast.DeviceName!=null){UpdatePlayer();return;}
+            if(cast.DeviceName!=null)
+            {
+                if(OnAssistant && ReferenceEquals(speakerRemoteSnapshot, cast.Remote) &&
+                    speakerIndexSnapshot == cast.CurrentIndex && ReferenceEquals(speakerQueueSnapshot, cast.Songs) &&
+                    speakerPlayingSnapshot == cast.Playing)
+                {
+                    Changed(nameof(Position));
+                    Changed(nameof(Clock));
+                    Changed(nameof(ClipClock));
+                }
+                else UpdatePlayer();
+                return;
+            }
+            timer.Interval = TimeSpan.FromSeconds(1);
             if(!audio.Playing){timer.Stop();UpdatePlayer();return;}
             Changed(nameof(Clock));
             Changed(nameof(ClipClock));
@@ -594,6 +640,8 @@ sealed partial class Session : INotifyPropertyChanged
 
     public void Seek(long ms)
     {
+        if(ChangingPlayer)return;
+        if(OnAssistant && Seekable)ChangeRemote("seek",ms/1000d);
         if(cast.DeviceName!=null)return;
         if(resumePosition.HasValue)
         {
@@ -890,7 +938,8 @@ sealed partial class Session : INotifyPropertyChanged
                     )
             ];
             ct.ThrowIfCancellationRequested();
-            await cast.Control("stop");
+            ++RouteVersion;
+            await cast.Control(OnAssistant ? "disconnect" : "stop");
             if(resume==null && startupRows!=null){startupRows=null;Show([]);}
             SaveQueue();
             sync.Cancel();
@@ -1111,7 +1160,7 @@ sealed partial class Session : INotifyPropertyChanged
     {
         var previousView = queueView;
         Rows = list;
-        queueView=ReferenceEquals(list,Queue)?new System.Windows.Data.ListCollectionView(Queue):(Section=="Downloads" || IsMusicPage)?new System.Windows.Data.ListCollectionView(list.ToArray()):null;
+        queueView=ReferenceEquals(list,Queue)?new System.Windows.Data.ListCollectionView(Queue):(Section=="Downloads" || IsMusicPage || Section=="Up Next")?new System.Windows.Data.ListCollectionView(list.ToArray()):null;
         FilterQueue();
         Changed(nameof(Rows));Changed(nameof(DisplayRows));
         // DataGrid clears the old view's sorting while switching ItemsSource.
@@ -1149,6 +1198,7 @@ sealed partial class Session : INotifyPropertyChanged
         resumePosition=null;
         playback.Cancel();
         timer.Stop();
+        timer.Interval = TimeSpan.FromSeconds(1);
         audio.Stop();
         Current = null;
         external = null;
@@ -1157,10 +1207,24 @@ sealed partial class Session : INotifyPropertyChanged
 
     void UpdatePlayer()
     {
+        if (cast.DeviceName != null || shownDevice != null)
+        {
+            RefreshSpeaker();
+            speakerRemoteSnapshot = cast.Remote;
+            speakerIndexSnapshot = cast.CurrentIndex;
+            speakerQueueSnapshot = cast.Songs;
+            speakerPlayingSnapshot = cast.Playing;
+            Changed(nameof(CanVolume));
+            Changed(nameof(Volume));
+            Changed(nameof(IsShuffleEnabled));
+            Changed(nameof(ShuffleLabel));
+            Changed(nameof(SpeakerQueueRow));
+        }
         foreach (
             var n in new[]
             {
                 nameof(PlayingTrackId),
+                nameof(PlayingQueueIndex),
                 nameof(Playing),
                 nameof(TransportAction),
                 nameof(Now),
@@ -1176,7 +1240,17 @@ sealed partial class Session : INotifyPropertyChanged
             Changed(n);
     }
 
+    int localStarts;
     async Task Start(Track track, bool full = false, Uri? uri = null, Cue? preview = null,long? fromPosition=null)
+    {
+        if(ChangingPlayer || OnAssistant)throw new IOException("Switch to this computer first.");
+        ++RouteVersion;
+        localStarts++;
+        try { await StartLocal(track,full,uri,preview,fromPosition); }
+        finally { localStarts--; }
+    }
+
+    async Task StartLocal(Track track, bool full, Uri? uri, Cue? preview, long? fromPosition)
     {
         if(cast.DeviceName!=null)await cast.Control("stop");
         bool navMusic=IsNav(track.Id);
@@ -1211,6 +1285,7 @@ sealed partial class Session : INotifyPropertyChanged
         Current = null;
         external = null;
         timer.Stop();
+        timer.Interval = TimeSpan.FromSeconds(1);
         UpdatePlayer();
         if (uri == null)
         {
@@ -1266,6 +1341,7 @@ sealed partial class Session : INotifyPropertyChanged
         {
             var image = IsNav(track.Id) ? await DecodeCover(await NavImage(track.Thumb,ct),ct,false) : await Thumbnail(Api!, track.Thumb, ct);
             ct.ThrowIfCancellationRequested();
+            if(cast.DeviceName!=null && ct==playback.Token)return;
             Artwork = image;
             Changed(nameof(Artwork));
         }
@@ -1325,24 +1401,33 @@ sealed partial class Session : INotifyPropertyChanged
         return tracks;
     }
 
-    string castTarget="";
     public async Task PlayExpanded(int position, object item)
     {
         var api=Api;
+        int version=RouteVersion;
         Track[]? album=null;
         if(item is AlbumSong song)
         {
             var id=PlayingAlbumId;
             album=IsNav(id)?await NavServer.Tracks(id,false,default):await Library.ReadAlbumQueue(id,default);
-            if(api!=Api || id!=PlayingAlbumId)return;
+            if(api!=Api || id!=PlayingAlbumId || version!=RouteVersion)return;
             position=Array.FindIndex(album,t=>t.Id==song.Id);
             if(position<0)throw new IOException("The album changed. Select the track again.");
+        }
+        if(ChangingPlayer)return;
+        if(OnAssistant)
+        {
+            if(!SpeakerAvailable)throw new IOException("The player isn’t available.");
+            if(album!=null)await SendQueue(CastDevice!,album,position);
+            else if(Equals(cast.Songs.ElementAtOrDefault(position),item))await cast.Control("index",position);
+            UpdatePlayer();return;
         }
         if(cast.DeviceName!=null)
         {
             var songs=album==null ? cast.Songs.Skip(position).ToArray() : album.Skip(position).Select(CastSong.From).ToArray();
             var scope=Scope;
-            await Task.Run(()=>cast.Start(castTarget,api!,scope,songs,0));
+            var device=CastDevice!;
+            await Task.Run(()=>cast.Start(device,api!,scope,songs,0));
             UpdatePlayer();return;
         }
         if(album!=null)
@@ -1356,9 +1441,31 @@ sealed partial class Session : INotifyPropertyChanged
 
     async Task PlaySelection(bool full)
     {
+        int version=RouteVersion;
+        int selectedRow=SelectedIndex();
         var selected = await SelectedTracks(allowLocal:true);
-        if (selected.Length == 0)
+        if (selected.Length == 0 || ChangingPlayer || version!=RouteVersion)
             return;
+        if(OnAssistant)
+        {
+            if(Section=="Up Next")
+            {
+                int row=Array.FindIndex(speakerRows,t=>ReferenceEquals(t,Selected));
+                if(row>=0)await PlayExpanded(row,speakerSongs[row]);
+            }
+            else if(Section=="Playlists" && selected.Length==1)
+            {
+                var (tracks,at)=await ReadSpeakerPlaylist(selected[0],selectedRow);
+                if(version==RouteVersion && OnAssistant)await SendQueue(CastDevice!,tracks,at);
+            }
+            else if((Section=="Downloads" || IsMusicPage) && selected.Length==1)
+            {
+                var rows=DisplayRows.Cast<Track>().ToArray();
+                await SendQueue(CastDevice!,rows,Array.IndexOf(rows,selected[0]));
+            }
+            else await SendQueue(CastDevice!,selected,0);
+            return;
+        }
         if (Section == "Up Next")
         {
             index = SelectedQueueIndex();
@@ -1441,13 +1548,14 @@ sealed partial class Session : INotifyPropertyChanged
 
     async Task<bool> LoadShufflePage()
     {
+        int version=RouteVersion;
         while(shufflePage is {} read)
         {
             var pendingPlayback=playback;
             int pendingIndex=index, pendingCount=Queue.Count;
             var pendingTrack=Current;
             var page=await (nextShufflePage ?? ReadShufflePage());
-            if(shufflePage!=read || playback!=pendingPlayback || index!=pendingIndex ||
+            if(version!=RouteVersion || ChangingPlayer || shufflePage!=read || playback!=pendingPlayback || index!=pendingIndex ||
                 Queue.Count!=pendingCount || Current!=pendingTrack || !IsShuffleEnabled)return false;
             nextShufflePage = null;
             shuffleOffset+=page.Count;
@@ -1479,10 +1587,12 @@ sealed partial class Session : INotifyPropertyChanged
 
     async Task Advance(int step, bool ended = false)
     {
+        if (ChangingPlayer || cast.DeviceName != null) return;
+        int version=RouteVersion;
         if (ended && previewing)
         {
             await Report("stopped");
-            Stop();
+            if (version==RouteVersion) Stop();
             return;
         }
         if (external != null)
@@ -1493,6 +1603,7 @@ sealed partial class Session : INotifyPropertyChanged
                 var track = Current;
                 var ct = playback.Token;
                 await Task.Delay(TimeSpan.FromSeconds(reconnects), ct);
+                if(version!=RouteVersion)return;
                 await Start(track, true, url);
                 return;
             }
@@ -1511,7 +1622,7 @@ sealed partial class Session : INotifyPropertyChanged
             RememberShuffleTrack();
             if(step>0 && ShuffleExhausted)
             {
-                if(!await LoadShufflePage())return;
+                if(!await LoadShufflePage() || version!=RouteVersion)return;
             }
             if(step<0)
             {
@@ -1545,7 +1656,7 @@ sealed partial class Session : INotifyPropertyChanged
             var pendingPlayback=playback;
             var pendingTracks=Queue.ToArray();
             var window=await Library.ContinueQueue(queueId,last,stationLimit);
-            if(queueId!=pendingQueue || index!=pendingIndex || playback!=pendingPlayback ||
+            if(version!=RouteVersion || queueId!=pendingQueue || index!=pendingIndex || playback!=pendingPlayback ||
                 Queue.Count!=pendingTracks.Length ||
                 pendingTracks.Where((track,i)=>!ReferenceEquals(track,Queue[i])).Any())return;
             var batch = window
@@ -1563,7 +1674,7 @@ sealed partial class Session : INotifyPropertyChanged
         {
             var currentPlayback = playback;
             await Report("stopped");
-            if (currentPlayback == playback) Stop();
+            if (version==RouteVersion && currentPlayback == playback) Stop();
             return;
         }
         if (next < 0)
@@ -1675,16 +1786,18 @@ sealed partial class Session : INotifyPropertyChanged
     public void CancelPendingStation() => ++radioPlayRequest;
     public async Task PlayRadio(RadioOption option, IReadOnlyList<string> choices)
     {
+        int version=RouteVersion;
         var api = Api;
         int request = ++radioPlayRequest;
         int browse = stationRequest;
         string originSection = Section;
         int limit=Store.GeneratedTrackCount;
         var q = await Library.StartRadio(option, choices, null, limit);
-        if (api != Api || Section != originSection || browse != stationRequest || request != radioPlayRequest) return;
+        if (api != Api || Section != originSection || browse != stationRequest || request != radioPlayRequest || version!=RouteVersion || ChangingPlayer) return;
         var entries = q.Items("Metadata").Take(limit).Select(Track.Read).ToList();
         if (entries.Count == 0)
             throw new IOException("Plex returned an empty station.");
+        if(OnAssistant){await SendQueue(CastDevice!,entries,0);await Run("Up Next");return;}
         Queue.Clear();
         foreach (var t in entries)
             Queue.Add(t);
@@ -1698,6 +1811,7 @@ sealed partial class Session : INotifyPropertyChanged
 
     async Task Shuffle(string command)
     {
+        int version=RouteVersion;
         var library=Library;
         var section=Section;
         var playlist=playlistId;
@@ -1705,7 +1819,8 @@ sealed partial class Session : INotifyPropertyChanged
         var source=command=="Shuffle artist" ? "artist" : "library";
         var key=source=="artist" ? (await SelectedTracks()).Single().ArtistId : "";
         var tracks=await library.ShuffleCollection(Store,source,key);
-        if(library!=this.library || request!=radioPlayRequest || Section!=section || playlistId!=playlist)return;
+        if(library!=this.library || request!=radioPlayRequest || Section!=section || playlistId!=playlist || version!=RouteVersion || ChangingPlayer)return;
+        if(OnAssistant){await SendQueue(CastDevice!,tracks,0);await Run("Up Next");return;}
         Queue.Clear();
         foreach(var track in tracks)Queue.Add(track);
         index=0;queueId="";SetStationName("");
@@ -1715,7 +1830,11 @@ sealed partial class Session : INotifyPropertyChanged
 
     public async Task Run(string cmd)
     {
-        if(cmd=="Shuffle"){IsShuffleEnabled=!IsShuffleEnabled;return;}
+        if(cmd=="Shuffle"){
+            if(OnAssistant){await cast.Control("shuffle",IsShuffleEnabled?0:1);UpdatePlayer();}
+            else IsShuffleEnabled=!IsShuffleEnabled;
+            return;
+        }
         if (initializing && cmd is not ("Cancel" or "Plex connection…")) return;
         if (restoring is { IsCompleted: false } && cmd is not ("Cancel" or "Plex connection…")) await restoring;
         switch (cmd)
@@ -1723,29 +1842,21 @@ sealed partial class Session : INotifyPropertyChanged
             case "Add source…": await AddSource();break;
             case NavSongs:case NavRadio: await OpenNav(cmd);break;
             case "Google Cast…":
-                var castApi=Api ?? throw new IOException("Connect to Plex first.");
-                var castScope=Scope;
-                var tracksToCast=Queue.Count>0 ? Queue.Skip(Math.Max(index,0)).ToArray() : await SelectedTracks();
-                if(tracksToCast.Any(t=>Store.IsLocal(t)||IsNav(t.Id)))throw new IOException("Choose Plex tracks to cast.");
+                int version=RouteVersion;
                 Status="Looking for Google Cast devices…";
-                var speakers=await cast.Discover();
-                if(speakers.Count==0)throw new IOException("No Google Cast devices found. Mixamp can’t cast to Echo speakers over Wi-Fi.");
+                var speakers=(await cast.Discover()).Where(s=>s.Provider=="Chromecast" && s.Available).ToArray();
+                if(speakers.Length==0)throw new IOException("No Google Cast devices found. Check that your device is on the same network.");
                 var chosen=speakers[Dialogs.Choose("Play on Google Cast",speakers.Select(s=>s.Name).ToArray())];
-                if(Api!=castApi || Scope!=castScope)throw new IOException("The library changed. Choose the speaker again.");
-                Status="Connecting to speaker…";
-                var handoffPosition=Current?.Id==tracksToCast.FirstOrDefault()?.Id ? Position/1000.0 : 0;
-                await Task.Run(()=>cast.Start(chosen.Id,castApi,castScope,tracksToCast.Select(CastSong.From).ToArray(),handoffPosition));
-                ClearQueueAudio();
-                castTarget=chosen.Id;
-                if(audio.Playing)audio.Toggle();
-                UpdatePlayer();timer.Start();
-                Status="Playing on "+chosen.Name;
+                if(version==RouteVersion)await CastTo(chosen);
                 break;
-            case "Resume on speaker": await cast.Control("play");break;
-            case "Pause on speaker": await cast.Control("pause");break;
+            case "Resume on speaker": await SetSpeakerPlaying(true);break;
+            case "Pause on speaker": await SetSpeakerPlaying(false);break;
             case "Previous on speaker": await cast.Control("previous");break;
             case "Next on speaker": await cast.Control("next");break;
-            case "Stop casting": await cast.Control("stop");timer.Stop();UpdatePlayer();Status="Casting stopped";break;
+            case "Mute": case "Unmute": await cast.Control("mute",cmd=="Mute"?1:0);UpdatePlayer();break;
+            case "Repeat off": case "Repeat one": case "Repeat all":
+                await cast.Control("repeat",cmd=="Repeat off"?0:cmd=="Repeat one"?1:2);UpdatePlayer();break;
+            case "Stop casting": case "Disconnect": case "Play on this computer": await LeaveSpeaker(cmd);break;
             case "Local library": case "Local playlists": case "New local playlist…": case "Add local audio files…":
             case "Add to local playlist…": case "Remove from local playlist": case "Remove from Local library…": case "Delete local playlist…":
                 await LocalMusicAction(cmd);break;
@@ -1902,7 +2013,7 @@ sealed partial class Session : INotifyPropertyChanged
                 break;
             case "Up Next":
                 Section = cmd;
-                Show(Queue);
+                Show(OnAssistant ? speakerRows : Queue);
                 break;
             case "Play":
             case "Play full track once":
@@ -1916,6 +2027,8 @@ sealed partial class Session : INotifyPropertyChanged
                 UpdatePlayer();
                 break;
             case "Toggle":
+                if(ChangingPlayer)break;
+                if(OnAssistant){await SetSpeakerPlaying(!Playing);break;}
                 if(cast.DeviceName!=null){await cast.Control("toggle");break;}
                 if(resumePosition is long savedPosition && Current is {} savedTrack)
                 {
@@ -1946,12 +2059,12 @@ sealed partial class Session : INotifyPropertyChanged
                 break;
             case "Add to Queue":
             case "Play Next":
-                int at = cmd == "Play Next" ? Math.Clamp(index + 1, 0, Queue.Count) : Queue.Count;
-                foreach (var t in await SelectedTracks(allowLocal:true))
-                    Queue.Insert(at++, t);
+                int route=RouteVersion;
+                var additions=await SelectedTracks(allowLocal:true);
+                if(route==RouteVersion)await QueueTracks(additions,cmd=="Play Next");
                 break;
             case "Remove from queue":
-                if (Section != "Up Next" || Selected == null)
+                if (OnAssistant || Section != "Up Next" || Selected == null)
                     throw new IOException("Select an entry in Up Next.");
                 int pos = SelectedQueueIndex();
                 if (pos >= 0)
@@ -2087,7 +2200,9 @@ sealed partial class Session : INotifyPropertyChanged
     public void Dispose()
     {
         playlistRead?.Cancel();navPageRequest?.Cancel();
-        Task.Run(()=>cast.Control("stop")).GetAwaiter().GetResult();
+        ++RouteVersion;
+        coverRequest?.Cancel();
+        cast.Dispose();
         SaveQueue();
         scrolling.Cancel();
         sync.Cancel();
