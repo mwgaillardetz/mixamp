@@ -776,9 +776,10 @@ public partial class MainWindow
                 await CheckMenuTheme(libraryMenu);
                 await CheckMenuTheme((MenuItem)CastControls.Items[0]);
                 if (name is ThemeCatalog.Clicktunes or "Groovamp") CheckLibraryScrollbars();
-                if (!SidebarBrand.IsVisible || SidebarBrand.Source == null ||
-                    Math.Abs(PlayerScreen.CornerRadius.TopLeft - PlayerScreen.ActualHeight / 2) > 1)
-                    throw new IOException($"Missing sidebar icon or non-pill player in {name}.");
+                if (NavigationStack.Children[0] is not Button { Content: "Up Next", IsVisible: true })
+                    throw new IOException($"Up Next must be first in the sidebar in {name}.");
+                if (Math.Abs(PlayerScreen.CornerRadius.TopLeft - PlayerScreen.ActualHeight / 2) > 1)
+                    throw new IOException($"Non-pill player in {name}.");
                 CaptureLibrary(Path.Combine(destination, name + ".png"));
                 try
                 {

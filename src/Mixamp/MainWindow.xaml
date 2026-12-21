@@ -459,8 +459,6 @@
        <Setter Property="TextElement.FontWeight" Value="Bold"/>
       </DataTrigger></Style.Triggers>
      </Style></StackPanel.Style>
-     <Image x:Name="SidebarBrand" Source="mixtape.png" AutomationProperties.Name="Mixamp" Width="34" Height="34"
-            HorizontalAlignment="Left" Margin="3,0,0,10" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" SnapsToDevicePixels="True"/>
      <Button Content="Up Next" Tag="{StaticResource QueueGlyph}" Style="{StaticResource SidebarLink}" Command="{Binding Action}" CommandParameter="Up Next"/>
      <TextBlock Text="SOURCES" FontSize="{DynamicResource SectionSize}" FontWeight="SemiBold" Foreground="{DynamicResource Muted}" Margin="9,15,0,1"/>
      <Expander x:Name="PlexSource" Header="Plex" Tag="{StaticResource ServerGlyph}" Style="{StaticResource SourceSection}"><StackPanel Margin="10,0,0,2">
