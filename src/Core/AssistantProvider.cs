@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Globalization;
 using System.Text.Json.Nodes;
 
 namespace Mixamp.Core;
@@ -8,9 +7,30 @@ namespace Mixamp.Core;
 // only carries Plex identities for items that were actually resolved in this session.
 public sealed class AssistantProvider : ICastProvider, IDisposable
 {
+    // A continuous stream may stop and reopen to emulate pause. Its output
+    // can report "playing" throughout, even while the queue is parked.
+    sealed record FlowSample(double Seconds, double? Updated, long Since, int? Parked = null,
+        bool Repeated = false);
+
     sealed record Snapshot(string Id, string Name, Scope Scope, Dictionary<string,CastSong> Known,
         CastSong[] Songs, string[] ItemIds, int Index, RemoteState State, bool Playing,
-        double Seconds, long Timestamp, bool Active, bool HasPlayerState, TaskCompletionSource? Refreshed = null);
+        double Seconds, long Timestamp, bool Active, string? Output, double? QueueSeconds,
+        long Resumed = 0, FlowSample? Flow = null, TaskCompletionSource? Refreshed = null,
+        long PauseAck = 0)
+    {
+        public string? ItemId => (uint)Index < ItemIds.Length ? ItemIds[Index] : null;
+        public double Position
+        {
+            get
+            {
+                var position = Seconds + (Playing ? Stopwatch.GetElapsedTime(Timestamp).TotalSeconds : 0);
+                // A fresh report of the same position differs from a player
+                // that only publishes occasional timing anchors.
+                if (Playing && Flow is { Repeated: true }) position = Math.Min(position, Flow.Seconds + 1.25);
+                return Math.Clamp(position, 0, State.Duration > 0 ? State.Duration : double.MaxValue);
+            }
+        }
+    }
 
     readonly IAssistantClient client;
     readonly string? imageBase;
@@ -18,7 +38,7 @@ public sealed class AssistantProvider : ICastProvider, IDisposable
     readonly SemaphoreSlim wake = new(0, 1);
     readonly SemaphoreSlim update = new(1);
     volatile Snapshot? current;
-    sealed record TransportWait(string Id, bool Playing, TaskCompletionSource Confirmed);
+    sealed record TransportWait(string Id, bool Playing, TaskCompletionSource Confirmed, string? RestartItem);
     volatile TransportWait? pending;
     int reload;
     long lastTransport;
@@ -44,15 +64,7 @@ public sealed class AssistantProvider : ICastProvider, IDisposable
     public IReadOnlyList<CastSong> Songs => current?.Songs ?? [];
     public int CurrentIndex => current?.Index ?? -1;
     public CastSong? CurrentSong => current is {} s && (uint)s.Index < s.Songs.Length ? s.Songs[s.Index] : null;
-    public double Position
-    {
-        get
-        {
-            if (current is not {} s) return 0;
-            var elapsed = Playing ? Stopwatch.GetElapsedTime(s.Timestamp).TotalSeconds : 0;
-            return Math.Clamp(s.Seconds + elapsed, 0, s.State.Duration > 0 ? s.State.Duration : double.MaxValue);
-        }
-    }
+    public double Position => current is {} s ? client.Connected ? s.Position : s.Seconds : 0;
 
     static RemoteState Offline(RemoteState state) => state with {
         Available = false, CanPause = false, CanSeek = false, CanVolume = false,
@@ -92,7 +104,7 @@ public sealed class AssistantProvider : ICastProvider, IDisposable
 
     // Drop each page's JSON before fetching the next: a queue item may include
     // extensive media metadata, stream details and provider URLs.
-    sealed record Row(string Id, CastSong Song, long Duration);
+    sealed record Row(string Id, CastSong Song, double Duration);
     async Task<List<Row>> Items(string id, int count, Dictionary<string,CastSong> known,
         CancellationToken ct, string[]? expected = null)
     {
@@ -109,7 +121,7 @@ public sealed class AssistantProvider : ICastProvider, IDisposable
                     throw new IOException("Invalid Music Assistant queue item.");
                 if (expected != null && !Uris(item).Contains(expected[items.Count]))
                     throw new IOException("Music Assistant did not load the selected tracks in order. Check Plex sync.");
-                items.Add(new(item.Str("queue_item_id"), Song(item,known), item.Num("duration")));
+                items.Add(new(item.Str("queue_item_id"), Song(item,known), Duration(item)));
             }
         }
         return items;
@@ -124,6 +136,9 @@ public sealed class AssistantProvider : ICastProvider, IDisposable
                 yield return $"{mapping.Str("provider_instance")}://track/{mapping.Str("item_id")}";
     }
 
+    static double Duration(JsonObject? item) => AssistantClient.Seconds(item?["duration"]) ??
+        AssistantClient.Seconds((item?["media_item"] as JsonObject)?["duration"]) ?? 0;
+
     static CastSong Song(JsonObject item, Dictionary<string,CastSong> known)
     {
         foreach (var uri in Uris(item))
@@ -131,18 +146,18 @@ public sealed class AssistantProvider : ICastProvider, IDisposable
         var media = item["media_item"] as JsonObject;
         var artist = media?["artists"] is JsonArray artists ?
             string.Join(", ", artists.OfType<JsonObject>().Select(a => a.Str("name"))) : "";
-        var duration = item.Num("duration");
+        var duration = Duration(item);
         return new("", media?.Str("name") ?? item.Str("name"), artist,
             (media?["album"] as JsonObject)?.Str("name") ?? "", "",
-            Length: Cue.Format(duration * 1000), Duration: duration);
+            Length: Cue.Format((long)(duration * 1000)), Duration: duration);
     }
 
     Snapshot Read(JsonObject p, JsonObject q, Scope scope, Dictionary<string,CastSong> known,
-        CastSong[] songs, string[] itemIds)
+        CastSong[] songs, string[] itemIds, Snapshot? prior = null)
     {
         int index = q["current_index"] == null ? -1 : (int)q.Num("current_index");
         var item = q["current_item"] as JsonObject;
-        var duration = Math.Max(0, item?.Num("duration") ?? 0);
+        var duration = Duration(item);
         bool group = p.Str("type") == "group";
         bool volume = group && p["group_volume"] != null;
         bool mute = group && p["group_volume_muted"] != null;
@@ -158,24 +173,83 @@ public sealed class AssistantProvider : ICastProvider, IDisposable
         // stream at an offset even if the hardware has no native seek command.
         var output = AssistantClient.PlayerState(p, q.Str("queue_id"));
         bool active = Flag(q,"active") && output != "other_source";
-        // For a finite queue item MA saves resume_pos and can stop/restart the
-        // stream when the output protocol has no native pause implementation.
-        var state = new RemoteState(true, active && (duration > 0 || Feature(p,"pause")), active && duration > 0,
+        var elapsed = AssistantClient.Seconds(q["elapsed_time"]);
+        bool nativePause = Feature(p,"pause");
+        // Opt in from this queue's current capabilities, not the provider
+        // name. Missing feature data is not evidence that pause is absent.
+        bool restartableFlow = active && duration > 0 && elapsed != null && Flag(q,"flow_mode")
+            && p["supported_features"] is JsonArray && !nativePause;
+        var state = new RemoteState(true, active && (duration > 0 || nativePause), active && duration > 0,
             volume || Control("volume_control","volume_set"), mute || Control("mute_control","volume_mute"),
             active && index >= 0 && (index + 1 < songs.Length || repeat == "all"), active && index >= 0,
             (int)p.Num(volume ? "group_volume" : "volume_level"), Flag(p,mute ? "group_volume_muted" : "volume_muted"),
-            Flag(q,"shuffle_enabled"), repeat, duration, artwork);
-        double.TryParse(q.Str("elapsed_time"), NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds);
-        // The queue derives its transport from the output with a delay in
-        // both directions. Its position timestamp may predate a long pause.
-        bool hasPlayerState = output is "playing" or "paused" or "idle";
-        var playing = active && (hasPlayerState ? output : q.Str("state")) == "playing";
-        if (playing && q.Str("state") == "playing" &&
-            double.TryParse(q.Str("elapsed_time_last_updated"), CultureInfo.InvariantCulture, out var updated))
-            seconds += Math.Clamp(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()/1000d - updated, 0, 60);
-        return new(p.Str("player_id"), Name(p), scope, known, songs, itemIds, index, state, playing,
-            seconds, Stopwatch.GetTimestamp(), active, hasPlayerState);
+            Flag(q,"shuffle_enabled"), repeat, duration, artwork, FlowPlayer: restartableFlow);
+        if (prior?.ItemId != item?.Str("queue_item_id")) prior = null;
+        var queueState = q.Str("state");
+        var resumed = prior?.Resumed ?? 0;
+        if (output == "playing" && prior?.Output is "paused" or "idle") resumed = Stopwatch.GetTimestamp();
+        if (queueState == "playing" || output is "paused" or "idle") resumed = 0;
+        // A voice pause can reach the queue before the speaker catches up.
+        // Conversely, don't undo a new resume with its old paused queue.
+        bool playing = active && (output switch {
+            "paused" or "idle" => false,
+            "playing" => queueState is not ("paused" or "idle") || RecentResume(resumed),
+            _ => queueState == "playing"
+        });
+        var updated = AssistantClient.Seconds(q["elapsed_time_last_updated"]);
+        double seconds = elapsed ?? prior?.Position ?? 0;
+        if (prior != null && (queueState == "playing" && (!playing || prior.QueueSeconds == elapsed) ||
+            playing && queueState is "paused" or "idle"))
+            seconds = prior.Position; // stale playing anchor, including during a speaker pause
+        else if (!state.FlowPlayer && playing && queueState == "playing" && elapsed != null && updated is > 0)
+            seconds += Math.Clamp(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()/1000d - updated.Value, 0, 60);
+        var next = new Snapshot(p.Str("player_id"), Name(p), scope, known, songs, itemIds, index, state, playing,
+            seconds, Stopwatch.GetTimestamp(), active, output, elapsed, resumed);
+        return state.FlowPlayer && playing && queueState == "playing" && elapsed != null
+            ? ReadFlow(next, prior, elapsed.Value, updated, AssistantClient.Seconds(q["resume_pos"])) : next;
     }
+
+    static Snapshot ReadFlow(Snapshot next, Snapshot? prior, double elapsed, double? updated, double? resume)
+    {
+        var sample = prior?.Flow is {} last && last.Seconds == elapsed
+            ? last : new FlowSample(elapsed, updated, next.Timestamp);
+        bool saved = resume.HasValue && Math.Abs(resume.Value - elapsed) < 1;
+        // On these outputs PAUSE stops the stream and saves resume_pos.
+        // Require both a successful command and the queue's saved offset.
+        if (prior is { PauseAck: > 0 } && Stopwatch.GetElapsedTime(prior.PauseAck).TotalSeconds < 3)
+        {
+            if (saved && resume is {} point)
+                return next with { Playing = false, Seconds = elapsed, Flow = sample with { Parked = (int)point } };
+            next = next with { PauseAck = prior.PauseAck };
+        }
+        if (prior != null && (prior.Flow?.Parked != null || prior.State.Stalled))
+        {
+            // MA publishes the whole-second seek target before the stream
+            // opens. Do not confirm a restart just because the target echoed.
+            var target = prior.Flow?.Parked ?? (int)prior.Seconds;
+            if (elapsed == prior.Seconds || elapsed == target)
+                return next with { Playing = false, Seconds = prior.Seconds, Flow = prior.Flow,
+                    State = next.State with { Stalled = prior.State.Stalled } };
+        }
+        // No local pause: voice commands or a broken stream can also leave
+        // an unmoving offset. Distinguish this from a confirmed pause.
+        if (elapsed > 0 && (saved && resume > 0 || updated > sample.Updated))
+        {
+            if (Stopwatch.GetElapsedTime(sample.Since).TotalSeconds >= 2)
+                return next with { Playing = false, Seconds = elapsed, Flow = sample,
+                    State = next.State with { Stalled = true } };
+            sample = sample with { Repeated = true };
+        }
+
+        // Interpolate only between samples, using the local monotonic clock.
+        // The MA server's wall clock can be tens of seconds off this computer.
+        double position = elapsed;
+        if (prior is { Playing: true, Flow: {} previous } && elapsed >= previous.Seconds)
+            position = elapsed == previous.Seconds ? prior.Position : Math.Clamp(prior.Position, elapsed, elapsed + 1.25);
+        return next with { Seconds = position, Flow = sample };
+    }
+
+    static bool RecentResume(long timestamp) => timestamp != 0 && Stopwatch.GetElapsedTime(timestamp).TotalSeconds < 1.5;
 
     static Dictionary<string,CastSong> Map(string[] uris, IReadOnlyList<CastSong> songs,
         Dictionary<string,CastSong>? prior = null)
@@ -241,7 +315,7 @@ public sealed class AssistantProvider : ICastProvider, IDisposable
                             try { await Stop(previous.Id, cleanup.Token).ConfigureAwait(false); }
                             catch (Exception) when (!ct.IsCancellationRequested) { /* New player is already playing. */ }
                         }
-                        Changed("queue_updated", id);
+                        Wake();
                         return;
                     }
                     await Task.Delay(250, ct).ConfigureAwait(false);
@@ -282,7 +356,7 @@ public sealed class AssistantProvider : ICastProvider, IDisposable
             await Add(s.Id, uris, next, ct).ConfigureAwait(false);
             var known = Map(uris, songs, s.Known);
             Replace(s.Id, latest => latest with { Known = known });
-            Changed("queue_items_updated", s.Id);
+            Wake(true);
         }
         finally { update.Release(); }
     }
@@ -299,7 +373,7 @@ public sealed class AssistantProvider : ICastProvider, IDisposable
 
     void ConfirmTransport()
     {
-        if (pending is {} wait && current is {} s && s.Id == wait.Id && s.State.Available
+        if (pending is { RestartItem: null } wait && current is {} s && s.Id == wait.Id && s.State.Available
             && client.Connected && s.Playing == wait.Playing)
             wait.Confirmed.TrySetResult();
     }
@@ -310,9 +384,14 @@ public sealed class AssistantProvider : ICastProvider, IDisposable
     async Task SetPlaying(Snapshot session, bool play, string path, object args, CancellationToken ct)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(TimeSpan.FromSeconds(7));
+        deadline.CancelAfter(TimeSpan.FromSeconds(play && session.State.FlowPlayer ? 20 : 7));
         var confirmed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        if (session.Playing != play) pending = new(session.Id, play, confirmed);
+        if (session.Playing != play)
+        {
+            pending = new(session.Id, play, confirmed, play && session.State.FlowPlayer ? session.ItemId : null);
+            if (Restarting(session))
+                Replace(session.Id, latest => latest with { PauseAck = 0 }); // invalidate any in-flight read
+        }
         try
         {
             var response = client.Call(path, args, deadline.Token);
@@ -345,7 +424,12 @@ public sealed class AssistantProvider : ICastProvider, IDisposable
                 return;
             }
             if (!caps.Available) throw new IOException("Music Assistant player is unavailable.");
+            if (caps.FlowPlayer && command == "toggle") command = s.Playing ? "pause" : "play";
             (string path, object args) request = command switch {
+                // A toggle on a stalled queue would ask MA to pause again.
+                // Only a user Play retries the stream, at its last real offset.
+                "play" when (caps.Stalled || s.Flow?.Parked != null) && s.ItemId is {} itemId => ("player_queues/play_index",
+                    new { queue_id = id, index = itemId, seek_position = s.Flow?.Parked ?? (int)s.Position }),
                 // The cached snapshot may still reflect the last button press.
                 // Let the queue owner choose pause vs resume from its live state.
                 "toggle" when !s.Playing || caps.CanPause => ("player_queues/play_pause", new { queue_id = id }),
@@ -368,17 +452,28 @@ public sealed class AssistantProvider : ICastProvider, IDisposable
             if (transport)
             {
                 Interlocked.Exchange(ref lastTransport, Stopwatch.GetTimestamp());
-                Changed("queue_updated", id);
+                if (command == "pause") Replace(id, latest => latest with { Resumed = 0 });
+                Wake();
             }
             if (command is "pause" or "play")
                 await SetPlaying(s, command == "play", request.path, request.args, ct).ConfigureAwait(false);
             else
                 await client.Call(request.path, request.args, ct).ConfigureAwait(false);
             if (transport) Interlocked.Exchange(ref lastTransport, Stopwatch.GetTimestamp());
+            if (command == "pause" && caps.FlowPlayer)
+                Replace(id, latest => latest.ItemId == s.ItemId && latest.Playing
+                    ? latest with { PauseAck = Stopwatch.GetTimestamp() } : latest);
+            if (command is "play" or "pause" && current?.Playing == (command == "play"))
+            {
+                Wake();
+                return; // An event/read already confirmed it. Don't wait for another round trip.
+            }
             // Only a read started after this acknowledgement can confirm the new state.
             refreshed = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            Replace(id, latest => latest with { Refreshed = refreshed });
-            Changed(command == "shuffle" ? "queue_items_updated" : "queue_updated", id);
+            Replace(id, latest => latest with {
+                Refreshed = refreshed, QueueSeconds = command == "seek" ? null : latest.QueueSeconds
+            });
+            Wake(command == "shuffle");
         }
         finally { update.Release(); }
         // Let the UI render the confirmed state on the first response. A slow
@@ -387,26 +482,60 @@ public sealed class AssistantProvider : ICastProvider, IDisposable
         catch (TimeoutException) { /* Watch will publish the result asynchronously. */ }
     }
 
-    void Changed(string name, string id, string? playbackState = null)
+    void Wake(bool items = false)
     {
-        if (current is not {} s || (name is not ("connected" or "disconnected") && id != s.Id)) return;
-        if (name is "queue_items_updated" or "connected") Interlocked.Exchange(ref reload, 1);
-        if (name == "queue_time_updated") return; // interpolate between periodic corrections
-        if ((name == "player_updated" || name == "queue_updated" && !s.HasPlayerState) &&
-            (playbackState is "playing" or "paused" or "idle"))
+        if (items) Interlocked.Exchange(ref reload, 1);
+        lock (wake) if (wake.CurrentCount == 0) wake.Release();
+    }
+
+    void Changed(AssistantEvent e)
+    {
+        if (current is not {} s || (e.Name is not ("connected" or "disconnected") && e.Id != s.Id)) return;
+        if (Restarting(s) && e.Name is "queue_updated" or "queue_time_updated" or "player_updated") return;
+        if (e.Name == "queue_time_updated")
         {
-            // Apply either transition even during an outstanding command or
-            // paged queue read. Full readback reconciles the exact playhead.
-            bool playing = playbackState == "playing";
-            Replace(id, latest => !latest.Active || latest.Playing == playing ? latest : latest with {
-                Playing = playing,
-                HasPlayerState = latest.HasPlayerState || name == "player_updated",
-                Seconds = latest.Seconds + (latest.Playing ? Stopwatch.GetElapsedTime(latest.Timestamp).TotalSeconds : 0),
-                Timestamp = Stopwatch.GetTimestamp()
-            });
+            if (s.State.FlowPlayer) { Wake(); return; }
+            if (e.Seconds is {} seconds)
+                Replace(e.Id, latest => !latest.Playing ? latest : latest with {
+                    Seconds = seconds, Timestamp = Stopwatch.GetTimestamp(),
+                    Flow = latest.Flow?.Seconds == seconds ? latest.Flow : null
+                });
+            return;
+        }
+        if (e.Name is "player_updated" or "queue_updated" && e.State is "playing" or "paused" or "idle")
+        {
+            Replace(e.Id, latest => ApplyPlayback(latest, e));
             ConfirmTransport();
         }
-        lock (wake) if (wake.CurrentCount == 0) wake.Release();
+        Wake(e.Name is "queue_items_updated" or "connected");
+    }
+
+    // While a player opens a stream MA can temporarily clear flow_mode, echo the
+    // seek target as playing and can even report the previous stream's clock.
+    // Neither those events nor a concurrent read can confirm the new stream.
+    bool Restarting(Snapshot s) => pending is { RestartItem: not null } wait &&
+        wait.Id == s.Id && wait.RestartItem == s.ItemId;
+
+    static Snapshot ApplyPlayback(Snapshot s, AssistantEvent e)
+    {
+        if (!s.Active || e.ItemId is {Length: > 0} && e.ItemId != s.ItemId) return s;
+        bool player = e.Name == "player_updated";
+        bool playing = e.State == "playing";
+        if (!player && s.Output is "playing" or "paused" or "idle")
+        {
+            if (playing && !s.Playing || !playing && s.Playing && RecentResume(s.Resumed)) return s;
+        }
+        // A volume-only player update can repeat a stale "playing" report.
+        if (player && e.State == s.Output) return s;
+        if (s.State.FlowPlayer && playing) return s; // require a moving queue on readback
+        if (playing == s.Playing && !player && (playing || e.Seconds == null)) return s;
+        return s with {
+            Playing = playing, Output = player ? e.State : s.Output, Flow = null,
+            State = s.State with { Stalled = false },
+            Seconds = e.Seconds ?? s.Position, QueueSeconds = e.Seconds ?? s.QueueSeconds,
+            Timestamp = Stopwatch.GetTimestamp(),
+            Resumed = playing && !s.Playing ? Stopwatch.GetTimestamp() : s.Resumed
+        };
     }
 
     async Task Watch(CancellationToken ct)
@@ -417,11 +546,15 @@ public sealed class AssistantProvider : ICastProvider, IDisposable
             while (true)
             {
                 // Some players update after the command result and omit an
-                // event. Don't wait for the five-second idle correction then.
+                // event. Also bound the delay for missed external pauses.
                 var recent = Stopwatch.GetElapsedTime(Interlocked.Read(ref lastTransport)).TotalSeconds < 3;
-                await wake.WaitAsync(current == null ? Timeout.Infinite : retry || recent ? 250 : 5000, ct).ConfigureAwait(false);
+                var snapshot = current;
+                await wake.WaitAsync(snapshot == null ? Timeout.Infinite : retry || recent ? 250 :
+                    !snapshot.State.Available ? 5000 :
+                    snapshot.State.FlowPlayer && snapshot.Playing ? 500 : 1250, ct).ConfigureAwait(false);
                 if (current?.Refreshed == null) await Task.Delay(45, ct).ConfigureAwait(false);
                 if (current is not {} s) continue;
+                if (Restarting(s)) continue;
                 // State reads can stall on a slow speaker, reconnect or large queue.
                 // Never hold the command gate while waiting for those network calls.
                 Snapshot next;
@@ -444,7 +577,7 @@ public sealed class AssistantProvider : ICastProvider, IDisposable
                         songs = items.Select(i => i.Song).ToArray();
                         ids = items.Select(i => i.Id).ToArray();
                     }
-                    next = Read(p,q,s.Scope,s.Known,songs,ids);
+                    next = Read(p,q,s.Scope,s.Known,songs,ids,s);
                     retry = false;
                 }
                 catch (Exception) when (!ct.IsCancellationRequested)
@@ -465,7 +598,7 @@ public sealed class AssistantProvider : ICastProvider, IDisposable
                     ConfirmTransport();
                     s.Refreshed?.TrySetResult();
                 }
-                else if (refreshItems && current?.Id == s.Id) Changed("queue_items_updated",s.Id);
+                else if (current?.Id == s.Id) Wake(refreshItems);
             }
         }
         catch (Exception) when (ct.IsCancellationRequested) { }

@@ -202,7 +202,7 @@ public static class AssistantResolverChecks
         public int SearchCalls { get; private set; }
         public bool Connected => true;
         public string Status => "connected";
-        public event Action<string, string, string?>? Changed { add { } remove { } }
+        public event Action<AssistantEvent>? Changed { add { } remove { } }
 
         public Task<JsonNode?> Call(string command, object args, CancellationToken ct)
         {

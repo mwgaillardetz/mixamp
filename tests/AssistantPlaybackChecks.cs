@@ -68,9 +68,38 @@ static class AssistantPlaybackChecks
         await Until(() => router.CurrentSong?.Title == "External");
         check(router.CurrentSong?.Id == "" && router.Songs.Count == 1,
             "External queue replacement updates metadata without fabricating a local Plex identity");
+        client.PlayerState = "playing";
         await router.Start("ma:speaker",plex,scope,songs,0);
         check(router.Remote?.CanPause == true,
             "A Music Assistant music queue can pause even without a native player pause feature");
+        client.Notify("queue_time_updated","group",seconds:99);
+        check(router.Position < 5, "Time updates from another speaker are ignored");
+        client.Notify("queue_time_updated","speaker",seconds:34.25);
+        check(router.Position is >= 34.25 and < 35, "A live time correction reanchors the playhead immediately");
+        client.Notify("queue_updated","speaker","paused",12,"old-item");
+        check(router.Playing, "A late pause for a different track cannot freeze this track");
+        client.Seconds = 35;
+        client.QueueState = "paused";
+        client.Notify("queue_updated","speaker","paused",35,"id-0");
+        check(!router.Playing && router.Position == 35,
+            "A voice pause reported by the queue freezes the playhead despite stale playing output");
+        client.Notify("player_updated","speaker","playing");
+        client.Notify("queue_time_updated","speaker",seconds:50);
+        await router.Control("repeat",1);
+        check(router.Remote?.Repeat == "one" && !router.Playing && router.Position == 35,
+            "Stale output and time updates do not restart a paused queue after readback");
+        client.QueueState = null;
+        client.Notify("queue_updated","speaker","playing");
+        await Until(() => router.Playing);
+        client.PlayerState = "paused"; // no event from the device
+        await Until(() => !router.Playing).WaitAsync(TimeSpan.FromSeconds(2.5));
+        double frozen = router.Position;
+        await router.Control("repeat",0);
+        check(!router.Playing && router.Position == frozen,
+            "Missing pause events are recovered by readback and a stale queue cannot move the frozen position");
+        client.PlayerState = "playing";
+        client.Notify("player_updated","speaker","playing");
+        await Until(() => router.Playing);
         client.DelayPause = true;
         var pause = router.Control("pause");
         await client.PauseStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
@@ -142,6 +171,115 @@ static class AssistantPlaybackChecks
         client.Notify("player_added","speaker");
         await Until(() => router.Remote?.Available == true);
         check(router.DeviceId == "ma:speaker" && router.Playing, "Player loss and recovery keep the selected destination");
+        // Home Assistant flow stream: both state fields say playing, while
+        // the same fractional offset is repeatedly published near resume_pos.
+        client.HomeAssistant = true;
+        client.PlayerState = "playing";
+        client.Seconds = 9.164339780807495;
+        client.Notify("queue_updated","speaker","playing");
+        int starts = client.Commands.Count(c => c == "player_queues/play_index");
+        await Until(() => router.Remote?.Stalled == true);
+        check(!router.Playing && router.Position == 9.164339780807495 &&
+            client.Commands.Count(c => c == "player_queues/play_index") == starts,
+            "Frozen Home Assistant flow stops the clock without automatically restarting audio");
+        client.Notify("player_updated","speaker","playing");
+        client.Notify("queue_updated","speaker","playing",9.164339780807495);
+        await router.Control("play");
+        check(client.Commands.Count(c => c == "player_queues/play_index") == starts + 1 &&
+            client.LastIndex == "id-0" && client.LastOffset == 9 && !router.Playing && router.Remote?.Stalled == true,
+            "Play retries the exact stalled item once; a rounded seek echo does not confirm playback");
+        client.Seconds = 10.25;
+        client.Notify("queue_time_updated","speaker",seconds:10.25);
+        await Until(() => router.Playing && router.Remote?.Stalled == false);
+        check(router.Position is >= 10.25 and < 12, "Advancing Home Assistant queue time restores playback");
+        client.Provider = "unrelated_output--fixture";
+        client.QueueState = "playing";
+        client.Seconds = 34.22;
+        client.ResumePosition = 0;
+        client.ClockOffset = -29;
+        client.Notify("queue_updated","speaker","playing");
+        await Until(() => router.Position >= 34);
+        check(router.Position < 36, "Flow handoff uses the queue offset, not the difference between server and desktop clocks");
+        await router.Control("pause").WaitAsync(TimeSpan.FromSeconds(1));
+        check(!router.Playing && router.Remote is {Stalled:false, FlowPlayer:true} && router.Position == 34.22,
+            "An unrelated provider with explicit non-pause features and a finite flow item parks promptly despite playing states");
+        client.Notify("queue_updated","speaker","playing",34.22);
+        client.Notify("player_updated","speaker","playing");
+        await router.Control("repeat",1);
+        check(!router.Playing && router.Position == 34.22, "Repeated playing reports cannot overwrite a parked flow position");
+        client.HoldRestart = true;
+        var restart = router.Control("play");
+        await client.RestartStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        try
+        {
+            // During a real HA restart MA briefly drops flow_mode, publishes
+            // the seek target, and can even echo the previous stream clock.
+            client.Notify("queue_updated","speaker","playing",34,"id-0");
+            client.Notify("queue_time_updated","speaker",seconds:267);
+            await Task.Delay(450);
+            check(!restart.IsCompleted && !router.Playing && router.Position == 34.22,
+                "An in-flight restart cannot be confirmed by a transient playing report or the old stream clock");
+        }
+        finally
+        {
+            client.HoldRestart = false;
+            client.ReleaseRestart.TrySetResult(null);
+        }
+        await restart.WaitAsync(TimeSpan.FromSeconds(2));
+        check(!router.Playing && router.Position == 34.22 && client.LastOffset == 34,
+            "Flow restart waits at the saved offset during buffering");
+        client.Seconds = 34.77;
+        client.Notify("queue_time_updated","speaker",seconds:34.77);
+        await Until(() => router.Playing);
+        check(router.Position is >= 34.77 and < 36.1, "Playback resumes when the stream advances past its seek echo");
+        client.MissingTimestamp = true;
+        client.ResumePosition = 0;
+        client.Seconds = 45;
+        try
+        {
+            await router.Control("repeat",0);
+            double sparsePosition = router.Position;
+            await Until(() => router.Position > sparsePosition + 1.25);
+            check(router.Playing && router.Remote is {FlowPlayer:true, Stalled:false},
+                "Sparse flow reports with stable nonzero elapsed, no timestamp and no resume position keep advancing without stalling");
+        }
+        finally { client.MissingTimestamp = false; }
+        client.NativePause = true;
+        await router.Control("repeat",0);
+        check(router.Remote?.FlowPlayer == false, "Native pause keeps a flow-mode player on regular transport");
+        starts = client.Commands.Count(c => c == "player_queues/play_index");
+        client.PlayerState = null;
+        client.QueueState = null;
+        await router.Control("pause");
+        await router.Control("play");
+        check(router.Playing && router.Remote?.FlowPlayer == false &&
+            client.Commands.Count(c => c == "player_queues/play_index") == starts,
+            "Native pause and resume do not force play_index even with flow_mode true");
+        client.NativePause = false;
+        client.MissingFeatures = true;
+        await router.Control("repeat",1);
+        check(router.Remote?.FlowPlayer == false, "Missing supported_features does not opt into specialized flow transport");
+        client.MissingFeatures = false;
+        client.HomeAssistant = false;
+        await router.Control("repeat",0);
+        check(router.Remote?.FlowPlayer == false, "An explicit non-pause player without flow_mode uses regular transport");
+        client.HomeAssistant = true;
+        client.MissingElapsed = true;
+        await router.Control("repeat",1);
+        check(router.Remote?.FlowPlayer == false, "Flow mode without elapsed telemetry does not opt into specialized transport");
+        client.MissingElapsed = false;
+        client.UnknownDuration = true;
+        try
+        {
+            await router.Control("repeat",0);
+            check(router.Remote is {CanSeek:false, CanPause:false, FlowPlayer:false},
+                "Unknown-duration flow with elapsed telemetry and no native pause cannot seek or pause and uses regular transport");
+        }
+        finally { client.UnknownDuration = false; }
+        client.Provider = null;
+        client.QueueState = null;
+        client.HomeAssistant = false;
+        client.PlayerState = null;
         var stops = client.Commands.Count(x => x == "player_queues/stop");
         await router.Control("disconnect");
         check(router.DeviceName == null && client.Commands.Count(x => x == "player_queues/stop") == stops,
@@ -196,7 +334,7 @@ static class AssistantPlaybackChecks
         public bool Connected => !Disposed;
         public bool Disposed { get; private set; }
         public string Status => "Connected";
-        public event Action<string,string,string?>? Changed;
+        public event Action<AssistantEvent>? Changed;
         public readonly ConcurrentQueue<string> Commands = new();
         public readonly List<string> Items = [];
         public readonly List<string> Options = [];
@@ -217,27 +355,48 @@ static class AssistantPlaybackChecks
         public readonly TaskCompletionSource ReadStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public readonly TaskCompletionSource ReleaseRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public readonly TaskCompletionSource LookupStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        int at, volume, seconds;
+        int at, volume;
+        double seconds;
+        public double Seconds { set { lock (Items) seconds = value; } }
+        public volatile bool HomeAssistant;
+        public volatile string? Provider;
+        public volatile bool NativePause, MissingFeatures, MissingElapsed;
+        public volatile bool MissingTimestamp, UnknownDuration;
+        public volatile int ResumePosition = 9, ClockOffset = 28;
+        public volatile bool HoldRestart;
+        public readonly TaskCompletionSource RestartStarted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource<JsonNode?> ReleaseRestart = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public string? LastIndex;
+        public int LastOffset;
         bool muted, shuffle, playing;
         string repeat = "off";
 
-        public void Notify(string name, string id, string? state = null) => Changed?.Invoke(name,id,state);
+        public void Notify(string name, string id, string? state = null, double? seconds = null, string? itemId = null)
+            => Changed?.Invoke(new(name,id,state,seconds,itemId));
         public void External()
         {
             lock (Items) { Items.Clear(); Items.Add("library://track/50"); at = 0; }
             Notify("queue_items_updated","group");
         }
-        object Player(string id) => new {
-            playback_state = PlayerState, active_source = Source ?? id,
-            player_id = id, available = !Unavailable && id != "offline", name = id == "offline" ? "Offline" : id,
-            type = id == "group" ? "group" : id == "internal" ? "protocol" : "player",
-            hide_in_ui = id == "hidden", enabled = id != "disabled",
-            supported_features = id == "group" ? new[] {"play_media","pause","volume_set","volume_mute"} : [],
-            output_protocols = new[] { new { available = true } }, volume_level = volume, volume_muted = muted
-        };
+        object Player(string id)
+        {
+            var player = JsonSerializer.SerializeToNode(new {
+                provider = Provider ?? (HomeAssistant ? "hass_players--test" : "test"),
+                playback_state = PlayerState, active_source = Source ?? id,
+                player_id = id, available = !Unavailable && id != "offline", name = id == "offline" ? "Offline" : id,
+                type = id == "group" ? "group" : id == "internal" ? "protocol" : "player",
+                hide_in_ui = id == "hidden", enabled = id != "disabled",
+                supported_features = id == "group" ? new[] {"play_media","pause","volume_set","volume_mute"} :
+                    NativePause ? new[] {"play_media","pause"} : new[] {"play_media"},
+                output_protocols = new[] { new { available = true } }, volume_level = volume, volume_muted = muted
+            })!.AsObject();
+            if (MissingFeatures) player.Remove("supported_features");
+            return player;
+        }
         object Item(string uri, int i) => new {
             queue_item_id = "id-" + i, media_item = new { uri, name = "External" },
-            duration = 180, image = new { proxy_id = new string('a',64), path = "not-for-display" }
+            duration = UnknownDuration ? (int?)null : 180,
+            image = new { proxy_id = new string('a',64), path = "not-for-display" }
         };
         static object? Track(string key) => key.EndsWith("/99") ? null : new {
             name = key.EndsWith("/12") ? "Song" : "Other", album = new { name = "Album" },
@@ -299,16 +458,27 @@ static class AssistantPlaybackChecks
                         break;
                     case "player_queues/get": result = new {
                         queue_id = a.Str("queue_id"), active = true, state = QueueState ?? (playing ? "playing" : "paused"),
+                        flow_mode = HomeAssistant && !HoldRestart, resume_pos = HomeAssistant ? ResumePosition : 0,
+                        elapsed_time_last_updated = HomeAssistant ? DateTimeOffset.UtcNow.ToUnixTimeSeconds() + ClockOffset : 0,
                         elapsed_time = seconds, current_index = at, items = Items.Count,
                         current_item = Items.Count > 0 ? Item(Items[at],at) : null,
                         shuffle_enabled = shuffle, repeat_mode = repeat
                     }; break;
                     case "player_queues/play_index":
-                        at = SkipSelected ? 1 : int.Parse(a.Str("index")[3..]);
-                        seconds = (int)a.Num("seek_position"); playing = true; break;
+                        if (HomeAssistant) ResumePosition = 0;
+                        LastIndex = a.Str("index");
+                        at = SkipSelected ? 1 : int.Parse(LastIndex[3..]);
+                        seconds = LastOffset = (int)a.Num("seek_position"); playing = true;
+                        if (HoldRestart)
+                        {
+                            RestartStarted.TrySetResult();
+                            return ReleaseRestart.Task.WaitAsync(ct);
+                        }
+                        break;
                     case "player_queues/play": playing = true; break;
                     case "player_queues/play_pause": playing = !playing; break;
                     case "player_queues/pause":
+                        if (HomeAssistant) ResumePosition = (int)seconds;
                         if (DelayPause)
                         {
                             DelayPause = false;
@@ -324,7 +494,12 @@ static class AssistantPlaybackChecks
                     case "player_queues/stop": break;
                     default: throw new Exception("Unexpected command: " + command);
                 }
-                return Task.FromResult(JsonSerializer.SerializeToNode(result));
+                var response = JsonSerializer.SerializeToNode(result);
+                if (command == "player_queues/get" && MissingElapsed)
+                    response!.AsObject().Remove("elapsed_time");
+                if (command == "player_queues/get" && MissingTimestamp)
+                    response!.AsObject().Remove("elapsed_time_last_updated");
+                return Task.FromResult(response);
             }
         }
         async Task<JsonNode?> DelayedPlayer(string id, CancellationToken ct)

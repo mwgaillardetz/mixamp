@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Net;
 using System.Net.Http;
 using System.Net.WebSockets;
@@ -29,7 +30,7 @@ public sealed class AssistantClient(string url, string token) : IAssistantClient
 
     public bool Connected => _socket?.State == WebSocketState.Open && _reader is { IsCompleted: false };
     public string Status { get { lock (_stateGate) return _status; } }
-    public event Action<string, string, string?>? Changed;
+    public event Action<AssistantEvent>? Changed;
 
     public async Task<JsonNode?> Call(string command, object args, CancellationToken ct)
     {
@@ -130,7 +131,7 @@ public sealed class AssistantClient(string url, string token) : IAssistantClient
                     }
                     SetStatus("Connected");
                     _reader = Task.Run(() => ReadLoop(socket, lifetime.Token));
-                    Changed?.Invoke("connected", "", null);
+                    Changed?.Invoke(new("connected", ""));
                     return;
                 }
                 catch (UnauthorizedAccessException) { throw; }
@@ -173,7 +174,7 @@ public sealed class AssistantClient(string url, string token) : IAssistantClient
             {
                 socket.Abort();
                 SetStatus("Disconnected");
-                Changed?.Invoke("disconnected", "", null);
+                Changed?.Invoke(new("disconnected", ""));
             }
             foreach (var entry in _pending)
                 if (ReferenceEquals(entry.Value.Socket, socket))
@@ -223,14 +224,22 @@ public sealed class AssistantClient(string url, string token) : IAssistantClient
             string eventName = message["event"]?.ToString() ?? "";
             string objectId = message["object_id"]?.ToString() ?? "";
             var data = message["data"] as JsonObject;
-            var state = eventName switch {
-                "player_updated" when data != null => PlayerState(data, objectId),
-                "queue_updated" when data?["state"] is JsonValue value => value.ToString(),
-                _ => null
-            };
-            Changed?.Invoke(eventName, objectId, state);
+            var update = new AssistantEvent(eventName, objectId);
+            Changed?.Invoke(eventName switch {
+                "player_updated" when data != null => update with { State = PlayerState(data, objectId) },
+                "queue_updated" when data != null => update with {
+                    State = data.Str("state"), Seconds = Seconds(data["elapsed_time"]),
+                    ItemId = (data["current_item"] as JsonObject)?.Str("queue_item_id")
+                },
+                "queue_time_updated" => update with { Seconds = Seconds(message["data"]) },
+                _ => update
+            });
         }
     }
+
+    internal static double? Seconds(JsonNode? value) =>
+        value is JsonValue && double.TryParse(value.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds)
+        && double.IsFinite(seconds) && seconds >= 0 ? seconds : null;
 
     internal static string? PlayerState(JsonObject player, string queueId)
     {

@@ -175,7 +175,7 @@
     <TextBlock Style="{StaticResource Heading}" Text="Music Assistant"/>
     <Border Style="{StaticResource Section}">
      <StackPanel>
-      <TextBlock TextWrapping="Wrap" Text="Show Music Assistant players alongside Chromecast in the Cast menu."/>
+      <TextBlock TextWrapping="Wrap" Text="Connect to Music Assistant to see your players in the Cast menu. Mixamp adjusts playback controls automatically for each player."/>
       <Label Target="{Binding ElementName=AssistantUrl}" Content="Server _URL"/>
       <TextBox x:Name="AssistantUrl" AutomationProperties.Name="Music Assistant server URL" Padding="7,5"
                Background="{DynamicResource Stripe}" Foreground="{DynamicResource Ink}" BorderBrush="{DynamicResource SearchLine}"/>

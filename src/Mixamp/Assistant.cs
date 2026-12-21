@@ -336,6 +336,7 @@ sealed partial class Session
                     _ = Report("paused");
                 }
             }
+            timer.Interval = assistant ? TimeSpan.FromMilliseconds(300) : TimeSpan.FromSeconds(1);
             timer.Start();
             Status = assistant ? SpeakerPlaybackStatus(cast.Playing) : "Playing on " + cast.DeviceName;
         }
@@ -354,8 +355,11 @@ sealed partial class Session
     }
 
     string SpeakerPlaybackStatus(bool playing) => (playing ? "Playing on " : "Paused on ") + CastName;
+    string SpeakerStatus => cast.Remote?.Stalled == true
+        ? $"Playback stalled on {CastName}. Press Play to retry."
+        : SpeakerPlaybackStatus(cast.Playing);
 
-    sealed record TransportRequest(int Version, string Message);
+    sealed record TransportRequest(int Version, string Message, long Position);
     TransportRequest? pendingTransport;
     bool AssistantTransportPending => pendingTransport?.Version == RouteVersion;
 
@@ -365,19 +369,27 @@ sealed partial class Session
         string command = play ? "play" : "pause";
         if (!OnAssistant) { await cast.Control(command); return; }
 
-        var request = new TransportRequest(RouteVersion, (play ? "Resuming on " : "Pausing on ") + CastName + "…");
+        var request = new TransportRequest(RouteVersion, (play ? "Resuming on " : "Pausing on ") + CastName + "…",
+            (long)(cast.Position*1000));
         pendingTransport = request;
         Changed(nameof(Status));
+        Changed(nameof(Playing));
+        Changed(nameof(TransportAction));
+        Changed(nameof(Position));
+        Changed(nameof(Clock));
+        Changed(nameof(ClipClock));
         CommandManager.InvalidateRequerySuggested();
         bool CurrentRequest() => request.Version == RouteVersion && OnAssistant;
         try
         {
-            await cast.Control(command).WaitAsync(TimeSpan.FromSeconds(10));
+            await cast.Control(command).WaitAsync(TimeSpan.FromSeconds(play && cast.Remote?.FlowPlayer == true ? 22 : 10));
             // Acknowledgement can precede the player's state change.
             for (int i = 0; i < 50 && CurrentRequest() && SpeakerAvailable && cast.Playing != play; i++)
                 await Task.Delay(100);
             if (CurrentRequest())
-                Status = SpeakerAvailable && cast.Playing == play ? SpeakerPlaybackStatus(play)
+                Status = SpeakerAvailable && cast.Remote?.Stalled == true
+                    ? SpeakerStatus
+                    : SpeakerAvailable && cast.Playing == play ? SpeakerPlaybackStatus(play)
                     : $"Couldn’t confirm {(play ? "playback" : "pause")} on {CastName}.";
         }
         catch (Exception ex)
@@ -453,13 +465,16 @@ sealed partial class Session
     string? shownName;
     bool shownAvailable;
     bool shownPlaying;
+    bool shownStalled;
     void RefreshSpeaker()
     {
         bool playing = cast.Playing;
-        if (OnAssistant && SpeakerAvailable && (shownPlaying != playing || shownDevice != CastDevice ||
+        bool stalled = cast.Remote?.Stalled == true;
+        if (OnAssistant && SpeakerAvailable && (shownPlaying != playing || shownStalled != stalled || shownDevice != CastDevice ||
             shownName != CastName || !shownAvailable))
-            Status = SpeakerPlaybackStatus(playing);
+            Status = SpeakerStatus;
         shownPlaying = playing;
+        shownStalled = stalled;
         var songs = OnAssistant ? cast.Songs : Array.Empty<CastSong>();
         bool changed = shownDevice != CastDevice || !speakerSongs.SequenceEqual(songs);
         if (changed)

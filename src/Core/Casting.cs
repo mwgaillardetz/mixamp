@@ -18,14 +18,17 @@ public sealed record CastSong(string Id, string Title, string Artist, string Alb
 
 public sealed record RemoteState(bool Available, bool CanPause, bool CanSeek, bool CanVolume,
     bool CanMute, bool CanNext, bool CanPrevious, int Volume, bool Muted, bool Shuffle,
-    string Repeat, double Duration, string Artwork);
+    string Repeat, double Duration, string Artwork, bool Stalled = false, bool FlowPlayer = false);
+
+// Keep only the playback fields we need, never raw provider data.
+public readonly record struct AssistantEvent(string Name, string Id, string? State = null,
+    double? Seconds = null, string? ItemId = null);
 
 public interface IAssistantClient : IDisposable
 {
     bool Connected { get; }
     string Status { get; }
-    // Event, object id and (if present) transport state. Never forward raw provider data.
-    event Action<string,string,string?>? Changed;
+    event Action<AssistantEvent>? Changed;
     Task<JsonNode?> Call(string command, object args, CancellationToken ct);
 }
 

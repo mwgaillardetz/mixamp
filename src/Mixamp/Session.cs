@@ -363,7 +363,8 @@ sealed partial class Session : INotifyPropertyChanged
         get => audio.EqMode;
         set { audio.EqMode = value; Store.Set("installation", "eq", value); Status = $"EQ · {audio.EqProfile}"; }
     }
-    public bool Playing => cast.DeviceName==null ? audio.Playing : OnAssistant ? shownPlaying : cast.Playing;
+    public bool Playing => cast.DeviceName==null ? audio.Playing : OnAssistant
+        ? !AssistantTransportPending && shownPlaying : cast.Playing;
     public string TransportAction => Playing ? "Pause" : "Play";
     public bool Descending => Section=="Playlists" ? playlistDescending : descending;
     public string SortColumn => Section=="Playlists" ? playlistSort : order;
@@ -404,7 +405,13 @@ sealed partial class Session : INotifyPropertyChanged
     public string PlayingAlbumTitle => cast.CurrentSong?.Album ?? NowPlayingTrack?.Album ?? "";
     public string Clock => Cue.Format(Position);
     long? resumePosition;
-    public long Position => cast.DeviceName==null ? resumePosition ?? audio.Position : (long)(cast.Position*1000);
+    public long Position => cast.DeviceName==null ? resumePosition ?? audio.Position : OnAssistant && AssistantTransportPending
+        ? Math.Clamp(pendingTransport!.Position, 0, Maximum)
+        : (long)(cast.Position*1000);
+    object? speakerRemoteSnapshot;
+    object? speakerQueueSnapshot;
+    int speakerIndexSnapshot = -1;
+    bool speakerPlayingSnapshot;
     public bool Seekable => !ChangingPlayer && (cast.DeviceName==null ? Current?.Duration > 0 :
         cast.Remote is { Available:true, CanSeek:true } && Maximum>0);
     Cue activeCue = new();
@@ -605,7 +612,20 @@ sealed partial class Session : INotifyPropertyChanged
         };
         timer.Tick += (s, e) =>
         {
-            if(cast.DeviceName!=null){UpdatePlayer();return;}
+            if(cast.DeviceName!=null)
+            {
+                if(OnAssistant && ReferenceEquals(speakerRemoteSnapshot, cast.Remote) &&
+                    speakerIndexSnapshot == cast.CurrentIndex && ReferenceEquals(speakerQueueSnapshot, cast.Songs) &&
+                    speakerPlayingSnapshot == cast.Playing)
+                {
+                    Changed(nameof(Position));
+                    Changed(nameof(Clock));
+                    Changed(nameof(ClipClock));
+                }
+                else UpdatePlayer();
+                return;
+            }
+            timer.Interval = TimeSpan.FromSeconds(1);
             if(!audio.Playing){timer.Stop();UpdatePlayer();return;}
             Changed(nameof(Clock));
             Changed(nameof(ClipClock));
@@ -1173,6 +1193,7 @@ sealed partial class Session : INotifyPropertyChanged
         resumePosition=null;
         playback.Cancel();
         timer.Stop();
+        timer.Interval = TimeSpan.FromSeconds(1);
         audio.Stop();
         Current = null;
         external = null;
@@ -1184,6 +1205,10 @@ sealed partial class Session : INotifyPropertyChanged
         if (cast.DeviceName != null || shownDevice != null)
         {
             RefreshSpeaker();
+            speakerRemoteSnapshot = cast.Remote;
+            speakerIndexSnapshot = cast.CurrentIndex;
+            speakerQueueSnapshot = cast.Songs;
+            speakerPlayingSnapshot = cast.Playing;
             Changed(nameof(CanVolume));
             Changed(nameof(Volume));
             Changed(nameof(IsShuffleEnabled));
@@ -1255,6 +1280,7 @@ sealed partial class Session : INotifyPropertyChanged
         Current = null;
         external = null;
         timer.Stop();
+        timer.Interval = TimeSpan.FromSeconds(1);
         UpdatePlayer();
         if (uri == null)
         {

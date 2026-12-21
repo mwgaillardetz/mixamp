@@ -57,6 +57,8 @@ public static class AssistantClientChecks
             await Result(ws, command["message_id"]!.ToString(), new JsonObject { ["answer"] = 42 });
             await Send(ws, """{"event":"player_updated","object_id":"player.test","data":{"playback_state":"paused"}}""");
             await Send(ws, """{"event":"player_updated","object_id":"player.test","data":{"state":{"playback_state":"playing","active_source":"player.test"}}}""");
+            await Send(ws, """{"event":"queue_updated","object_id":"player.test","data":{"state":"paused","elapsed_time":42,"current_item":{"queue_item_id":"item7"}}}""");
+            await Send(ws, """{"event":"queue_time_updated","object_id":"player.test","data":35.25}""");
             await Task.Delay(500);
             return valid && path == "/prefix/ws";
         }, async url =>
@@ -64,14 +66,21 @@ public static class AssistantClientChecks
             using var client = new AssistantClient(url, Token);
             var changed = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
             var resumed = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
-            client.Changed += (name, id, state) => {
-                if (name == "player_updated" && state == "paused") changed.TrySetResult(id);
-                if (name == "player_updated" && state == "playing") resumed.TrySetResult(id);
+            var paused = new TaskCompletionSource<AssistantEvent>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var correction = new TaskCompletionSource<AssistantEvent>(TaskCreationOptions.RunContinuationsAsynchronously);
+            client.Changed += e => {
+                if (e.Name == "player_updated" && e.State == "paused") changed.TrySetResult(e.Id);
+                if (e.Name == "player_updated" && e.State == "playing") resumed.TrySetResult(e.Id);
+                if (e.Name == "queue_updated") paused.TrySetResult(e);
+                if (e.Name == "queue_time_updated") correction.TrySetResult(e);
             };
             var result = await client.Call("players/get", new { player_id = "player.test" }, CancellationToken.None);
             check(result?["answer"]?.GetValue<int>() == 42, "Music Assistant result presence carries command response");
             check(await changed.Task.WaitAsync(TimeSpan.FromSeconds(3)) == "player.test", "Music Assistant event is parsed by event presence");
             check(await resumed.Task.WaitAsync(TimeSpan.FromSeconds(3)) == "player.test", "Nested player state is parsed without relaying a raw event");
+            check(await paused.Task.WaitAsync(TimeSpan.FromSeconds(3)) == new AssistantEvent("queue_updated","player.test","paused",42,"item7")
+                && await correction.Task.WaitAsync(TimeSpan.FromSeconds(3)) == new AssistantEvent("queue_time_updated","player.test",Seconds:35.25),
+                "Music Assistant queue events carry the paused position and numeric time corrections");
             check(client.Connected && !client.Status.Contains(Token, StringComparison.Ordinal), "server_info validation and auth status do not expose token");
         }, check, "auth arguments match official server protocol and /prefix/ws path", "/prefix");
     }
@@ -126,7 +135,7 @@ public static class AssistantClientChecks
         {
             using var client = new AssistantClient(url, Token);
             var disconnected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-            client.Changed += (name, _, _) => { if (name == "disconnected") disconnected.TrySetResult(); };
+            client.Changed += e => { if (e.Name == "disconnected") disconnected.TrySetResult(); };
             try { await client.Call("players/play", new { player_id = "p" }, CancellationToken.None); check(false, "interrupted command is not replayed"); }
             catch (IOException) { check(true, "interrupted command is not replayed"); }
             await disconnected.Task.WaitAsync(TimeSpan.FromSeconds(2));

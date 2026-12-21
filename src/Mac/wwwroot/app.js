@@ -1978,11 +1978,12 @@ function renderCastTransport(statusChanged){
   const pending=pendingTransport;
   if(remote?.available){
     if(pending)$("status").textContent=(pending.playing?"Resuming on ":"Pausing on ")+castDevice+"…";
+    else if(remote.stalled)$("status").textContent="Playback stalled on "+castDevice+". Press Play to retry.";
     else if(statusChanged)$("status").textContent=(castPlaying?"Playing on ":"Paused on ")+castDevice;
   }
-  const seconds=pending?pending.seconds+(pending.playing?(performance.now()-pending.started)/1000:0):castSeconds;
-  if(!seekPreview)showPosition(seconds,remote?.duration??nowPlayingTrack()?.duration/1000);
-  updateTransport(pending?.playing??castPlaying);castButtons();
+  const seconds=pending?pending.seconds:castSeconds;
+  if(!seekPreview)showPosition(seconds,remote?.duration>0?remote.duration:nowPlayingTrack()?.duration/1000);
+  updateTransport(pending?false:castPlaying);castButtons();
 }
 function castMetadata(track){
   $("now").textContent=$("now").title=track?.title||(castDevice?"Queue is empty":"Ready to play");
@@ -2013,7 +2014,7 @@ function clearCastDevice(){
 function renderCast(state,started=false){
   if(!state.device){clearCastDevice();$("status").textContent="Casting ended";return;}
   const prior=remote,previous=nowPlayingTrack();
-  const statusChanged=started || !prior?.available || castTarget!==state.target || castPlaying!==state.playing;
+  const statusChanged=started || !prior?.available || prior?.stalled!==state.remote?.stalled || castTarget!==state.target || castPlaying!==state.playing;
   castDevice=state.device;castTarget=state.target;castIndex=state.index;castSeconds=state.seconds;
   castPlaying=state.playing;remote=state.remote;castVersion=state.queueVersion;
   if(state.songs)castTracks=state.songs;
@@ -2036,7 +2037,7 @@ function renderCast(state,started=false){
   renderCastTransport(statusChanged);setCastIcon();
 }
 let castPoll=0,assistantCommands;
-function watchCast(generation,delay=pendingTransport?250:remote?850:2000){
+function watchCast(generation,delay=pendingTransport?250:remote?300:2000){
   if(!castDevice || generation!==castGeneration)return;
   const poll=++castPoll,target=castTarget,instance=castInstance;
   const current=()=>poll===castPoll && generation===castGeneration && target===castTarget && instance===castInstance;
@@ -2067,13 +2068,14 @@ async function castControl(action,value=0,songs=null){
   if(assistant && (action==="pause" || action==="play")){
     const playing=action==="play";
     if(pendingTransport || !remote.available || playing===castPlaying || !playing && !remote.canPause)return;
-    pending=pendingTransport={playing,seconds:castSeconds,started:performance.now(),controller:new AbortController()};
+    pending=pendingTransport={playing,seconds:castSeconds,controller:new AbortController()};
+    const timeout=playing && remote.flowPlayer?25000:8000;
     pending.timer=setTimeout(()=>{
       if(!current() || pendingTransport!==pending)return;
       clearPendingTransport();renderCastTransport(true);
       $("status").textContent=castDevice+" didn’t confirm playback. Try again.";
       watchCast(generation,0);
-    },8000);
+    },timeout);
     renderCastTransport(false);watchCast(generation,250);
   }
   async function send(){
