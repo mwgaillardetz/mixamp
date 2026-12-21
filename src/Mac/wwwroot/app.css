@@ -138,6 +138,17 @@ input,select,textarea,dialog{color:var(--ink);background-color:var(--paper)}
 }
 #settingsContent section+section{margin-top:14px}
 #settingsContent h3{font-size:1.02rem;margin:0 0 6px 2px}
+#assistantStatus{font-weight:400;color:var(--muted);margin-inline-start:.5em}
+#assistantSettings label{grid-template-columns:minmax(7em,1fr) minmax(0,2fr);cursor:default}
+#assistantSettings input{min-width:0;padding:6px 8px;border:1px solid var(--line);border-radius:6px}
+#assistantSettings p{display:block;margin:0;padding-block:9px;line-height:1.45;color:var(--muted);font-size:.94rem}
+#assistantSettings .assistantActions{display:flex;flex-wrap:wrap;gap:6px;padding-block:9px}
+#assistantForget{margin-inline-start:auto}
+#assistantSave{font-weight:600}
+#menu.castMenu{width:min(310px,94vw);overflow-wrap:anywhere}
+#menu.castMenu .provider{margin:4px 0 2px;padding:8px 14px 4px;color:var(--muted);border-top:1px solid var(--line);font-weight:600;font-size:.9em}
+#menu.castMenu .activePlayer{background:var(--tint);color:var(--ink);opacity:1;font-weight:600}
+@container settings (max-width:24em){#assistantSettings label{grid-template-columns:minmax(0,1fr)}}
 .settingsGroup{border:1px solid var(--divider);border-radius:10px;background:var(--paper);padding-inline:12px}
 .settingsGroup>:not([hidden]){
   display:grid;grid-template-columns:minmax(0,1fr) minmax(0,49%);align-items:center;

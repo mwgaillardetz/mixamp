@@ -10,20 +10,14 @@ using Sharpcaster;
 using Sharpcaster.Models;
 using Sharpcaster.Models.Media;
 using Sharpcaster.Models.Queue;
-using Track = Mixamp.Core.Track;
 
 namespace Mixamp;
 
-sealed record CastChoice(string Id,string Name);
-sealed record CastSong(string Id,string Title,string Artist,string Album,string Format,string AlbumId = "", string Length = "", string ArtistId = "", string AlbumArtistDisplay = "")
-{
-    internal Track? SourceTrack { get; private init; }
-    public static CastSong From(Track t) => new(t.Id,t.Title,t.ArtistDisplay,t.Album,t.Parts.FirstOrDefault()?.Container ?? t.Format,t.AlbumId,t.Length,t.ArtistId,t.AlbumArtistDisplay) { SourceTrack=t };
-}
+sealed class CastSession() : CastRouter(new ChromecastProvider());
 
 // Only the selected receiver can read this session's unguessable media paths.
 // Authentication to Plex stays inside the desktop app.
-sealed class CastSession
+sealed class ChromecastProvider : ICastProvider
 {
     Dictionary<string,ChromecastReceiver> devices=[];
     ChromecastClient? client;
@@ -54,13 +48,14 @@ sealed class CastSession
 
     WebApplication? relay;
     public string? DeviceName { get; private set; }
+    public string? DeviceId { get; private set; }
     readonly SemaphoreSlim gate=new(1);
 
     public async Task<List<CastChoice>> Discover()
     {
         using var locator=new ChromecastLocator();
         var found=await locator.FindReceiversAsync();
-        var snapshot=found.ToDictionary(_=>Guid.NewGuid().ToString("N"),d=>d);
+        var snapshot=found.DistinctBy(d=>(d.DeviceUri,d.Port)).ToDictionary(d=>$"cast:{d.DeviceUri}:{d.Port}",d=>d);
         devices=snapshot;
         return snapshot.Select(d=>new CastChoice(d.Key,d.Value.Name)).OrderBy(d=>d.Name).ToList();
     }
@@ -70,12 +65,13 @@ sealed class CastSession
         "wav"=>"audio/wav","ogg" or "opus"=>"audio/ogg","webm"=>"audio/webm",_=>"application/octet-stream"
     };
 
-    public async Task Start(string deviceId,Plex api,Scope scope,IReadOnlyList<CastSong> songs,double startSeconds)
+    public async Task Start(string deviceId,Plex api,Scope scope,IReadOnlyList<CastSong> songs,double startSeconds,int startIndex,CancellationToken cancellation)
     {
+        if(startIndex!=0)songs=songs.Skip(startIndex).ToArray();
         if(!devices.TryGetValue(deviceId,out var device))throw new IOException("Choose the speaker again.");
         if(songs.Count==0 || songs.Any(s=>string.IsNullOrEmpty(s.Id)))throw new IOException("Choose a Plex track to cast.");
         if(!IPAddress.TryParse(device.DeviceUri.Host.Trim('[',']'),out var peer))throw new IOException("The speaker has no usable network address.");
-        using var handoff=new CancellationTokenSource();
+        using var handoff=CancellationTokenSource.CreateLinkedTokenSource(cancellation);
         lock(lifetime){starting?.Cancel();starting=handoff;}
         var ct=handoff.Token;
         await gate.WaitAsync();
@@ -135,6 +131,7 @@ sealed class CastSession
                 mediaSession=status.MediaSessionId;
             }
             queue=songs;
+            DeviceId=deviceId;
             DeviceName=device.Name;
         }
         catch(Exception error)
@@ -150,7 +147,7 @@ sealed class CastSession
         }
     }
 
-    public Task Control(string command)
+    public Task Control(string command,double value)
     {
         if(command=="stop")lock(lifetime){starting?.Cancel();}
         return Task.Run(()=>ControlReceiver(command));
@@ -186,7 +183,7 @@ sealed class CastSession
 
     async Task Close()
     {
-        var current=client;client=null;DeviceName=null;queue=[];
+        var current=client;client=null;DeviceId=null;DeviceName=null;queue=[];
         if(current!=null){
             current.Disconnected-=ReceiverDisconnected;
             try{if(mediaSession.HasValue && current.MediaStatus?.MediaSessionId==mediaSession)await current.MediaChannel.StopAsync().WaitAsync(TimeSpan.FromSeconds(2));}catch{}

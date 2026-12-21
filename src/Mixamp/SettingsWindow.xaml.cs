@@ -21,6 +21,7 @@ public partial class SettingsWindow : Window
 
     internal void ConfigurePlayback(Session vm)
     {
+        ConfigureAssistant(vm);
         const string custom = "Custom…";
         void Refresh()
         {
@@ -42,6 +43,67 @@ public partial class SettingsWindow : Window
             Refresh();
         };
         EditEq.Click += (_, _) => EditCustomEq(vm);
+    }
+
+    void ConfigureAssistant(Session vm)
+    {
+        AssistantUrl.Text = vm.AssistantUrl;
+        void Refresh()
+        {
+            SaveAssistant.Content = vm.AssistantEnabled ? "Save changes" : "Save and enable";
+            ForgetAssistant.IsEnabled = vm.HasAssistantLogin;
+            AssistantHint.Text = vm.AssistantEnabled
+                ? "Enabled. Leave the token blank to keep it for this server."
+                : vm.HasAssistantLogin ? "Couldn’t read saved settings. Enter the URL and token again." : "Disabled";
+        }
+        Refresh();
+        AssistantUrl.TextChanged += (_, _) =>
+        {
+            AssistantToken.Clear();
+            AssistantHint.Text = "Enter a token for this server, then save.";
+        };
+        AssistantToken.PasswordChanged += (_, _) => AssistantHint.Text = "Save to apply changes.";
+        async void Connect(object sender, RoutedEventArgs e)
+        {
+            bool save = sender == SaveAssistant;
+            AssistantUrl.IsEnabled = AssistantToken.IsEnabled = TestAssistant.IsEnabled =
+                SaveAssistant.IsEnabled = ForgetAssistant.IsEnabled = false;
+            AssistantHint.Text = "Checking connection…";
+            try
+            {
+                var login = vm.AssistantCredentials(AssistantUrl.Text.Trim(), AssistantToken.Password.Trim());
+                var count = await CastSession.TestAssistant(login.Url, login.Token);
+                if (!IsVisible) return;
+                if (save)
+                {
+                    vm.SaveAssistantLogin(login);
+                    AssistantToken.Clear();
+                    Refresh();
+                }
+                AssistantHint.Text = (save ? "Enabled. " : "Connection successful. ") +
+                    (count == 1 ? "1 player found." : $"{count} players found.");
+            }
+            catch (UnauthorizedAccessException) { AssistantHint.Text = "Music Assistant rejected the token. Create a new one and try again."; }
+            catch (Exception ex) { AssistantHint.Text = Session.Message(ex); }
+            finally
+            {
+                AssistantUrl.IsEnabled = AssistantToken.IsEnabled = TestAssistant.IsEnabled = SaveAssistant.IsEnabled = true;
+                ForgetAssistant.IsEnabled = vm.HasAssistantLogin;
+            }
+        }
+        TestAssistant.Click += Connect;
+        SaveAssistant.Click += Connect;
+        ForgetAssistant.Click += (_, _) =>
+        {
+            try
+            {
+                vm.SaveAssistantLogin(null);
+                AssistantUrl.Clear();
+                AssistantToken.Clear();
+                Refresh();
+            }
+            catch (Exception ex) { AssistantHint.Text = Session.Message(ex); }
+        };
     }
 
     void EditCustomEq(Session vm)

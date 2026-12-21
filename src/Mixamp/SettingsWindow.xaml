@@ -172,6 +172,28 @@
                 AutomationProperties.LabeledBy="{Binding ElementName=LengthLabel}"/>
      </Grid>
     </Border>
+    <TextBlock Style="{StaticResource Heading}" Text="Music Assistant"/>
+    <Border Style="{StaticResource Section}">
+     <StackPanel>
+      <TextBlock TextWrapping="Wrap" Text="Show Music Assistant players alongside Chromecast in the Cast menu."/>
+      <Label Target="{Binding ElementName=AssistantUrl}" Content="Server _URL"/>
+      <TextBox x:Name="AssistantUrl" AutomationProperties.Name="Music Assistant server URL" Padding="7,5"
+               Background="{DynamicResource Stripe}" Foreground="{DynamicResource Ink}" BorderBrush="{DynamicResource SearchLine}"/>
+      <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,4,0,6"
+                 Text="Example: http://musicassistant.local:8095. Use HTTP only on a trusted network."/>
+      <Label Target="{Binding ElementName=AssistantToken}" Content="Access _token"/>
+      <PasswordBox x:Name="AssistantToken" AutomationProperties.Name="Music Assistant access token" Padding="7,5"
+                   Background="{DynamicResource Stripe}" Foreground="{DynamicResource Ink}" BorderBrush="{DynamicResource SearchLine}"/>
+      <TextBlock TextWrapping="Wrap" Foreground="{DynamicResource Muted}" Margin="0,4,0,8"
+                 Text="In Music Assistant, open Profile → Long-lived access tokens → Create new token. Paste the token here."/>
+      <WrapPanel>
+       <Button x:Name="TestAssistant" Content="Test connection" Style="{DynamicResource Key}"/>
+       <Button x:Name="SaveAssistant" Content="Save and enable" Style="{DynamicResource Key}"/>
+       <Button x:Name="ForgetAssistant" Content="Disable and forget" Style="{DynamicResource Key}"/>
+      </WrapPanel>
+      <TextBlock x:Name="AssistantHint" TextWrapping="Wrap" Margin="0,6,0,2" AutomationProperties.LiveSetting="Polite"/>
+     </StackPanel>
+    </Border>
     <TextBlock Style="{StaticResource Heading}" Text="Library"/>
     <Border Style="{StaticResource Section}">
      <StackPanel>
@@ -196,7 +218,7 @@
   <Border Grid.Row="1" Background="{DynamicResource Paper}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="20,10">
    <DockPanel>
     <Button DockPanel.Dock="Right" Style="{DynamicResource Key}" IsDefault="True" IsCancel="True" Content="Done" MinWidth="90"/>
-    <TextBlock Text="Changes are saved automatically." TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{DynamicResource Muted}"/>
+    <TextBlock Text="Changes outside Music Assistant save automatically." TextWrapping="Wrap" VerticalAlignment="Center" Foreground="{DynamicResource Muted}"/>
    </DockPanel>
   </Border>
  </Grid>

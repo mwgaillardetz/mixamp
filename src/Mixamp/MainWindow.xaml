@@ -47,6 +47,7 @@
    <Setter Property="Visibility"><Setter.Value><MultiBinding Converter="{StaticResource PlayingMarker}">
     <Binding Path="Id"/><Binding Path="DataContext.PlayingTrackId" RelativeSource="{RelativeSource AncestorType=Window}"/>
     <Binding Path="DataContext.Playing" RelativeSource="{RelativeSource AncestorType=Window}"/>
+    <Binding/><Binding Path="DataContext.SpeakerQueueRow" RelativeSource="{RelativeSource AncestorType=Window}"/>
    </MultiBinding></Setter.Value></Setter>
    <Style.Triggers>
     <DataTrigger Binding="{Binding IsSelected,RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True"><Setter Property="Fill" Value="{DynamicResource SelectedMarker}"/></DataTrigger>
@@ -280,7 +281,7 @@
     <Slider Canvas.Left="330" Canvas.Top="219" Width="163" Style="{StaticResource SeekFader}" IsMoveToPointEnabled="True" IsEnabled="{Binding Seekable}" AutomationProperties.Name="Playback position" Minimum="{Binding Minimum}" Maximum="{Binding Maximum}" Value="{Binding Position,Mode=OneWay}" PreviewMouseLeftButtonUp="SeekRelease" PreviewKeyUp="SeekKeys"/>
     <Grid x:Name="LimeTone" Visibility="Collapsed" Canvas.Left="311" Canvas.Top="93" Width="193" Height="122" Background="#326702">
      <Grid.RowDefinitions><RowDefinition Height="30"/><RowDefinition/></Grid.RowDefinitions>
-     <DockPanel Margin="5,0"><TextBlock Text="Volume" Foreground="#E0FFA4" FontSize="11" VerticalAlignment="Center"/><Slider Margin="8,0" VerticalAlignment="Center" AutomationProperties.Name="Volume" Minimum="0" Maximum="1" Value="{Binding Volume}" Style="{StaticResource MetalFader}"/></DockPanel>
+     <DockPanel Margin="5,0"><TextBlock Text="Volume" Foreground="#E0FFA4" FontSize="11" VerticalAlignment="Center"/><Slider Margin="8,0" VerticalAlignment="Center" AutomationProperties.Name="Volume" Minimum="0" Maximum="1" Value="{Binding Volume}" IsEnabled="{Binding CanVolume}" Style="{StaticResource MetalFader}"/></DockPanel>
      <UniformGrid Grid.Row="1" Columns="3">
       <StackPanel><Slider x:Name="LimeBass" AutomationProperties.Name="Bass gain" Orientation="Vertical" Minimum="-6" Maximum="6" TickFrequency=".5" IsSnapToTickEnabled="True" Height="70" ValueChanged="LimeGainChanged"/><TextBlock HorizontalAlignment="Center" Foreground="#D8FF9D" FontSize="10" Text="Bass"/></StackPanel>
       <StackPanel><Slider x:Name="LimeMid" AutomationProperties.Name="Mid gain" Orientation="Vertical" Minimum="-6" Maximum="6" TickFrequency=".5" IsSnapToTickEnabled="True" Height="70" ValueChanged="LimeGainChanged"/><TextBlock HorizontalAlignment="Center" Foreground="#D8FF9D" FontSize="10" Text="Mid"/></StackPanel>
@@ -289,9 +290,17 @@
     </Grid>
     <Grid x:Name="LimeTracks" Visibility="Collapsed" Canvas.Left="311" Canvas.Top="93" Width="193" Height="122" Background="#295B02">
      <TextBlock Margin="3" Text="Queue empty" Foreground="#E9FFD5" FontSize="12"/>
-     <ListBox x:Name="LimeQueue" ItemsSource="{Binding PlayingQueue}" Background="#295B02" Foreground="White" BorderThickness="0" FontSize="11" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" MouseDoubleClick="PlayLimeQueue" AutomationProperties.Name="Playback queue">
+     <ListBox x:Name="LimeQueue" ItemsSource="{Binding PlayingQueue}" AlternationCount="2147483647" Background="#295B02" Foreground="White" BorderThickness="0" FontSize="11" HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled" MouseDoubleClick="PlayLimeQueue" AutomationProperties.Name="Playback queue">
       <ListBox.Style><Style TargetType="ListBox"><Style.Triggers><Trigger Property="HasItems" Value="False"><Setter Property="Visibility" Value="Collapsed"/></Trigger></Style.Triggers></Style></ListBox.Style>
-      <ListBox.ItemTemplate><DataTemplate><DockPanel><TextBlock Text="{Binding Length}" DockPanel.Dock="Right"/><Path Style="{StaticResource PlayingIcon}"/><Path Style="{StaticResource DownloadIcon}"/><TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis"/></DockPanel></DataTemplate></ListBox.ItemTemplate>
+      <ListBox.ItemTemplate><DataTemplate><DockPanel><TextBlock Text="{Binding Length}" DockPanel.Dock="Right"/>
+       <Path Style="{StaticResource PlayingIcon}">
+        <Path.Visibility><MultiBinding Converter="{StaticResource PlayingMarker}">
+         <Binding Path="(ItemsControl.AlternationIndex)" RelativeSource="{RelativeSource AncestorType=ListBoxItem}"/>
+         <Binding Path="DataContext.PlayingQueueIndex" RelativeSource="{RelativeSource AncestorType=Window}"/>
+         <Binding Path="DataContext.Playing" RelativeSource="{RelativeSource AncestorType=Window}"/>
+        </MultiBinding></Path.Visibility>
+       </Path>
+       <Path Style="{StaticResource DownloadIcon}"/><TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis"/></DockPanel></DataTemplate></ListBox.ItemTemplate>
      </ListBox>
     </Grid>
    </Canvas></Canvas></Grid></Viewbox>
@@ -403,7 +412,7 @@
     </Border>
     <StackPanel x:Name="VolumePanel" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
      <Path x:Name="VolumeGlyph" Data="M1,5 H4 L9,1 V15 L4,11 H1 Z M12,5 Q15,8 12,11 M15,2 Q21,8 15,14" Stroke="{DynamicResource Muted}" StrokeLineJoin="Round" StrokeThickness="1.4" VerticalAlignment="Center" Margin="0,0,6,0"/>
-     <Slider x:Name="VolumeBar" AutomationProperties.Name="Volume" ToolTip="{Binding Volume,StringFormat=Volume {0:P0}}" Width="82" Height="24" Maximum="1" SmallChange=".05" LargeChange=".1" IsMoveToPointEnabled="True" Value="{Binding Volume}"/>
+     <Slider x:Name="VolumeBar" AutomationProperties.Name="Volume" ToolTip="{Binding Volume,StringFormat=Volume {0:P0}}" Width="82" Height="24" Maximum="1" SmallChange=".05" LargeChange=".1" IsMoveToPointEnabled="True" Value="{Binding Volume}" IsEnabled="{Binding CanVolume}"/>
      <Menu x:Name="CastControls" Background="Transparent" Foreground="{DynamicResource Ink}" Margin="6,0,0,0" VerticalAlignment="Center" AutomationProperties.Name="Cast controls"><Menu.Resources><Style TargetType="MenuItem" BasedOn="{StaticResource PlayerMenuItem}"/></Menu.Resources></Menu>
     </StackPanel>
    </Grid></DockPanel>
@@ -650,7 +659,7 @@
     <local:TrackInspector x:Name="InspectorView"/>
    </Border>
     <GridSplitter x:Name="DetailsSplitter" Style="{StaticResource PaneSplitter}" Grid.Column="2" HorizontalAlignment="Left" VerticalAlignment="Stretch" Cursor="SizeWE" ToolTip="Drag to resize track details. Double-click or press Enter to reset." ResizeDirection="Columns" ResizeBehavior="PreviousAndCurrent" Visibility="{Binding Visibility,ElementName=Inspector}" AutomationProperties.Name="Resize track details pane"/>
-   <DockPanel Grid.Column="2" x:Name="DockedQueue" Width="195" Background="{DynamicResource Side}" Visibility="Collapsed"><TextBlock DockPanel.Dock="Top" Text="Up Next" FontWeight="SemiBold" Margin="10"/><ListBox ItemsSource="{Binding Queue}" DisplayMemberPath="Title" Background="{DynamicResource Paper}" Foreground="{DynamicResource Ink}"/></DockPanel>
+   <DockPanel Grid.Column="2" x:Name="DockedQueue" Width="195" Background="{DynamicResource Side}" Visibility="Collapsed"><TextBlock DockPanel.Dock="Top" Text="Up Next" FontWeight="SemiBold" Margin="10"/><ListBox ItemsSource="{Binding PlayingQueue}" DisplayMemberPath="Title" MouseDoubleClick="PlayLimeQueue" AutomationProperties.Name="Up Next" Background="{DynamicResource Paper}" Foreground="{DynamicResource Ink}"/></DockPanel>
   </Grid>
  </DockPanel>
  <Border Background="{DynamicResource Canvas}" Visibility="{Binding IsInitializing,Converter={StaticResource VisibleWhenTrue}}" Padding="32">

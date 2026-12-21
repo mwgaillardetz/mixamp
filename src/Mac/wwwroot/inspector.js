@@ -197,6 +197,7 @@ function createInspector(){
     $("detailAdd").disabled=!t.id;
     favorite.disabled=true;showFavorite(false);
     showFacts(view);
+    if(!t.id && t===nowPlayingTrack())showArt(view,remote?.artwork);
     if(!t.id || t.navStation)return;
     if(isNav(t) && t.thumb)showArt(view,navMedia("cover",t.thumb));
     call("inspectorInfo",view.params,signal).then(info=>{

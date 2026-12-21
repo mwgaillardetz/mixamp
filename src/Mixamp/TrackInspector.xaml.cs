@@ -319,8 +319,18 @@ public partial class TrackInspector : UserControl
     void AddToQueue(object sender, RoutedEventArgs e)
     {
         if (track == null) return;
-        vm.Queue.Add(track);
-        vm.Status = ReferenceEquals(vm.PlayingQueue, vm.Queue) ? "Added to queue." : "Added to the queue on this computer.";
+        QueueTrack(track,false);
+    }
+
+    async void QueueTrack(Track item, bool next)
+    {
+        try
+        {
+            await vm.QueueTracks([item],next);
+            vm.Status = next ? "Added to play next." : vm.OnAssistant || ReferenceEquals(vm.PlayingQueue, vm.Queue)
+                ? "Added to queue." : "Added to the queue on this computer.";
+        }
+        catch(Exception ex){vm.Status=Session.Message(ex);}
     }
 
     void MoreActions(object sender, RoutedEventArgs e)
@@ -335,12 +345,8 @@ public partial class TrackInspector : UserControl
             option.Click += (_, _) => { if (selection?.Id == item.Id) action(); };
             menu.Items.Add(option);
         }
-        if (ReferenceEquals(vm.PlayingQueue, vm.Queue))
-            Add("Play next", () =>
-            {
-                vm.Queue.Insert(Math.Clamp(vm.PlayingQueueIndex + 1, 0, vm.Queue.Count), item);
-                vm.Status = "Added to play next.";
-            });
+        if (vm.OnAssistant || ReferenceEquals(vm.PlayingQueue, vm.Queue))
+            Add("Play next", () => QueueTrack(item,true));
         if (AlbumCredit.Tag != null) Add("Open album", () => OpenCredit(AlbumCredit, new RoutedEventArgs()));
         if (item.Guid != "nav-radio") Add("Show lyrics", () => { LyricsTab.IsChecked = true; LyricsTab.Focus(); });
         if (api == vm.Api && scope == vm.Scope && vm.CanFixMatch(item))
