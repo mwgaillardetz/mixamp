@@ -2,7 +2,6 @@ using System.Net;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json.Nodes;
-using System.Collections.Concurrent;
 using Mixamp.Core;
 
 public static class AssistantClientChecks
@@ -193,34 +192,29 @@ public static class AssistantClientChecks
         listener.Prefixes.Add($"http://127.0.0.1:{port}/");
         listener.Start();
         int number = 0;
-        var sockets = new ConcurrentBag<WebSocket>();
         using var stopping = new CancellationTokenSource();
         var server = Task.Run(async () =>
         {
             bool valid = true;
-            while (true)
+            while (!stopping.IsCancellationRequested)
             {
                 HttpListenerContext context;
-                try { context = await listener.GetContextAsync(); }
-                catch (HttpListenerException) when (stopping.IsCancellationRequested) { break; }
-                catch (ObjectDisposedException) when (stopping.IsCancellationRequested) { break; }
+                try { context = await listener.GetContextAsync().WaitAsync(stopping.Token); }
+                catch (OperationCanceledException) when (stopping.IsCancellationRequested) { break; }
                 int n = Interlocked.Increment(ref number);
-                var socket = (await context.AcceptWebSocketAsync(null)).WebSocket;
-                sockets.Add(socket);
-                try { valid &= await handler(socket, n, context.Request.Url?.AbsolutePath ?? ""); }
-                finally
+                // Only this loop owns the accepted socket. Closing the listener or
+                // aborting from the client teardown can race HTTP.sys socket shutdown.
+                using var socket = (await context.AcceptWebSocketAsync(null)).WebSocket;
+                valid &= await handler(socket, n, context.Request.Url?.AbsolutePath ?? "");
+                if (socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
                 {
-                    if (socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
+                    try
                     {
-                        try
-                        {
-                            using var closeTimeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(250));
-                            await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "", closeTimeout.Token);
-                        }
-                        catch (OperationCanceledException) { socket.Abort(); }
-                        catch (WebSocketException) { socket.Abort(); }
+                        using var closeTimeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(250));
+                        await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", closeTimeout.Token);
                     }
-                    socket.Dispose();
+                    catch (OperationCanceledException) { socket.Abort(); }
+                    catch (WebSocketException) { socket.Abort(); }
                 }
             }
             return valid;
@@ -229,12 +223,7 @@ public static class AssistantClientChecks
         bool serverResult;
         try { await clientChecks($"http://127.0.0.1:{port}{basePath}"); }
         catch (Exception ex) { clientFailure = ex; }
-        finally
-        {
-            stopping.Cancel();
-            listener.Close();
-            foreach (var socket in sockets) socket.Abort();
-        }
+        finally { stopping.Cancel(); }
         try { serverResult = await server.WaitAsync(TimeSpan.FromSeconds(3)); }
         catch (Exception serverFailure)
         {
