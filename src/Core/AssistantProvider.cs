@@ -193,7 +193,7 @@ public sealed class AssistantProvider : ICastProvider, IDisposable
         // Conversely, don't undo a new resume with its old paused queue.
         bool playing = active && (output switch {
             "paused" or "idle" => false,
-            "playing" => queueState is not ("paused" or "idle") || RecentResume(resumed),
+            "playing" => queueState is not ("paused" or "idle") || !restartableFlow && RecentResume(resumed),
             _ => queueState == "playing"
         });
         var updated = AssistantClient.Seconds(q["elapsed_time_last_updated"]);
@@ -205,8 +205,14 @@ public sealed class AssistantProvider : ICastProvider, IDisposable
             seconds += Math.Clamp(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()/1000d - updated.Value, 0, 60);
         var next = new Snapshot(p.Str("player_id"), Name(p), scope, known, songs, itemIds, index, state, playing,
             seconds, Stopwatch.GetTimestamp(), active, output, elapsed, resumed);
-        return state.FlowPlayer && playing && queueState == "playing" && elapsed != null
-            ? ReadFlow(next, prior, elapsed.Value, updated, AssistantClient.Seconds(q["resume_pos"])) : next;
+        if (!restartableFlow || elapsed is not {} offset) return next;
+        var resume = AssistantClient.Seconds(q["resume_pos"]);
+        // A group without native pause can stop its stream while its members
+        // keep reporting "playing". Preserve MA's saved position across those
+        // echoes, just as we do after an explicit pause acknowledgement.
+        if (queueState is "idle" or "paused" && resume is > 0 && Math.Abs(resume.Value - offset) < 1)
+            return next with { Flow = new(offset, updated, next.Timestamp, (int)resume.Value) };
+        return playing && queueState == "playing" ? ReadFlow(next, prior, offset, updated, resume) : next;
     }
 
     static Snapshot ReadFlow(Snapshot next, Snapshot? prior, double elapsed, double? updated, double? resume)
@@ -278,8 +284,7 @@ public sealed class AssistantProvider : ICastProvider, IDisposable
         await update.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            await Player(id, ct).ConfigureAwait(false);
-            await Queue(id, ct).ConfigureAwait(false);
+            await Task.WhenAll(Player(id, ct), Queue(id, ct)).ConfigureAwait(false);
             // REPLACE starts index zero immediately. Stage without playing instead so
             // a duplicate selected by position doesn't briefly play the wrong song.
             await client.Call("player_queues/clear", new { queue_id = id }, ct).ConfigureAwait(false);
@@ -292,35 +297,60 @@ public sealed class AssistantProvider : ICastProvider, IDisposable
             var seek = items[startIndex].Duration > startSeconds ? (int)Math.Max(0,startSeconds) : 0;
             try
             {
-                await client.Call("player_queues/play_index",
-                    new { queue_id = id, index = ids[startIndex], seek_position = seek }, ct).ConfigureAwait(false);
+                using var command = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                var response = client.Call("player_queues/play_index",
+                    new { queue_id = id, index = ids[startIndex], seek_position = seek }, command.Token);
+                // Observe failures even when a confirmed queue transition lets us leave
+                // before the transport reply. Never resend a pending play_index.
+                _ = response.ContinueWith(t => { _ = t.Exception; }, CancellationToken.None,
+                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                // Fast replies keep the ordinary single confirmation read. A slow
+                // stream-open acknowledgement must not delay a fresh exact match.
+                if (!response.IsCompleted)
+                    await Task.WhenAny(response, Task.Delay(100, ct)).ConfigureAwait(false);
                 var timer = Stopwatch.StartNew();
-                while (timer.Elapsed < TimeSpan.FromSeconds(15))
+                try
                 {
-                    var q = await Queue(id, ct).ConfigureAwait(false);
-                    var itemId = q["current_item"]?.Str("queue_item_id");
-                    if (Flag(q,"active") && q.Str("state") == "playing" && itemId != null)
+                    while (timer.Elapsed < TimeSpan.FromSeconds(15))
                     {
-                        // MA may automatically skip a track that fails to load.
-                        if (itemId != ids[startIndex] || q.Num("current_index") != startIndex)
-                            throw new IOException("Music Assistant could not play the selected track.");
-                        var player = await Player(id, ct).ConfigureAwait(false);
                         ct.ThrowIfCancellationRequested();
-                        var previous = current;
-                        current = Read(player, q, scope, known, songs.ToArray(), ids);
-                        if (previous != null && previous.Id != id)
+                        if (response.IsCompleted) await response.ConfigureAwait(false);
+                        var q = await Queue(id, ct).ConfigureAwait(false);
+                        var itemId = q["current_item"]?.Str("queue_item_id");
+                        if (Flag(q,"active") && q.Str("state") == "playing" && itemId != null)
                         {
-                            using var cleanup = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                            cleanup.CancelAfter(TimeSpan.FromSeconds(2));
-                            try { await Stop(previous.Id, cleanup.Token).ConfigureAwait(false); }
-                            catch (Exception) when (!ct.IsCancellationRequested) { /* New player is already playing. */ }
+                            // MA may automatically skip a track that fails to load.
+                            if (itemId != ids[startIndex] || q["current_index"] == null ||
+                                q.Num("current_index") != startIndex)
+                                throw new IOException("Music Assistant could not play the selected track.");
+                            var player = await Player(id, ct).ConfigureAwait(false);
+                            ct.ThrowIfCancellationRequested();
+                            if (response.IsCompleted) await response.ConfigureAwait(false);
+                            var next = Read(player, q, scope, known, songs.ToArray(), ids);
+                            // Before an ACK, queue state alone is insufficient: the
+                            // output may still be opening or playing another source.
+                            if (client.Connected && next.Playing &&
+                                (response.IsCompletedSuccessfully ||
+                                    AssistantClient.PlayerState(player, id) == "playing"))
+                            {
+                                var previous = current;
+                                current = next;
+                                if (previous != null && previous.Id != id)
+                                {
+                                    using var cleanup = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                                    cleanup.CancelAfter(TimeSpan.FromSeconds(2));
+                                    try { await Stop(previous.Id, cleanup.Token).ConfigureAwait(false); }
+                                    catch (Exception) when (!ct.IsCancellationRequested) { /* New player is already playing. */ }
+                                }
+                                Wake();
+                                return;
+                            }
                         }
-                        Wake();
-                        return;
+                        await Task.Delay(250, ct).ConfigureAwait(false);
                     }
-                    await Task.Delay(250, ct).ConfigureAwait(false);
+                    throw new IOException("Music Assistant did not confirm playback. Check the selected player.");
                 }
-                throw new IOException("Music Assistant did not confirm playback. Check the selected player.");
+                finally { command.Cancel(); }
             }
             catch
             {
@@ -378,6 +408,12 @@ public sealed class AssistantProvider : ICastProvider, IDisposable
             wait.Confirmed.TrySetResult();
     }
 
+    internal void InterruptTransport(string? device)
+    {
+        if (pending is {} wait && "ma:" + wait.Id == device)
+            wait.Confirmed.TrySetCanceled();
+    }
+
     // A speaker may report the new state well before the command reply. Once
     // the transition is confirmed, release the controls instead of queueing
     // subsequent clicks behind a missing acknowledgement. Never resend.
@@ -401,6 +437,7 @@ public sealed class AssistantProvider : ICastProvider, IDisposable
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
+            if (confirmed.Task.IsCanceled) throw;
             if (!confirmed.Task.IsCompleted)
                 throw new TimeoutException("Music Assistant did not confirm playback. Check the player.");
         }
@@ -530,7 +567,8 @@ public sealed class AssistantProvider : ICastProvider, IDisposable
         if (s.State.FlowPlayer && playing) return s; // require a moving queue on readback
         if (playing == s.Playing && !player && (playing || e.Seconds == null)) return s;
         return s with {
-            Playing = playing, Output = player ? e.State : s.Output, Flow = null,
+            Playing = playing, Output = player ? e.State : s.Output,
+            Flow = !playing && s.Flow?.Parked != null ? s.Flow : null,
             State = s.State with { Stalled = false },
             Seconds = e.Seconds ?? s.Position, QueueSeconds = e.Seconds ?? s.QueueSeconds,
             Timestamp = Stopwatch.GetTimestamp(),

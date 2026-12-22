@@ -2068,6 +2068,8 @@ async function castControl(action,value=0,songs=null){
   const target=castTarget,instance=castInstance,assistant=!!remote;
   const generation=assistant?castGeneration:++castGeneration;
   const current=()=>generation===castGeneration && target===castTarget && instance===castInstance;
+  // Let an exit reach the router without waiting for a slow play/pause HTTP reply.
+  if(assistant && (action==="stop" || action==="disconnect"))clearPendingTransport();
   let pending;
   if(assistant && (action==="pause" || action==="play")){
     const playing=action==="play";

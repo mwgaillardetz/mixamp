@@ -19,6 +19,8 @@ static class AssistantPlaybackChecks
         var scope = new Scope("user","server","2");
         var song = new CastSong("12","Song","Artist","Album","flac",Duration:180,Number:1);
         CastSong[] songs = [song, song with { Id = "13", Title = "Other" }, song];
+        await GroupTransportChecks(check, plex, scope, songs);
+        await HandoffChecks(check, plex, scope, songs);
         check(!router.AssistantEnabled && (await router.Discover()).Single().Provider == "Chromecast",
             "Music Assistant disabled by default; Chromecast discovery unchanged");
         await router.Start("cast",plex,scope,songs,4);
@@ -305,6 +307,129 @@ static class AssistantPlaybackChecks
         check(client.Disposed && client.Commands.Last() != "player_queues/stop", "App exit leaves Music Assistant playing");
     }
 
+    static async Task HandoffChecks(Action<bool,string> check, Plex plex, Scope scope, CastSong[] songs)
+    {
+        var parallel = new Server { StallPlayerRead = true };
+        using (var provider = new AssistantProvider(parallel))
+        {
+            var start = provider.Start("ma:speaker", plex, scope, songs, 0, 2, CancellationToken.None);
+            await parallel.ReadStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            await parallel.QueueRead.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            check(!start.IsCompleted && !parallel.Commands.Contains("player_queues/clear"),
+                "Independent queue validation runs during blocked player validation without mutating the queue");
+            parallel.ReleaseRead.SetResult();
+            await start.WaitAsync(TimeSpan.FromSeconds(2));
+            check(await parallel.ConfirmationReads.Task.WaitAsync(TimeSpan.FromSeconds(2)) == 2,
+                "Fast play_index acknowledgement requires only preflight and confirmation queue reads");
+        }
+        var delayed = new Server { HoldStart = true, PlayerState = "playing" };
+        using (var provider = new AssistantProvider(delayed))
+        {
+            await provider.Start("ma:speaker", plex, scope, songs, 17, 2, CancellationToken.None)
+                .WaitAsync(TimeSpan.FromSeconds(2));
+            check(provider.Playing && provider.CurrentIndex == 2 && provider.Position is >= 17 and < 19
+                && delayed.LastIndex == "id-2" && !delayed.StartReply.Task.IsCompleted
+                && delayed.Commands.Count(x => x == "player_queues/play_index") == 1,
+                "Fresh exact duplicate occurrence confirms start before a blocked play_index reply without resending");
+        }
+        foreach (var mismatch in new[] { "idle", "source" })
+        {
+            var server = new Server { HoldStart = true, StartMismatch = mismatch, PlayerState = "playing" };
+            using var provider = new AssistantProvider(server);
+            var start = provider.Start("ma:speaker", plex, scope, songs, 0, 2, CancellationToken.None);
+            await server.ConfirmationReads.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            await Task.WhenAny(start, server.NextConfirmationRead.Task).WaitAsync(TimeSpan.FromSeconds(2));
+            check(!start.IsCompleted && provider.DeviceId == null,
+                $"Exact queue match with {mismatch} output cannot confirm a pending start");
+            server.StartMismatch = null;
+            await start.WaitAsync(TimeSpan.FromSeconds(2));
+            check(provider.Playing && !server.StartReply.Task.IsCompleted,
+                $"Transient {mismatch} output waits for a fresh playing player without resending");
+        }
+        foreach (var mismatch in new[] { "item", "index", "missing_index", "error", "cancel" })
+        {
+            var server = new Server { HoldStart = true, StartMismatch = mismatch };
+            using var provider = new AssistantProvider(server);
+            using var cancellation = new CancellationTokenSource();
+            var start = provider.Start("ma:speaker", plex, scope, songs, 0,
+                mismatch == "missing_index" ? 0 : 2, cancellation.Token);
+            await server.StartIssued.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            if (mismatch == "cancel")
+            {
+                await server.PostStartRead.Task.WaitAsync(TimeSpan.FromSeconds(2));
+                cancellation.Cancel();
+            }
+            bool rejected = false;
+            try { await start.WaitAsync(TimeSpan.FromSeconds(2)); }
+            catch (IOException) { rejected = mismatch != "cancel"; }
+            catch (OperationCanceledException) { rejected = mismatch == "cancel"; }
+            check(rejected && provider.DeviceId == null &&
+                server.Commands.Count(x => x == "player_queues/play_index") == 1,
+                $"Blocked start fails closed for {mismatch} without committing or duplicating playback");
+        }
+    }
+
+    static async Task GroupTransportChecks(Action<bool,string> check, Plex plex, Scope scope, CastSong[] songs)
+    {
+        using var router = new CastRouter(new Receiver());
+        var client = new Server { HomeAssistant = true, Provider = "universal_group", PlayerState = "playing" };
+        router.SetAssistant(client);
+        await router.Start("ma:group",plex,scope,songs,0);
+        // Observed on a Universal Group whose two members retained stale playback states.
+        client.PlayerState = client.QueueState = "idle";
+        client.Seconds = 25.19;
+        client.ResumePosition = 25;
+        await router.Control("repeat",0);
+        check(!router.Playing && router.Position == 25.19 && router.Remote is { FlowPlayer: true, Available: true },
+            "An idle group keeps the server's saved queue position and remains controllable");
+        client.PlayerState = "playing";
+        await router.Control("repeat",0);
+        check(!router.Playing && router.Position == 25.19,
+            "A stale playing output cannot override the idle flow queue");
+        client.QueueState = "playing";
+        await router.Control("repeat",0);
+        check(!router.Playing && router.Position == 25.19,
+            "A repeated playing state at the saved offset does not restart the group clock");
+        client.QueueState = null;
+        await router.Control("play");
+        check(client.LastOffset == 25 && !router.Playing, "Play resumes the saved group item without trusting its seek echo");
+        client.Seconds = 26.5;
+        client.Notify("queue_time_updated","group",seconds:26.5);
+        await Until(() => router.Playing);
+        await router.Control("pause");
+        client.HoldRestart = true;
+        var resume = router.Control("play");
+        await client.RestartStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        try
+        {
+            await router.Control("stop").WaitAsync(TimeSpan.FromSeconds(2));
+            try { await resume; } catch (OperationCanceledException) { }
+            check(resume.IsCanceled && router.DeviceId == null &&
+                client.Commands.Count(x => x == "player_queues/stop") == 1,
+                "Stop releases a group even while its stream restart is waiting for acknowledgement");
+        }
+        finally { client.ReleaseRestart.TrySetResult(null); }
+
+        foreach (var exit in new[] {"stop","disconnect"})
+        {
+            using var slow = new CastRouter(new Receiver());
+            var server = new Server { DelayPause = true };
+            slow.SetAssistant(server);
+            await slow.Start("ma:group",plex,scope,songs,0);
+            var pause = slow.Control("pause");
+            await server.PauseStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            try
+            {
+                await slow.Control(exit).WaitAsync(TimeSpan.FromSeconds(2));
+                try { await pause; } catch (OperationCanceledException) { }
+                check(pause.IsCanceled && slow.DeviceName == null &&
+                    server.Commands.Count(x => x == "player_queues/stop") == (exit == "stop" ? 1 : 0),
+                    $"{exit} interrupts a blocked pause without replaying it or stopping an unrelated queue");
+            }
+            finally { server.ReleasePause.TrySetResult(null); }
+        }
+    }
+
     sealed class Receiver : ICastProvider
     {
         public string? DeviceId { get; private set; }
@@ -339,6 +464,14 @@ static class AssistantPlaybackChecks
         public readonly List<string> Items = [];
         public readonly List<string> Options = [];
         public bool SkipSelected;
+        public bool HoldStart;
+        public string? StartMismatch;
+        public readonly TaskCompletionSource StartIssued = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource QueueRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource PostStartRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource<int> ConfirmationReads = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource NextConfirmationRead = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource<JsonNode?> StartReply = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public volatile bool Unavailable;
         public bool DelayNextLookup;
         public volatile string? PlayerState;
@@ -382,11 +515,12 @@ static class AssistantPlaybackChecks
         {
             var player = JsonSerializer.SerializeToNode(new {
                 provider = Provider ?? (HomeAssistant ? "hass_players--test" : "test"),
-                playback_state = PlayerState, active_source = Source ?? id,
+                playback_state = StartIssued.Task.IsCompleted && StartMismatch == "idle" ? "idle" : PlayerState,
+                active_source = StartIssued.Task.IsCompleted && StartMismatch == "source" ? "other-source" : Source ?? id,
                 player_id = id, available = !Unavailable && id != "offline", name = id == "offline" ? "Offline" : id,
                 type = id == "group" ? "group" : id == "internal" ? "protocol" : "player",
                 hide_in_ui = id == "hidden", enabled = id != "disabled",
-                supported_features = id == "group" ? new[] {"play_media","pause","volume_set","volume_mute"} :
+                supported_features = id == "group" && !HomeAssistant ? new[] {"play_media","pause","volume_set","volume_mute"} :
                     NativePause ? new[] {"play_media","pause"} : new[] {"play_media"},
                 output_protocols = new[] { new { available = true } }, volume_level = volume, volume_muted = muted
             })!.AsObject();
@@ -426,6 +560,8 @@ static class AssistantPlaybackChecks
                     case "music/search": result = new { tracks = new[] { Track("/library/metadata/12"), Track("/library/metadata/13") } }; break;
                     case "players/all": result = new[] {"group","speaker","hidden","internal","disabled","offline"}.Select(Player).ToArray(); break;
                     case "players/get":
+                        if (StartIssued.Task.IsCompleted)
+                            ConfirmationReads.TrySetResult(Commands.Count(x => x == "player_queues/get"));
                         if (StallPlayerRead)
                         {
                             StallPlayerRead = false;
@@ -456,12 +592,18 @@ static class AssistantPlaybackChecks
                             return DelayedItems(JsonSerializer.SerializeToNode(result), ct);
                         }
                         break;
-                    case "player_queues/get": result = new {
-                        queue_id = a.Str("queue_id"), active = true, state = QueueState ?? (playing ? "playing" : "paused"),
+                    case "player_queues/get":
+                        QueueRead.TrySetResult();
+                        if (ConfirmationReads.Task.IsCompleted) NextConfirmationRead.TrySetResult();
+                        if (StartIssued.Task.IsCompleted) PostStartRead.TrySetResult();
+                        result = new {
+                        queue_id = a.Str("queue_id"), active = true,
+                        state = StartMismatch == "cancel" ? "paused" : QueueState ?? (playing ? "playing" : "paused"),
                         flow_mode = HomeAssistant && !HoldRestart, resume_pos = HomeAssistant ? ResumePosition : 0,
                         elapsed_time_last_updated = HomeAssistant ? DateTimeOffset.UtcNow.ToUnixTimeSeconds() + ClockOffset : 0,
-                        elapsed_time = seconds, current_index = at, items = Items.Count,
-                        current_item = Items.Count > 0 ? Item(Items[at],at) : null,
+                        elapsed_time = seconds, current_index = StartMismatch == "missing_index" ? (int?)null :
+                            StartMismatch == "index" ? 0 : at, items = Items.Count,
+                        current_item = Items.Count > 0 ? Item(Items[at], StartMismatch == "item" ? 0 : at) : null,
                         shuffle_enabled = shuffle, repeat_mode = repeat
                     }; break;
                     case "player_queues/play_index":
@@ -469,6 +611,11 @@ static class AssistantPlaybackChecks
                         LastIndex = a.Str("index");
                         at = SkipSelected ? 1 : int.Parse(LastIndex[3..]);
                         seconds = LastOffset = (int)a.Num("seek_position"); playing = true;
+                        StartIssued.TrySetResult();
+                        if (HoldStart)
+                            return StartMismatch == "error"
+                                ? Task.FromException<JsonNode?>(new IOException("Rejected play_index"))
+                                : StartReply.Task.WaitAsync(ct);
                         if (HoldRestart)
                         {
                             RestartStarted.TrySetResult();

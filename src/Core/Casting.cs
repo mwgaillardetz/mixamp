@@ -153,7 +153,13 @@ public class CastRouter : IDisposable
     {
         var source = active;
         var device = source.DeviceId;
-        if (command is "stop" or "disconnect") lock (lifetime) pending?.Cancel();
+        if (command is "stop" or "disconnect")
+        {
+            lock (lifetime) pending?.Cancel();
+            // Don't queue a user's exit behind a slow play/pause confirmation.
+            // The actual exit still runs under the gate, against the same route.
+            if (source is AssistantProvider ma) ma.InterruptTransport(device);
+        }
         await gate.WaitAsync().ConfigureAwait(false);
         try
         {

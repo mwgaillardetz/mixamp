@@ -12,11 +12,41 @@ public static class AssistantClientChecks
     public static async Task Run(Action<bool, string> check)
     {
         await SuccessAndEvents(check);
+        await LatePlaybackReply(check);
         await InvalidAuthDoesNotRetry(check);
         await CommandRejection(check);
         await Unavailable(check);
         await InterruptThenReconnectWithoutReplay(check);
         await UrlValidation(check);
+    }
+
+    private static async Task LatePlaybackReply(Action<bool, string> check)
+    {
+        var received = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await WithServer(async (ws, _, _) =>
+        {
+            await Hello(ws);
+            var auth = await ReadObject(ws);
+            await Result(ws, auth["message_id"]!.ToString(), new JsonObject { ["authenticated"] = true });
+            var play = await ReadObject(ws);
+            received.TrySetResult();
+            var stop = await ReadObject(ws);
+            await Result(ws, play["message_id"]!.ToString(), new JsonObject { ["state"] = "playing" });
+            await Result(ws, stop["message_id"]!.ToString(), new JsonObject { ["state"] = "idle" });
+            return play["command"]?.ToString() == "player_queues/play_index" &&
+                stop["command"]?.ToString() == "player_queues/stop";
+        }, async url =>
+        {
+            using var client = new AssistantClient(url, Token);
+            using var waiting = new CancellationTokenSource();
+            var play = client.Call("player_queues/play_index", new { queue_id = "group", index = "item" }, waiting.Token);
+            await received.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            waiting.Cancel();
+            try { await play; } catch (OperationCanceledException) { }
+            var stop = await client.Call("player_queues/stop", new { queue_id = "group" }, CancellationToken.None);
+            check(play.IsCanceled && stop?["state"]?.ToString() == "idle",
+                "A late start reply cannot satisfy the next control on the same connection");
+        }, check, "Cancelling a playback wait allows Stop without reconnecting or replaying");
     }
 
     private static async Task CommandRejection(Action<bool, string> check)
