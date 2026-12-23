@@ -3,10 +3,16 @@
 # Mixamp
 
 A music player for Plex, Navidrome, and local audio files, inspired by classic iTunes and Winamp.
-<img width="1162" height="703" alt="image" src="https://github.com/user-attachments/assets/15b562cb-871a-4606-a30d-c321128d4846" />
-
 
 [Download Mixamp for Windows or Mac](https://github.com/mwgaillardetz/mixamp/releases/latest)
+
+**Windows · Clicktunes Dark**
+
+![Mixamp on Windows playing Clean Slate in the Clicktunes Dark theme](docs/screenshots/windows-clicktunes-dark.png)
+
+**macOS · Clicktunes Light**
+
+![Mixamp on macOS showing the song library in the light Clicktunes theme](docs/screenshots/macos-clicktunes-light.png)
 
 On Windows 11, run `Mixamp-win-x64.msi`. The installer supports upgrades and uninstalling through Windows Settings. A portable ZIP is also available: extract it completely and open `Mixamp.exe`. On macOS 14 or newer, unzip the download and open `Mixamp.app`. Pick `mac-silicon` for an M-series Mac or `mac-intel` for an Intel Mac.
 
