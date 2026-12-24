@@ -8,11 +8,11 @@ A music player for Plex, Navidrome, and local audio files, inspired by classic i
 
 **Windows · Clicktunes Dark**
 
-![Mixamp on Windows in Clicktunes Dark, with the visualizer active and album artwork in the Track details pane](docs/screenshots/windows-clicktunes-dark.png)
+![Mixamp on Windows in Clicktunes Dark, with the visualizer active and album artwork in the Track details pane](docs/screenshots/windows-clicktunes-dark-visualizer.png)
 
 **macOS · Clicktunes Light**
 
-![Mixamp on macOS in Clicktunes Light, with the visualizer active and album artwork in the Track details pane](docs/screenshots/macos-clicktunes-light.png)
+![Mixamp on macOS in Clicktunes Light, with the visualizer active and album artwork in the Track details pane](docs/screenshots/macos-clicktunes-light-visualizer.png)
 
 On Windows 11, run `Mixamp-win-x64.msi`. The installer supports upgrades and uninstalling through Windows Settings. A portable ZIP is also available: extract it completely and open `Mixamp.exe`. On macOS 14 or newer, unzip the download and open `Mixamp.app`. Pick `mac-silicon` for an M-series Mac or `mac-intel` for an Intel Mac.
 
