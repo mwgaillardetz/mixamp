@@ -60,7 +60,7 @@ function popup(entries,x,y,trigger=null){
     menu.append(b);
   }
   menu.hidden=false;menu.style.left=Math.max(2,Math.min(x,innerWidth-menu.offsetWidth-4))+"px";
-  menu.style.top=Math.max(2,Math.min(y,innerHeight-menu.offsetHeight-4))+"px";menu.querySelector("button:enabled")?.focus({preventScroll:true});
+  menu.style.top=Math.max(titleBarHeight+2,Math.min(y,innerHeight-menu.offsetHeight-4))+"px";menu.querySelector("button:enabled")?.focus({preventScroll:true});
 }
 document.addEventListener("pointerdown",e=>{if(!menu.hidden&&!menu.contains(e.target))closePopup();});
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!menu.hidden){e.preventDefault();closePopup(true);}});
@@ -275,6 +275,7 @@ const limeBandInputs=["Bass","Mid","Treble"].map(name=>{
   label.append(slider,name);$("limeBands").append(label);return slider;
 });
 $("limePreset").onclick=e=>{const r=e.currentTarget.getBoundingClientRect();popup(toolEntries.get("eq")(),r.left,r.bottom);};
+let titleBarHeight=0;
 const reducedGlass=matchMedia("(prefers-reduced-transparency: reduce), (forced-colors: active)");
 const playbackGroups=[...document.querySelectorAll("header .transport,header .deck,header .volume")];
 function layoutPlaybackGlass(){
@@ -2921,6 +2922,12 @@ function installNativeMenus(){
       return;
     }
     if(msg.startsWith("import-progress:")){$("status").textContent=msg.slice("import-progress:".length);return;}
+    if(msg.startsWith("titlebar-height:")){
+      titleBarHeight=Number(msg.slice("titlebar-height:".length));
+      document.documentElement.style.setProperty("--titlebar-height",titleBarHeight+"px");
+      layoutPlaybackGlass();
+      return;
+    }
     if(msg.startsWith("glass-active:")){
       const root=document.documentElement;
       root.classList.toggle("glass",msg!=="glass-active:off");

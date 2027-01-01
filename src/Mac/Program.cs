@@ -90,6 +90,15 @@ internal static class Program
             string url=web.Urls.Single()+"/launch/"+ticket;
             if(fixture){Console.WriteLine(url);web.WaitForShutdownAsync().GetAwaiter().GetResult();return;}
             var window = new PhotinoWindow().SetTitle("Mixamp").SetUseOsDefaultSize(false).SetSize(1120,720).SetMinSize(740,400);
+            int titleBarHeight=0;
+            void SyncTitleBar(bool refresh=false)
+            {
+                int height=MacTitleBar.LayoutTitleBar();
+                if(!refresh && height==titleBarHeight)return;
+                titleBarHeight=height;
+                window.SendWebMessage($"titlebar-height:{height}");
+            }
+            if(OperatingSystem.IsMacOS())window.RegisterSizeChangedHandler((_,_)=>window.Invoke(()=>SyncTitleBar()));
             if(!checkWindow)library.QuitForUpdate=()=>window.Invoke(()=>window.Close());
             library.PickMusicFiles = extensions =>
             {
@@ -140,6 +149,7 @@ internal static class Program
                 if (theme != null) window.Invoke(() =>
                 {
                     bool applied=MacTitleBar.Apply(theme,glass,webReduced,headOnly,checkWindow,out bool active);
+                    if(applied)SyncTitleBar(refresh:true);
                     window.SendWebMessage(MacTitleBar.HasPlaybackGlass?"glass-active:liquid":active?"glass-active:on":"glass-active:off");
                     if (applied && checkWindow)
                     {

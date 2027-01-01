@@ -36,8 +36,13 @@ internal static partial class MacTitleBar
                 ObjectArg(window,sel_registerName("setFrameAutosaveName:"),NativeString("MixampLibrary"));
                 frameConfigured=true;
             }
-            if(!headOnly && headWindow!=0)SetHeadWindow(window,web,false);
-            var rgb = Convert.FromHexString(theme.Palette.DeckTop[1..]);
+            if(!headOnly)
+            {
+                if(headWindow!=0)SetHeadWindow(window,web,false);
+                if(titleDragArea==0)ConfigureTitleBar(window);
+            }
+            var top=theme.Name=="LimeWireframe" ? theme.Palette.Side : theme.Palette.DeckTop;
+            var rgb = Convert.FromHexString(top[1..]);
             var color = Color(objc_getClass("NSColor"), sel_registerName("colorWithSRGBRed:green:blue:alpha:"),
                 rgb[0]/255d, rgb[1]/255d, rgb[2]/255d, 1);
             var style = rgb[0]+rgb[1]+rgb[2] < 384 ? "NSAppearanceNameDarkAqua" : "NSAppearanceNameAqua";
@@ -81,6 +86,39 @@ internal static partial class MacTitleBar
         return false;
     }
 
+    const int FullSizeContentView = 1 << 15;
+    static nint titleDragArea;
+    static void ConfigureTitleBar(nint window)
+    {
+        // AppKit preserves the old content size when changing this mask, which
+        // would otherwise shrink the saved window by one title bar on each launch.
+        var frame=WindowRect(window,"frame");
+        var mask=Get(window,sel_registerName("styleMask"));
+        SetObject(window,sel_registerName("setStyleMask:"),mask | FullSizeContentView);
+        SetWindowFrame(window,sel_registerName("setFrame:display:"),frame,0);
+
+        // A transparent title bar passes clicks through to WebKit. Cover just
+        // that strip with a clear NSView so AppKit still handles window drags.
+        var content=Get(window,sel_registerName("contentView"));
+        titleDragArea=Get(Alloc("NSView"),sel_registerName("init"));
+        SetObject(content,sel_registerName("addSubview:"),titleDragArea);
+        SendVoid(titleDragArea,sel_registerName("release")); // owned by the player content view
+        SetBool(window,sel_registerName("setMovableByWindowBackground:"),1);
+    }
+
+    public static int LayoutTitleBar()
+    {
+        if(titleDragArea==0)return 0;
+        var content=Get(titleDragArea,sel_registerName("superview"));
+        var bounds=WindowRect(content,"bounds");
+        var safe=WindowRect(content,"safeAreaRect");
+        bool flipped=GetBool(content,sel_registerName("isFlipped"))!=0;
+        var y=flipped ? bounds.Y : safe.Y+safe.Height;
+        var height=Math.Max(0,flipped ? safe.Y-y : bounds.Y+bounds.Height-y);
+        SetFrame(titleDragArea,sel_registerName("setFrame:"),new(bounds.X,y,bounds.Width,height));
+        return (int)Math.Ceiling(height);
+    }
+
     static nint headWindow, savedFrame, savedMask;
     static bool frameConfigured;
     static Point savedMinimum;
@@ -101,7 +139,7 @@ internal static partial class MacTitleBar
             savedMask=Get(window,sel_registerName("styleMask"));
             savedMinimum=GetSize(window,sel_registerName("minSize"));
             SetSize(window,sel_registerName("setMinSize:"),new(236,404));
-            SetObject(window,sel_registerName("setStyleMask:"),(savedMask & ~(nint)9) | 6);
+            SetObject(window,sel_registerName("setStyleMask:"),(savedMask & ~(nint)(9 | FullSizeContentView)) | 6);
             SetSize(window,sel_registerName("setContentSize:"),new(283,485));
         }
         else if(!enable)

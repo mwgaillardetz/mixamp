@@ -719,12 +719,12 @@ public partial class MainWindow : Window
             return;
         }
         static int ColorRef(Color c) => c.R | (c.G << 8) | (c.B << 16);
-        var side = ((SolidColorBrush)FindResource("Side")).Color;
+        // GlassTint is the deck's top color, including LimeWireframe's custom gradient.
+        var chrome = ((SolidColorBrush)FindResource("GlassTint")).Color;
         var ink = ((SolidColorBrush)FindResource("Ink")).Color;
-        int dark = !SystemParameters.HighContrast && side.R + side.G + side.B < 384 ? 1 : 0;
+        int dark = !SystemParameters.HighContrast && chrome.R + chrome.G + chrome.B < 384 ? 1 : 0;
         DwmSetWindowAttribute(handle, 20, ref dark, sizeof(int));    // DWMWA_USE_IMMERSIVE_DARK_MODE
         ApplyGlass(handle);
-        var chrome = theme == ThemeCatalog.Clicktunes ? Paint(ThemeCatalog.Resolve(theme).Palette.DeckTop).Color : side;
         // An explicit caption color paints a solid strip over the extended DWM frame.
         int caption = glassActive || SystemParameters.HighContrast ? -1 : ColorRef(chrome);
         int title = SystemParameters.HighContrast ? -1 : ColorRef(ink);
@@ -1028,7 +1028,7 @@ public partial class MainWindow : Window
         dict["ChromeText"] = dict[silver ? "Ink" : "Muted"];
         dict["FooterFace"] = darkTunes ? Gradient("#383D45","#282C32") : dict["Side"];
         dict["FrameFace"] = dict["Canvas"];
-        dict["MenuFace"] = dict["Side"];
+        dict["MenuFace"] = dict[SystemParameters.HighContrast ? "Side" : "GlassTint"];
         dict["ToolbarFace"] = darkTunes ? dict["Side"] : Brushes.Transparent;
         var frameLine = dict["Line"];
         if (clicktunes)
@@ -1040,7 +1040,7 @@ public partial class MainWindow : Window
         if (silver)
         {
             dict["FrameFace"] = BrushedSilver((Brush)dict["Canvas"],640);
-            dict["MenuFace"] = BrushedSilver(Paint(p.DeckTop),26);
+            dict["MenuFace"] = BrushedSilver((Brush)dict["GlassTint"],26);
             dict["FooterFace"] = BrushedSilver((Brush)dict["Deck"],28);
             dict["Deck"] = BrushedSilver((Brush)dict["Deck"],84);
             dict["ToolbarFace"] = BrushedSilver(Gradient(p.Side,p.DeckTop),70);
@@ -1140,7 +1140,11 @@ public partial class MainWindow : Window
         bool clicktunes = (theme is ThemeCatalog.Clicktunes or ThemeCatalog.ClicktunesDark) && !SystemParameters.HighContrast;
         bool darkTunes = clicktunes && theme == ThemeCatalog.ClicktunesDark;
         bool silver = clicktunes && !darkTunes;
-        PlayerDeck.Padding = glassAmp ? new Thickness(12,7,12,8) : amp ? new Thickness(8,4,8,6) : new Thickness(12,9,12,9);
+        // Replace the menu/deck divider with padding so the controls stay put.
+        var padding = glassAmp ? new Thickness(12,7,12,8) : amp ? new Thickness(8,4,8,6) : new Thickness(12,9,12,9);
+        PlayerDeck.BorderThickness = new Thickness(0,SystemParameters.HighContrast ? 1 : 0,0,1);
+        if (!SystemParameters.HighContrast) padding.Top += 1;
+        PlayerDeck.Padding = padding;
         SeekBar.Margin = glassAmp ? new Thickness(12,0,12,0) : amp ? new Thickness(14,0,18,0) : new Thickness(0);
         TimeDisplay.FontSize = amp ? 32 : 18;
         var clockLine = amp ? RecordLine : MeterLine;

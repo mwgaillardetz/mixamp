@@ -8,11 +8,9 @@ internal static partial class MacTitleBar
     [DllImport(ObjC,EntryPoint="objc_msgSend")] static extern byte IsClass(nint obj,nint selector,nint cls);
     [DllImport(ObjC,EntryPoint="objc_msgSend")] static extern byte GetBool(nint obj,nint selector);
     [DllImport(ObjC,EntryPoint="objc_msgSend")] static extern void SendVoid(nint obj,nint selector);
-    const int FullSizeContentView = 1 << 15;
     [DllImport(ObjC,EntryPoint="objc_msgSend")] static extern void SetDouble(nint obj,nint selector,double value);
     static nint materialView, playerView, materialTint;
     static byte translatesMask;
-    static bool addedFullSize;
 
     [StructLayout(LayoutKind.Sequential)]
     readonly record struct Point(double X,double Y);
@@ -63,17 +61,14 @@ internal static partial class MacTitleBar
     static bool ApplyMaterial(nint window,nint web,bool enable)
     {
         if(enable==(materialView!=0))return enable;
-        var mask=Get(window,sel_registerName("styleMask"));
         if(enable){
             materialView=Get(Alloc("NSVisualEffectView"),sel_registerName("init"));
             if(materialView==0)return false;
             playerView=Get(Get(window,sel_registerName("contentView")),sel_registerName("retain"));
             translatesMask=GetBool(playerView,sel_registerName("translatesAutoresizingMaskIntoConstraints"));
-            addedFullSize=(mask & FullSizeContentView)==0;
             SetObject(materialView,sel_registerName("setMaterial:"),7); // NSVisualEffectMaterialSidebar
             SetObject(materialView,sel_registerName("setState:"),1); // NSVisualEffectStateActive
             SetObject(materialView,sel_registerName("setBlendingMode:"),0); // Behind the window
-            SetObject(window,sel_registerName("setStyleMask:"),mask | FullSizeContentView);
             SetObject(window,sel_registerName("setContentView:"),materialView);
             materialTint=Get(Alloc("NSBox"),sel_registerName("init"));
             SetObject(materialTint,sel_registerName("setBoxType:"),4); // NSBoxCustom
@@ -93,16 +88,14 @@ internal static partial class MacTitleBar
                 }
             }
             SetBool(playerView,sel_registerName("setTranslatesAutoresizingMaskIntoConstraints:"),0);
-            // The material fills the title bar. Keep playback controls below the traffic lights.
-            var layout=Get(window,sel_registerName("contentLayoutGuide"));
+            // The web header and native tint share the entire surface, including the title bar.
             foreach(var edge in new[]{"leadingAnchor","trailingAnchor","topAnchor","bottomAnchor"}){
-                var tintAnchor=Get(materialTint,sel_registerName(edge));
                 var bound=Get(materialView,sel_registerName(edge));
-                SetBool(ObjectArg(tintAnchor,sel_registerName("constraintEqualToAnchor:"),bound),sel_registerName("setActive:"),1);
-
-                var anchor=Get(playerView,sel_registerName(edge));
-                var constraint=ObjectArg(anchor,sel_registerName("constraintEqualToAnchor:"),Get(layout,sel_registerName(edge)));
-                SetBool(constraint,sel_registerName("setActive:"),1);
+                foreach(var view in new[]{materialTint,playerView}){
+                    var anchor=Get(view,sel_registerName(edge));
+                    var constraint=ObjectArg(anchor,sel_registerName("constraintEqualToAnchor:"),bound);
+                    SetBool(constraint,sel_registerName("setActive:"),1);
+                }
             }
         }else{
             Array.Clear(playbackGlass);
@@ -110,7 +103,6 @@ internal static partial class MacTitleBar
             SendVoid(materialTint,sel_registerName("release"));materialTint=0;
             SendVoid(playerView,sel_registerName("removeFromSuperview"));
             SetBool(playerView,sel_registerName("setTranslatesAutoresizingMaskIntoConstraints:"),translatesMask);
-            if(addedFullSize)SetObject(window,sel_registerName("setStyleMask:"),mask & ~FullSizeContentView);
             SetObject(window,sel_registerName("setContentView:"),playerView);
             SendVoid(playerView,sel_registerName("release"));playerView=0;
             SendVoid(materialView,sel_registerName("release"));materialView=0;
